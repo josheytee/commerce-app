@@ -3,7 +3,7 @@ import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { PassportModule } from '@nestjs/passport';
 import { JwtModule } from '@nestjs/jwt';
-import { jwtConstants } from './constants';
+import { getJwtExpiresIn, getJwtSecret } from './constants';
 import { LocalStrategy } from './local.strategy';
 import { JwtStrategy } from './jwt.strategy';
 import { TokenStrategy } from './token.strategy';
@@ -18,9 +18,11 @@ import { CustomerJwtStrategy } from 'src/shared/strategies';
     SessionModule,
     CustomerModule,
     PassportModule.register({ session: false }), // Disable sessions
-    JwtModule.register({
-      secret: jwtConstants.secret,
-      signOptions: { expiresIn: '60m' },
+    JwtModule.registerAsync({
+      useFactory: () => ({
+        secret: getJwtSecret(),
+        signOptions: { expiresIn: getJwtExpiresIn() as any },
+      }),
     }),
   ],
   providers: [
