@@ -31,6 +31,36 @@ describe('store, product, cart and tracking endpoints', () => {
       expect((await http().get(`/api/products/${shop.product.id}`)).status).toBe(404);
     });
 
+    it('closing a vendor hides its catalogue but keeps the records', async () => {
+      const shop = await makeProduct(t.sequelize);
+      const buyer = await makeCustomer(t.sequelize);
+      const cart = t.app.get(CartService);
+      await cart.addToCart(buyer.customer.id, {
+        product_id: shop.product.id, product_variant_id: shop.variant.id, store_id: shop.store.id, quantity: 1,
+      } as any);
+      const { OrderService } = await import('src/modules/vendor/orders/order.service');
+      const { orders } = await t.app.get(OrderService).createCheckoutFromCart(
+        buyer.customer.id, buyer.address.id, require('crypto').randomUUID(),
+      );
+
+      const stranger = await makeProduct(t.sequelize);
+      const strangerToken = await login(t.app, stranger.owner.email);
+      const denied = await http().delete(`/api/vendors/${shop.vendor.id}`).set('Authorization', `Bearer ${strangerToken}`);
+      expect([403, 404]).toContain(denied.status);
+
+      const token = await login(t.app, shop.owner.email);
+      const res = await http().delete(`/api/vendors/${shop.vendor.id}`).set('Authorization', `Bearer ${token}`);
+      expect(res.status).toBeLessThan(300);
+
+      expect((await http().get(`/api/products/${shop.product.id}`)).status).toBe(404);
+      const m = t.sequelize.models as any;
+      const kept = await m.VendorModel.findByPk(shop.vendor.id, { paranoid: false });
+      expect(kept.deleted_at).toBeTruthy();
+      expect(await m.VendorModel.findByPk(shop.vendor.id)).toBeNull();
+      expect(await m.ProductModel.findByPk(shop.product.id)).toMatchObject({ is_active: false });
+      expect(await m.OrderModel.findByPk(orders[0].id)).toMatchObject({ vendor_id: shop.vendor.id });
+    });
+
     it("cannot touch another vendor's store", async () => {
       const mine = await makeProduct(t.sequelize);
       const theirs = await makeProduct(t.sequelize);

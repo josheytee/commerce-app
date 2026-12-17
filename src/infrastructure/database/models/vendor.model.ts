@@ -28,6 +28,8 @@ import { OrderModel } from './order.model';
 @Table({
   timestamps: true,
   underscored: true,
+  // Deleting a vendor keeps it (and its order history) in the database.
+  paranoid: true,
   tableName: 'vendors',
   indexes: [
     { fields: ['business_name'], name: 'vendors_business_name_idx' },

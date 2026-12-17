@@ -10,6 +10,8 @@ import {
   MediaModel,
   UserModel,
   CategoryModel,
+  ProductModel,
+  StoreModel,
 } from 'src/infrastructure';
 import { Sequelize } from 'sequelize-typescript';
 import { RoleRepository } from '../../user/role/role.repository';
@@ -211,11 +213,19 @@ export class VendorService {
     return updatedVendor;
   }
 
+  /**
+   * Closes a vendor: its products leave the storefront and it and its
+   * stores are soft-deleted. Nothing is erased, so orders, payouts and
+   * the audit trail keep their vendor.
+   */
   async delete(id: number): Promise<void> {
-    const affectedCount = await this.vendorRepository.deleteById(id);
-    if (affectedCount === 0) {
-      throw new NotFoundException('VendorModel not found');
-    }
+    await this._sequelize.transaction(async (transaction) => {
+      const vendor = await VendorModel.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!vendor) throw new NotFoundException('Vendor not found');
+      await ProductModel.update({ is_active: false }, { where: { vendor_id: id }, transaction });
+      await StoreModel.destroy({ where: { vendor_id: id }, transaction });
+      await vendor.destroy({ transaction });
+    });
   }
 
   // Transaction example
