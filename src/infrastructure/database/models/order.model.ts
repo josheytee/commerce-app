@@ -226,6 +226,18 @@ export class OrderModel extends Model<OrderModel> {
   @AllowNull(true) @Column({ type: DataType.STRING(64) }) handover_code_hash: string | null;
   @AllowNull(false) @Default(0) @Column({ type: DataType.INTEGER }) handover_code_attempts: number;
   @AllowNull(true) @Column({ type: DataType.DATE }) handover_code_sent_at: Date | null;
+
+  /**
+   * Never send the code hash: a 6-digit code is quick to brute-force from
+   * it. Clients see only whether a code is waiting to be used.
+   */
+  toJSON() {
+    const values: Record<string, any> = { ...this.get() };
+    values.handover_code_active = !!values.handover_code_hash;
+    delete values.handover_code_hash;
+    delete values.handover_code_attempts;
+    return values;
+  }
   @AllowNull(true) @Column({ type: DataType.DATE }) cancelled_at: Date | null;
   @AllowNull(true)
   @Column({ type: DataType.DATE })

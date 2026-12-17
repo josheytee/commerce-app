@@ -55,6 +55,19 @@ describe('handover codes', () => {
     expect(rows.every((r: any) => r.data.code === '[sent]')).toBe(true);
   });
 
+  it('never sends the code hash to clients', async () => {
+    const s = await shipped();
+    const vendorToken = await login(t.app, s.shop.owner.email);
+    const buyerToken = await login(t.app, s.buyer.user.email);
+    const asVendor = await http().get(`/api/v1/vendors/${s.shop.vendor.id}/orders/${s.order.id}`).set('Authorization', `Bearer ${vendorToken}`);
+    const asBuyer = await http().get(`/api/v1/orders/${s.order.id}`).set('Authorization', `Bearer ${buyerToken}`);
+    for (const res of [asVendor, asBuyer]) {
+      expect(res.status).toBe(200);
+      expect(JSON.stringify(res.body)).not.toMatch(/handover_code_hash|handover_code_attempts/);
+      expect(res.body.data.handover_code_active).toBe(true);
+    }
+  });
+
   it('locks after five wrong codes until the customer resends', async () => {
     const s = await shipped();
     const code = await codeFor(s.buyer.user.email);
