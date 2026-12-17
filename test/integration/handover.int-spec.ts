@@ -55,6 +55,28 @@ describe('handover codes', () => {
     expect(rows.every((r: any) => r.data.code === '[sent]')).toBe(true);
   });
 
+  it('customers cancel a delivery order until it is sent out, for a full refund', async () => {
+    const p = await paidOrder(t);
+    const token = await login(t.app, p.buyer.user.email);
+    const cancel = (id: number) =>
+      http().patch(`/api/v1/orders/${id}/cancel`).set('Authorization', `Bearer ${token}`).send({ reason: 'Changed my mind' });
+
+    await p.orders.fulfillOrder(p.order.id); // processing: still cancellable
+    const res = await cancel(p.order.id);
+    expect(res.status).toBe(200);
+    expect(res.body.data.status).toBe('cancelled');
+    expect(await m().RefundModel.findOne({ where: { order_id: p.order.id } })).toMatchObject({
+      status: 'pending',
+      amount: p.order.amount_paid,
+    });
+
+    const sent = await shipped();
+    const sentToken = await login(t.app, sent.buyer.user.email);
+    const late = await http().patch(`/api/v1/orders/${sent.order.id}/cancel`).set('Authorization', `Bearer ${sentToken}`).send({});
+    expect(late.status).toBe(400);
+    expect(await status(sent.order.id)).toBe('out_for_delivery');
+  });
+
   it('never sends the code hash to clients', async () => {
     const s = await shipped();
     const vendorToken = await login(t.app, s.shop.owner.email);
