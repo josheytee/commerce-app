@@ -47,6 +47,7 @@ export class VendorRidersController {
   }
 
   @Get('orders/:orderId/delivery')
+  @Permissions('order:view')
   @ApiOperation({ summary: 'Who is delivering this order' })
   delivery(@Param('vendorId', ParseIntPipe) vendorId: number, @Param('orderId', ParseIntPipe) orderId: number) {
     return this.riders.deliveryView(orderId).then((v) => (v.vendor_id === vendorId ? v : Promise.reject(notFound())));

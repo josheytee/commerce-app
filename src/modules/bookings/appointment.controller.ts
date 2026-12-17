@@ -16,12 +16,14 @@ export class VendorAppointmentsController {
   constructor(private readonly appointments: AppointmentService) {}
 
   @Get()
+  @Permissions('order:view')
   @ApiOperation({ summary: 'Paid bookings: one day, or from today on' })
   list(@Param('vendorId', ParseIntPipe) vendorId: number, @Query() q: BookingListQueryDto) {
     return this.appointments.list(vendorId, q);
   }
 
   @Get(':bookingId')
+  @Permissions('order:view')
   get(@Param('vendorId', ParseIntPipe) vendorId: number, @Param('bookingId', ParseIntPipe) bookingId: number) {
     return this.appointments.get(vendorId, bookingId);
   }
