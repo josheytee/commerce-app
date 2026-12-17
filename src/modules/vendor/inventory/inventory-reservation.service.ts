@@ -292,6 +292,51 @@ export class InventoryReservationService {
     }
 
     /**
+     * Undo a reservation for a cancelled order, whatever stage it reached:
+     * a HELD one is released; a COMMITTED one (paid, stock already taken)
+     * puts its quantity back into stock. Idempotent: anything else is a
+     * no-op.
+     */
+    async restockReservation(
+        reservationId: number,
+        t: Transaction,
+    ): Promise<void> {
+        const reservation = await this.reservationRepo.findById(reservationId, {
+            transaction: t,
+            lock: t.LOCK.UPDATE,
+        });
+        if (!reservation) return;
+        if (reservation.status === ReservationStatusEnum.HELD) {
+            return this.releaseReservation(reservationId, t);
+        }
+        if (reservation.status !== ReservationStatusEnum.COMMITTED) return;
+
+        const inventory = await this.inventoryRepo.findOne({
+            where: { variant_id: reservation.variant_id },
+            lock: t.LOCK.UPDATE,
+            transaction: t,
+        });
+        if (inventory) {
+            await inventory.update(
+                {
+                    stock_quantity:
+                        Number(inventory.stock_quantity) + Number(reservation.quantity),
+                },
+                { transaction: t },
+            );
+        } else {
+            this.logger.error(
+                `Inventory row missing for variant ${reservation.variant_id} ` +
+                `while restocking reservation ${reservationId}`,
+            );
+        }
+        await reservation.update(
+            { status: ReservationStatusEnum.RELEASED },
+            { transaction: t },
+        );
+    }
+
+    /**
      * Expire stale HELD reservations. Called by a cron job.
      * Returns the number of reservations expired.
      */

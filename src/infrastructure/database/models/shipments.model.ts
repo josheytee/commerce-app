@@ -61,6 +61,7 @@ export class ShipmentModel extends Model<ShipmentModel> {
             'out_for_delivery',
             'delivered',
             'failed',
+            'cancelled',
         ),
     })
     status: string;

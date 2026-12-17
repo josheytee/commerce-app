@@ -83,8 +83,10 @@ module.exports = {
     `);
 
     await q(createEnum('enum_shipments_status', [
-      'pending', 'label_created', 'picked_up', 'in_transit', 'out_for_delivery', 'delivered', 'failed',
+      'pending', 'label_created', 'picked_up', 'in_transit', 'out_for_delivery', 'delivered', 'failed', 'cancelled',
     ]));
+    // A shipments table made before this migration may lack 'cancelled'.
+    await q(addEnumValues('shipments', 'status', ['cancelled']));
     await q(`
       CREATE TABLE IF NOT EXISTS shipments (
         id                 SERIAL PRIMARY KEY,

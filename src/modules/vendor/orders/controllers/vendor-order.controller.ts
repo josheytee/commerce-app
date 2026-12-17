@@ -155,9 +155,7 @@ export class VendorOrderController {
 
     const order = await this.orderService.findOrderById(orderId);
     this.assertOrderBelongsToVendor(order, vendorId);
-    this.assertStatusTransition(order.status, dto.status);
-
-    return this.orderService.updateOrderStatus(orderId, dto.status);
+    return this.orderService.updateOrderStatus(orderId, dto.status, vendorId);
   }
 
   @Patch(':orderId/fulfill')
@@ -347,48 +345,4 @@ export class VendorOrderController {
    * Controller-level status transition validation.
    * The service does not enforce this; it accepts any status update.
    */
-  private assertStatusTransition(
-    current: OrderStatusEnum,
-    next: OrderStatusEnum,
-  ): void {
-    const allowed: Partial<Record<OrderStatusEnum, OrderStatusEnum[]>> = {
-      [OrderStatusEnum.PENDING_PAYMENT]: [
-        OrderStatusEnum.PAYMENT_FAILED,
-        OrderStatusEnum.CANCELLED,
-      ],
-      [OrderStatusEnum.PAYMENT_FAILED]: [OrderStatusEnum.CANCELLED],
-      [OrderStatusEnum.CONFIRMED]: [
-        OrderStatusEnum.PROCESSING,
-        OrderStatusEnum.CANCELLED,
-      ],
-      [OrderStatusEnum.PROCESSING]: [
-        OrderStatusEnum.READY_FOR_PICKUP,
-        OrderStatusEnum.OUT_FOR_DELIVERY,
-        OrderStatusEnum.CANCELLED,
-      ],
-      [OrderStatusEnum.READY_FOR_PICKUP]: [
-        OrderStatusEnum.OUT_FOR_DELIVERY,
-        OrderStatusEnum.COMPLETED,
-        OrderStatusEnum.CANCELLED,
-      ],
-      [OrderStatusEnum.OUT_FOR_DELIVERY]: [
-        OrderStatusEnum.DELIVERED,
-        OrderStatusEnum.CANCELLED,
-      ],
-      [OrderStatusEnum.DELIVERED]: [
-        OrderStatusEnum.COMPLETED,
-        OrderStatusEnum.CANCELLED,
-      ],
-      [OrderStatusEnum.COMPLETED]: [],
-      [OrderStatusEnum.CANCELLED]: [],
-    };
-
-    const valid = allowed[current] ?? [];
-    if (!valid.includes(next)) {
-      throw new BadRequestException(
-        `Invalid transition from ${current} to ${next}. Allowed: ${valid.join(', ') || 'none'
-        }.`,
-      );
-    }
-  }
 }

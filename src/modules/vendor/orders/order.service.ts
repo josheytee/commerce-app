@@ -12,6 +12,8 @@ import { nanoid } from 'nanoid';
 
 import { FlutterwavePaymentProvider } from 'src/infrastructure/payment/providers/flutterwave.provider';
 import { toTxRef } from './payments/tx-ref';
+import { assertTransition } from './order-transitions';
+import { RefundModel } from 'src/infrastructure/database/models/refund.model';
 import { CustomerService } from 'src/modules/user/customer/customer.service';
 import { AddressService } from 'src/modules/user/addresses/address.service';
 
@@ -554,18 +556,7 @@ export class OrderService {
       );
 
       for (const order of session.orders ?? []) {
-        for (const item of order.items ?? []) {
-          if (item.fulfillment_type === FulfillmentTypeEnum.PHYSICAL) {
-            if (item.inventory_reservation) {
-              await this.reservationService.releaseReservation(
-                item.inventory_reservation.id,
-                t,
-              );
-            }
-          } else if (item.fulfillment_type === FulfillmentTypeEnum.SERVICE) {
-            await this.cancelServiceBooking(item, t);
-          }
-        }
+        await this.releaseOrderHolds(order, t);
 
         await order.update(
           { status: OrderStatusEnum.PAYMENT_FAILED },
@@ -729,11 +720,7 @@ export class OrderService {
         lock: t.LOCK.UPDATE,
       });
       if (!order) throw new NotFoundException(`Order ${orderId} not found`);
-      if (!this.isEligibleForFulfillment(order.status)) {
-        throw new BadRequestException(
-          `Order ${orderId} not eligible for fulfillment`,
-        );
-      }
+      assertTransition(order.status, OrderStatusEnum.PROCESSING);
 
       await order.update(
         { status: OrderStatusEnum.PROCESSING },
@@ -764,27 +751,38 @@ export class OrderService {
         lock: t.LOCK.UPDATE,
       });
       if (!order) throw new NotFoundException(`Order ${orderId} not found`);
-      if (
-        order.status !== OrderStatusEnum.CONFIRMED &&
-        order.status !== OrderStatusEnum.PROCESSING
-      ) {
-        throw new BadRequestException('Order must be confirmed to ship');
-      }
+      assertTransition(order.status, OrderStatusEnum.OUT_FOR_DELIVERY);
 
       await order.update(
         { status: OrderStatusEnum.OUT_FOR_DELIVERY, shipped_at: new Date() },
         { transaction: t },
       );
 
-      await this.shipmentRepo.createWithTransaction(
-        {
-          order_id: orderId,
-          carrier,
-          tracking_number: trackingNumber,
-          status: 'pending',
-        } as any,
-        t,
-      );
+      // Payment confirmation already opened a shipment for this order.
+      const shipment = await this.shipmentRepo.findOne({
+        where: { order_id: orderId },
+        transaction: t,
+      });
+      if (shipment) {
+        await shipment.update(
+          {
+            carrier,
+            tracking_number: trackingNumber,
+            status: 'out_for_delivery',
+          } as any,
+          { transaction: t },
+        );
+      } else {
+        await this.shipmentRepo.createWithTransaction(
+          {
+            order_id: orderId,
+            carrier,
+            tracking_number: trackingNumber,
+            status: 'out_for_delivery',
+          } as any,
+          t,
+        );
+      }
 
       await this.orderItemRepo.updateByOrderId(
         orderId,
@@ -812,9 +810,7 @@ export class OrderService {
         lock: t.LOCK.UPDATE,
       });
       if (!order) throw new NotFoundException(`Order ${orderId} not found`);
-      if (order.status !== OrderStatusEnum.OUT_FOR_DELIVERY) {
-        throw new BadRequestException('Order must be out for delivery');
-      }
+      assertTransition(order.status, OrderStatusEnum.DELIVERED);
 
       await order.update(
         { status: OrderStatusEnum.DELIVERED, delivered_at: new Date() },
@@ -853,9 +849,7 @@ export class OrderService {
         lock: t.LOCK.UPDATE,
       });
       if (!order) throw new NotFoundException(`Order ${orderId} not found`);
-      if (order.status !== OrderStatusEnum.DELIVERED) {
-        throw new BadRequestException('Order must be delivered to complete');
-      }
+      assertTransition(order.status, OrderStatusEnum.COMPLETED);
 
       await order.update(
         { status: OrderStatusEnum.COMPLETED, completed_at: new Date() },
@@ -881,12 +875,42 @@ export class OrderService {
     return (await this.orderRepo.findById(orderId))!;
   }
 
+  /**
+   * Cancel one order.
+   *
+   * - Unpaid: an order is part of a checkout the customer pays for in one
+   *   go, so the customer cancels the whole checkout; vendors cannot (the
+   *   checkout expires if unpaid).
+   * - Paid and not yet shipped: stock goes back, service bookings are
+   *   cancelled, and a pending refund for what was paid is recorded for
+   *   the refund flow to pay out.
+   * - Shipped or later: not cancellable (that is a return).
+   */
   async cancelOrder(
     orderId: number,
     reason?: string,
     actorType: string = 'system',
     actorId: number | null = null,
   ): Promise<OrderModel> {
+    const current = await this.orderRepo.findById(orderId);
+    if (!current) throw new NotFoundException(`Order ${orderId} not found`);
+    if (current.status === OrderStatusEnum.CANCELLED) return current;
+    if (actorType === 'customer' && !this.isCustomerCancellable(current.status)) {
+      throw new BadRequestException(
+        `Order ${orderId} can no longer be cancelled directly (status: ${current.status}); request a cancellation instead`,
+      );
+    }
+
+    if (current.status === OrderStatusEnum.PENDING_PAYMENT) {
+      if (actorType === 'vendor') {
+        throw new BadRequestException(
+          'Unpaid orders cannot be cancelled by the vendor; they expire if not paid',
+        );
+      }
+      await this.cancelCheckoutSession(current.checkout_session_id, reason);
+      return (await this.orderRepo.findById(orderId))!;
+    }
+
     await this.sequelize.transaction(async (t) => {
       const order = await this.orderRepo.findById(orderId, {
         transaction: t,
@@ -896,26 +920,21 @@ export class OrderService {
             model: OrderItemModel,
             as: 'items',
             include: [
-              {
-                model: InventoryReservationModel,
-                as: 'inventory_reservation',
-              },
+              { model: InventoryReservationModel, as: 'inventory_reservation' },
               { model: ServiceBookingModel, as: 'service_booking' },
             ],
           },
         ],
       });
       if (!order) throw new NotFoundException(`Order ${orderId} not found`);
-      if (order.status === OrderStatusEnum.COMPLETED) {
-        throw new BadRequestException('Cannot cancel completed order');
-      }
       if (order.status === OrderStatusEnum.CANCELLED) return;
+      assertTransition(order.status, OrderStatusEnum.CANCELLED);
 
       for (const item of order.items ?? []) {
         if (item.fulfillment_type === FulfillmentTypeEnum.PHYSICAL) {
-          if (item.inventory_reservation) {
-            await this.reservationService.releaseReservation(
-              item.inventory_reservation.id,
+          if (item.inventory_reservation_id) {
+            await this.reservationService.restockReservation(
+              item.inventory_reservation_id,
               t,
             );
           }
@@ -928,17 +947,39 @@ export class OrderService {
         { status: OrderStatusEnum.CANCELLED, cancelled_at: new Date() },
         { transaction: t },
       );
-
       await this.orderItemRepo.updateByOrderId(
         orderId,
         { status: OrderItemStatusEnum.CANCELLED },
         t,
       );
+      await this.shipmentRepo.updateByOrderId(
+        orderId,
+        { status: 'cancelled' } as any,
+        t,
+      );
+
+      const refundDue = round2(
+        toMoney(order.amount_paid) - toMoney(order.amount_refunded),
+      );
+      if (refundDue > 0) {
+        await RefundModel.create(
+          {
+            order_id: orderId,
+            amount: moneyStr(refundDue),
+            reason: 'order_cancelled',
+            notes: reason ?? null,
+            status: 'pending',
+            metadata: { actor_type: actorType, actor_id: actorId },
+          } as any,
+          { transaction: t },
+        );
+      }
 
       await this.logStatusHistory(
         orderId,
         OrderStatusEnum.CANCELLED,
-        reason ?? 'Order cancelled',
+        (reason ?? 'Order cancelled') +
+          (refundDue > 0 ? ` (refund of ${moneyStr(refundDue)} pending)` : ''),
         actorType,
         actorId,
         t,
@@ -948,27 +989,95 @@ export class OrderService {
     return (await this.orderRepo.findById(orderId))!;
   }
 
+  /**
+   * Cancel an unpaid checkout and every order in it, releasing held stock.
+   * Locks the session like payment confirmation does, so a payment and a
+   * cancellation cannot both win; a payment that arrives afterwards is
+   * flagged for review (CheckoutPaymentService: paid_after_close).
+   */
   async cancelCheckoutSession(
     checkoutSessionId: number,
     reason?: string,
   ): Promise<void> {
-    const session = await this.checkoutSessionRepo.findById(checkoutSessionId, {
-      include: [{ model: OrderModel, as: 'orders' }],
-    });
-    if (!session) throw new NotFoundException('Checkout session not found');
-    if (session.payment_status === PaymentStatusEnum.PAID) {
-      throw new BadRequestException('Cannot cancel a paid checkout');
-    }
+    await this.sequelize.transaction(async (t) => {
+      const session = await this.checkoutSessionRepo.findById(checkoutSessionId, {
+        lock: t.LOCK.UPDATE,
+        transaction: t,
+        include: [
+          {
+            model: OrderModel,
+            as: 'orders',
+            include: [
+              {
+                model: OrderItemModel,
+                as: 'items',
+                include: [
+                  { model: InventoryReservationModel, as: 'inventory_reservation' },
+                  { model: ServiceBookingModel, as: 'service_booking' },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+      if (!session) throw new NotFoundException('Checkout session not found');
+      if (session.payment_status === PaymentStatusEnum.CANCELLED) return;
+      if (
+        session.payment_status !== PaymentStatusEnum.PENDING &&
+        session.payment_status !== PaymentStatusEnum.PROCESSING
+      ) {
+        throw new BadRequestException(
+          `Cannot cancel a checkout that is ${session.payment_status}`,
+        );
+      }
 
-    for (const order of session.orders ?? []) {
-      await this.cancelOrder(order.id, reason, 'customer', session.customer_id);
-    }
+      const now = new Date();
+      await session.update(
+        {
+          payment_status: PaymentStatusEnum.CANCELLED,
+          cancelled_at: now,
+          failure_message: reason ?? 'Checkout cancelled by customer',
+        },
+        { transaction: t },
+      );
 
-    await session.update({
-      payment_status: PaymentStatusEnum.CANCELLED,
-      cancelled_at: new Date(),
-      failure_message: reason ?? 'Checkout cancelled by customer',
+      for (const order of session.orders ?? []) {
+        await this.releaseOrderHolds(order, t);
+        await order.update(
+          { status: OrderStatusEnum.CANCELLED, cancelled_at: now },
+          { transaction: t },
+        );
+        await this.orderItemRepo.updateByOrderId(
+          order.id,
+          { status: OrderItemStatusEnum.CANCELLED },
+          t,
+        );
+        await this.logStatusHistory(
+          order.id,
+          OrderStatusEnum.CANCELLED,
+          reason ?? 'Checkout cancelled by customer',
+          'customer',
+          session.customer_id,
+          t,
+        );
+      }
     });
+  }
+
+  /** Release the stock and bookings an unpaid order was holding. */
+  private async releaseOrderHolds(order: OrderModel, t: Transaction): Promise<void> {
+    for (const item of order.items ?? []) {
+      if (item.fulfillment_type === FulfillmentTypeEnum.PHYSICAL) {
+        if (item.inventory_reservation_id) {
+          await this.reservationService.releaseReservation(
+            item.inventory_reservation_id,
+            t,
+          );
+        }
+      } else if (item.fulfillment_type === FulfillmentTypeEnum.SERVICE) {
+        await this.cancelServiceBooking(item, t);
+      }
+    }
   }
 
   async requestOrderCancellation(
@@ -1383,14 +1492,60 @@ export class OrderService {
     });
   }
 
+  /**
+   * Vendor status change. Each status goes through the method that does its
+   * side effects (stock, shipment, history) and checks the transition;
+   * payment and refund statuses cannot be set here.
+   */
   async updateOrderStatus(
     orderId: number,
     status: OrderStatusEnum,
+    vendorId: number | null = null,
   ): Promise<OrderModel> {
-    const order = await this.orderRepo.findById(orderId);
-    if (!order) throw new NotFoundException(`Order ${orderId} not found`);
-    await order.update({ status });
-    return order;
+    switch (status) {
+      case OrderStatusEnum.PROCESSING:
+        return this.fulfillOrder(orderId);
+      case OrderStatusEnum.READY_FOR_PICKUP:
+        return this.markReadyForPickup(orderId);
+      case OrderStatusEnum.DELIVERED:
+        return this.deliverOrder(orderId);
+      case OrderStatusEnum.COMPLETED:
+        return this.completeOrder(orderId);
+      case OrderStatusEnum.CANCELLED:
+        return this.cancelOrder(orderId, undefined, 'vendor', vendorId);
+      case OrderStatusEnum.OUT_FOR_DELIVERY:
+        throw new BadRequestException(
+          'Use the ship endpoint, with carrier and tracking number, to send an order out',
+        );
+      default:
+        throw new BadRequestException(
+          `Status ${status} is set by the payment or refund flow`,
+        );
+    }
+  }
+
+  async markReadyForPickup(orderId: number): Promise<OrderModel> {
+    await this.sequelize.transaction(async (t) => {
+      const order = await this.orderRepo.findById(orderId, {
+        transaction: t,
+        lock: t.LOCK.UPDATE,
+      });
+      if (!order) throw new NotFoundException(`Order ${orderId} not found`);
+      assertTransition(order.status, OrderStatusEnum.READY_FOR_PICKUP);
+      await order.update(
+        { status: OrderStatusEnum.READY_FOR_PICKUP },
+        { transaction: t },
+      );
+      await this.logStatusHistory(
+        orderId,
+        OrderStatusEnum.READY_FOR_PICKUP,
+        'Ready for pickup',
+        'vendor',
+        order.vendor_id,
+        t,
+      );
+    });
+    return (await this.orderRepo.findById(orderId))!;
   }
 
   // ============================================================
@@ -1916,13 +2071,6 @@ export class OrderService {
       `${String(now.getMonth() + 1).padStart(2, '0')}` +
       `${String(now.getDate()).padStart(2, '0')}`;
     return `MKT-${datePart}-${nanoid(8).toUpperCase()}`;
-  }
-
-  private isEligibleForFulfillment(status: OrderStatusEnum): boolean {
-    return (
-      status === OrderStatusEnum.CONFIRMED ||
-      status === OrderStatusEnum.PROCESSING
-    );
   }
 
   private isCustomerCancellable(status: OrderStatusEnum): boolean {
