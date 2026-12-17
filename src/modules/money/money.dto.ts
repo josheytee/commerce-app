@@ -1,6 +1,7 @@
+import { PayoutStatus } from 'src/infrastructure';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsInt, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsIn, IsInt, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 
 export class PageQueryDto {
   @ApiPropertyOptional({ default: 1 })
@@ -43,4 +44,33 @@ export class SetPayoutAccountDto {
   @IsString()
   @Matches(/^\d{10}$/, { message: 'account_number must be 10 digits' })
   account_number: string;
+}
+
+export class RequestPayoutDto {
+  @ApiProperty({ example: 25000, description: 'NGN; at least PAYOUT_MINIMUM and at most the available balance' })
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(100_000_000)
+  amount: number;
+}
+
+export class RejectPayoutDto {
+  @ApiProperty({ example: 'Pending investigation of order #123' })
+  @IsString()
+  @MinLength(3)
+  @MaxLength(500)
+  reason: string;
+}
+
+export class AdminPayoutQueryDto extends PageQueryDto {
+  @ApiPropertyOptional({ enum: PayoutStatus, description: 'Default: requested (waiting for approval)' })
+  @IsOptional()
+  @IsIn(Object.values(PayoutStatus))
+  status?: PayoutStatus;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  vendor_id?: number;
 }

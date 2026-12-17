@@ -42,6 +42,34 @@ export class FakeFlutterwave {
     if (!this.banks.some((b) => b.code === bankCode)) return null;
     return this.accounts.get(accountNumber) ?? null;
   }
+  transfers: any[] = [];
+  /** Set to make the next createTransfer throw (e.g. a PaymentProviderError). */
+  failNextTransfer: Error | null = null;
+  async createTransfer(input: any) {
+    if (this.failNextTransfer) {
+      const e = this.failNextTransfer;
+      this.failNextTransfer = null;
+      throw e;
+    }
+    const transfer = {
+      id: 5000 + this.transfers.length, reference: input.reference, status: 'NEW',
+      amount: input.amount, currency: input.currency, input,
+    };
+    this.transfers.push(transfer);
+    return { ...transfer };
+  }
+  async getTransfer(id: string | number) {
+    const tr = this.transfers.find((x) => String(x.id) === String(id));
+    if (!tr) throw new Error('not found');
+    return { ...tr };
+  }
+  /** Settle the latest transfer as Flutterwave would. */
+  settleTransfer(status: 'SUCCESSFUL' | 'FAILED', message = 'Transaction was successful') {
+    const tr = this.transfers[this.transfers.length - 1];
+    tr.status = status;
+    tr.complete_message = message;
+    return tr;
+  }
   isValidWebhookSignature() {
     return true;
   }

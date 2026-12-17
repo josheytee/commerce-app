@@ -31,6 +31,27 @@ export interface FlutterwaveBank {
   name: string;
 }
 
+export interface CreateTransferInput {
+  /** Our unique reference; Flutterwave refuses a repeated one. */
+  reference: string;
+  amount: number;
+  currency: string;
+  bankCode: string;
+  accountNumber: string;
+  narration: string;
+}
+
+/** The fields of a Flutterwave transfer we rely on. */
+export interface FlutterwaveTransfer {
+  id: number;
+  reference: string;
+  /** NEW, PENDING, SUCCESSFUL or FAILED. */
+  status: string;
+  amount: number;
+  currency: string;
+  complete_message?: string;
+}
+
 export class PaymentProviderError extends Error {
   constructor(
     message: string,
@@ -144,6 +165,39 @@ export class FlutterwavePaymentProvider {
       }
       throw error;
     }
+  }
+
+  /** Send money to a bank account. Settles later (webhook transfer.completed). */
+  async createTransfer(input: CreateTransferInput): Promise<FlutterwaveTransfer> {
+    const body = await this.request('POST', '/transfers', {
+      account_bank: input.bankCode,
+      account_number: input.accountNumber,
+      amount: input.amount,
+      currency: input.currency,
+      narration: input.narration,
+      reference: input.reference,
+      debit_currency: input.currency,
+    });
+    return this.toTransfer(body?.data);
+  }
+
+  async getTransfer(id: string | number): Promise<FlutterwaveTransfer> {
+    const transferId = String(id);
+    if (!/^\d{1,20}$/.test(transferId)) throw new PaymentProviderError('Invalid transfer id', 400);
+    const body = await this.request('GET', `/transfers/${transferId}`);
+    return this.toTransfer(body?.data);
+  }
+
+  private toTransfer(data: any): FlutterwaveTransfer {
+    if (!data || data.id === undefined) throw new PaymentProviderError('Flutterwave returned no transfer');
+    return {
+      id: Number(data.id),
+      reference: String(data.reference ?? ''),
+      status: String(data.status ?? '').toUpperCase(),
+      amount: Number(data.amount),
+      currency: String(data.currency ?? '').toUpperCase(),
+      complete_message: data.complete_message ?? undefined,
+    };
   }
 
   /** Check a webhook's `verif-hash` header against FLUTTERWAVE_SECRET_HASH. */

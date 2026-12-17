@@ -17,6 +17,7 @@ import { FlutterwavePaymentProvider } from 'src/infrastructure/payment/providers
 import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
 import { PlatformAdminGuard } from 'src/shared/guards/platform-admin.guard';
 import { CheckoutPaymentService, CheckoutPaymentStatus } from './checkout-payment.service';
+import { PayoutService } from 'src/modules/money/payout.service';
 
 export class VerifyPaymentDto {
   @IsString()
@@ -37,12 +38,13 @@ export class PaymentsController {
   constructor(
     private readonly checkoutPayments: CheckoutPaymentService,
     private readonly flutterwave: FlutterwavePaymentProvider,
+    private readonly payouts: PayoutService,
   ) { }
 
   /**
    * Flutterwave webhook. Authenticated by the `verif-hash` header
    * (FLUTTERWAVE_SECRET_HASH). The body is only used to learn the
-   * transaction id; the transaction itself is fetched from Flutterwave.
+   * transaction (or transfer) id; its state is fetched from Flutterwave.
    * Returns 200 once handled (so Flutterwave stops retrying) and 5xx when
    * processing failed (so it retries).
    */
@@ -58,6 +60,11 @@ export class PaymentsController {
       throw new UnauthorizedException('Invalid webhook signature');
     }
     const transactionId = body?.data?.id;
+    if (body?.event === 'transfer.completed' && transactionId !== undefined) {
+      // A vendor payout settled. The outcome is fetched from Flutterwave.
+      await this.payouts.handleTransferWebhook(transactionId);
+      return { received: true };
+    }
     if (body?.event !== 'charge.completed' || transactionId === undefined) {
       this.logger.log(`Ignoring Flutterwave webhook event ${body?.event ?? 'unknown'}`);
       return { received: true };

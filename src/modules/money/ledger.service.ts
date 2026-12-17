@@ -154,7 +154,7 @@ export class LedgerService {
       limit,
       offset: (page - 1) * limit,
     });
-    return { items: rows, meta: { page, limit, total: count } };
+    return { items: rows, meta: pageMeta(page, limit, count) };
   }
 
   /** Manual correction by a platform admin; audited. */
@@ -189,3 +189,7 @@ export class LedgerService {
   }
 }
 
+/** Paging info in the shape the response interceptor reports. */
+export function pageMeta(page: number, limit: number, total: number) {
+  return { currentPage: page, totalPages: Math.ceil(total / limit), totalItems: total, itemsPerPage: limit };
+}

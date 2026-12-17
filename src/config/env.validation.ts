@@ -46,6 +46,7 @@ export const envSchema = Joi.object({
   PLATFORM_COMMISSION_RATE: Joi.number().min(0).max(1),
   PAYOUT_HOLD_DAYS: Joi.number().integer().min(0).max(90),
   PAYOUT_ACCOUNT_COOLDOWN_HOURS: Joi.number().min(0).max(720),
+  PAYOUT_MINIMUM: Joi.number().min(0),
   SHIPPING_BASE_FEE: Joi.number().min(0),
   SHIPPING_FEE_PER_5KG: Joi.number().min(0),
   CHECKOUT_SWEEP_INTERVAL_MS: Joi.number().integer().min(0),
