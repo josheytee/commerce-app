@@ -43,6 +43,7 @@ export const envSchema = Joi.object({
   // Payments.
   FLUTTERWAVE_SECRET_KEY: inProduction(Joi.string()),
   FLUTTERWAVE_SECRET_HASH: inProduction(Joi.string()),
+  PLATFORM_COMMISSION_RATE: Joi.number().min(0).max(1),
   SHIPPING_BASE_FEE: Joi.number().min(0),
   SHIPPING_FEE_PER_5KG: Joi.number().min(0),
   CHECKOUT_SWEEP_INTERVAL_MS: Joi.number().integer().min(0),

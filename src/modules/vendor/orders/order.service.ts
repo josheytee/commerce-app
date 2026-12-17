@@ -35,6 +35,7 @@ import {
   UserModel,
   InventoryReservationModel,
   SELLING_VENDOR_STATUS,
+  commissionRateFor,
 } from 'src/infrastructure';
 
 import {
@@ -99,7 +100,6 @@ const CHECKOUT_TTL_MS = 30 * 60 * 1000;
  */
 export const CHECKOUT_PAYMENT_GRACE_MS = 15 * 60 * 1000;
 const TAX_RATE = 0.075;
-const PLATFORM_FEE_RATE = 0.1;
 const CURRENCY = 'NGN';
 
 function envAmount(name: string, fallback: number): number {
@@ -1767,7 +1767,8 @@ export class OrderService {
         ? this.calculateShipping(totalWeight, items.length)
         : 0;
     const taxAmount = round2(subtotal * TAX_RATE);
-    const platformFee = round2(subtotal * PLATFORM_FEE_RATE);
+    const commissionRate = commissionRateFor(vendor);
+    const platformFee = round2(subtotal * commissionRate);
     const total = round2(subtotal + taxAmount + shippingCost);
 
 
@@ -1785,6 +1786,7 @@ export class OrderService {
         handling_fee: '0.00',
         discount_amount: '0.00',
         platform_fee: moneyStr(platformFee),
+        commission_rate: String(commissionRate),
         total_amount: moneyStr(total),
         amount_paid: '0.00',
         amount_refunded: '0.00',

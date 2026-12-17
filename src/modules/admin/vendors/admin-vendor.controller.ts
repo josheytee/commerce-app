@@ -5,6 +5,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   ParseIntPipe,
   Post,
   Query,
@@ -16,7 +17,7 @@ import { Request } from 'express';
 import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
 import { PlatformAdminGuard } from 'src/shared/guards/platform-admin.guard';
 import { AdminActor, AdminVendorService } from './admin-vendor.service';
-import { AdminVendorQueryDto, VendorDecisionDto, VendorReasonDto } from './admin-vendor.dto';
+import { AdminVendorQueryDto, VendorCommissionDto, VendorDecisionDto, VendorReasonDto } from './admin-vendor.dto';
 
 function actor(req: Request): AdminActor {
   return {
@@ -76,5 +77,11 @@ export class AdminVendorController {
   @ApiOperation({ summary: 'Lift a suspension' })
   reinstate(@Req() req: Request, @Param('id', ParseIntPipe) id: number, @Body() body: VendorDecisionDto) {
     return this.vendors.decide(id, 'reinstate', actor(req), body.reason);
+  }
+
+  @Patch(':id/commission')
+  @ApiOperation({ summary: "Set the vendor's commission rate (null: platform default). Applies to new orders." })
+  commission(@Req() req: Request, @Param('id', ParseIntPipe) id: number, @Body() body: VendorCommissionDto) {
+    return this.vendors.setCommission(id, body.rate, actor(req), body.reason);
   }
 }

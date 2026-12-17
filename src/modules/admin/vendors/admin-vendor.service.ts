@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Sequelize } from 'sequelize-typescript';
-import { AuditLogModel, StoreModel, UserModel, VendorModel } from 'src/infrastructure';
+import { AuditLogModel, platformCommissionRate, StoreModel, UserModel, VendorModel } from 'src/infrastructure';
 import { VendorStatusEnum } from 'src/shared';
 import { ApiClientService } from 'src/modules/api-clients/api-client.service';
 
@@ -120,5 +120,34 @@ export class AdminVendorService {
     // The vendor's API keys work only while it can sell.
     this.apiClients.invalidate();
     return this.get(id);
+  }
+
+  /** Set a vendor's own commission rate (null: back to the platform default). */
+  async setCommission(id: number, rate: number | null, actor: AdminActor, reason?: string) {
+    await this.sequelize.transaction(async (transaction) => {
+      const vendor = await VendorModel.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!vendor) throw new NotFoundException(`Vendor ${id} not found`);
+      const before = vendor.commission_rate;
+      await vendor.update({ commission_rate: rate === null ? null : String(rate) }, { transaction });
+      await AuditLogModel.create(
+        {
+          user_id: actor.userId,
+          action: 'vendor.commission',
+          entity: 'vendor',
+          entity_id: vendor.id,
+          ip_address: actor.ip?.slice(0, 45),
+          user_agent: actor.userAgent,
+          old_values: { commission_rate: before },
+          new_values: { commission_rate: vendor.commission_rate, reason: reason?.trim() || null },
+        } as any,
+        { transaction },
+      );
+    });
+    const vendor = await this.get(id);
+    return {
+      vendor_id: vendor.id,
+      commission_rate: vendor.commission_rate === null ? null : Number(vendor.commission_rate),
+      effective_rate: vendor.commission_rate === null ? platformCommissionRate() : Number(vendor.commission_rate),
+    };
   }
 }

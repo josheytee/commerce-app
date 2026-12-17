@@ -162,6 +162,10 @@ export class OrderModel extends Model<OrderModel> {
   })
   platform_fee: string;
 
+  /** Commission rate applied to this order (frozen when it was placed). */
+  @Column({ type: DataType.DECIMAL(5, 4), allowNull: true })
+  commission_rate: string | null;
+
   @AllowNull(false)
   @Column({ type: DataType.DECIMAL(12, 2) })
   total_amount: string;
