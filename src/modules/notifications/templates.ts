@@ -156,6 +156,13 @@ export const TEMPLATES: Record<string, Template> = {
       `Contact us if you think this is a mistake.`,
     ]),
 
+  'rider.assigned': (d) =>
+    email(`New delivery: ${d.order_reference}`, [
+      hello(d.name),
+      `You have a new delivery: order ${d.order_reference} from ${d.store_name || 'the store'}` + (d.area ? ` to ${d.area}` : '') + '.',
+      `Open your rider app for the pickup and delivery details.`,
+    ]),
+
   'auth.password_reset': (d) =>
     email(
       'Reset your password',

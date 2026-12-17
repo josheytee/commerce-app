@@ -146,7 +146,9 @@ export async function makeMember(sequelize: Sequelize, vendorId: number, permiss
     password_hash: bcrypt.hashSync(PASSWORD, 4),
     gender: 'female',
   });
-  const [role] = await m.RoleModel.findOrCreate({ where: { id: 2 }, defaults: { id: 2, name: 'staff' } });
+  // One role per member: the schema allows one member per (vendor, role).
+  const nextId = Number((await m.RoleModel.max('id')) ?? 1) + 1;
+  const role = await m.RoleModel.create({ id: Math.max(nextId, 2), name: `staff_${u}` });
   const membership = await m.UserVendorRoleModel.create({ user_id: user.id, vendor_id: vendorId, role_id: role.id });
   for (const name of permissions) {
     const [p] = await m.PermissionModel.findOrCreate({ where: { name }, defaults: { name } });

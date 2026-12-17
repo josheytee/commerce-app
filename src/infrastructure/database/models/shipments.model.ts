@@ -15,6 +15,7 @@ import {
     BelongsTo,
     HasMany,
 } from 'sequelize-typescript';
+import { RiderModel } from './rider.model';
 import { OrderModel } from './order.model';
 import { ShipmentEventModel } from './shipment-events.model';
 
@@ -71,6 +72,24 @@ export class ShipmentModel extends Model<ShipmentModel> {
 
     @Column({ type: DataType.DATE })
     actual_delivery: Date;
+
+    /** The rider delivering this shipment, if a rider does. */
+    @ForeignKey(() => RiderModel)
+    @Column({ type: DataType.INTEGER, allowNull: true })
+    rider_id: number | null;
+
+    @BelongsTo(() => RiderModel)
+    rider: RiderModel;
+
+    @Column({ type: DataType.DATE })
+    rider_assigned_at: Date | null;
+
+    /** The vendor asked for a platform rider; admins assign one. */
+    @Column({ type: DataType.DATE })
+    rider_requested_at: Date | null;
+
+    @Column({ type: DataType.DATE })
+    picked_up_at: Date | null;
 
     @Column({ type: DataType.DECIMAL(10, 2) })
     weight_g: number;
