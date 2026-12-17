@@ -147,6 +147,14 @@ export class VendorService {
     return vendor;
   }
 
+  async getVendorBySlug(slug: string): Promise<VendorModel> {
+    const vendor = await this.vendorRepository.findPublicProfileBySlug(slug);
+    if (!vendor) {
+      throw new NotFoundException('Vendor not found');
+    }
+    return vendor;
+  }
+
   async setAsDefault(userId: number, vendorId: number): Promise<VendorModel> {
     // Check if vendor exists and belongs to user
     const vendor = await this.vendorRepository.findById(vendorId);

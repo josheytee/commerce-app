@@ -218,8 +218,12 @@ export class CartService {
     customerId: number,
     t?: Transaction,
   ): Promise<CartModel> {
-    const existing = await this.cartRepo.findActiveCart(customerId);
-    if (existing) return existing;
+    // Found without item includes, so an emptied cart is reused, not duplicated
+    const existingId = await this.cartRepo.activeCartId(customerId, t);
+    if (existingId) {
+      const existing = await this.cartRepo.findById(existingId, { transaction: t });
+      if (existing) return existing;
+    }
 
     return this.cartRepo.createWithTransaction(
       {

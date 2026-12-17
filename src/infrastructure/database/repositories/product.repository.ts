@@ -18,6 +18,28 @@ import {
 } from 'src/infrastructure';
 import { BaseRepository } from './base.repository';
 import { sellingVendorIds } from '../selling-vendor';
+
+// ---- What a product card needs, as subqueries (one query, no row fan-out) ----
+const P = '"ProductModel"."id"';
+const LIVE_VARIANTS = `FROM "product_variants" v WHERE v."product_id" = ${P} AND v."deleted_at" IS NULL`;
+/**
+ * Units that can be bought now, summed over the product's variants: stock
+ * minus what checkouts have reserved (the rule InventoryReservationService
+ * applies). NULL for services and digital products, which aren't limited
+ * by stock.
+ */
+const AVAILABLE_SQL = `(CASE WHEN "ProductModel"."product_type" IN ('service', 'digital') THEN NULL ELSE (
+  SELECT COALESCE(SUM(GREATEST(i."stock_quantity" - i."reserved_quantity", 0)), 0)
+  FROM "product_variants" v JOIN "inventories" i ON i."variant_id" = v."id"
+  WHERE v."product_id" = ${P} AND v."deleted_at" IS NULL) END)`;
+const LIST_CARD_ATTRIBUTES: [any, string][] = [
+    [Sequelize.literal(AVAILABLE_SQL), 'available_quantity'],
+    [Sequelize.literal(`(SELECT COUNT(*) ${LIVE_VARIANTS})`), 'variant_count'],
+    // The variant a card's "Add to cart" uses: the default one, else the cheapest.
+    [Sequelize.literal(`(SELECT v."id" ${LIVE_VARIANTS} ORDER BY v."is_default" DESC, v."price" ASC, v."id" ASC LIMIT 1)`), 'default_variant_id'],
+    [Sequelize.literal(`(SELECT m."url" FROM "media" m WHERE m."entity_type" = 'product' AND m."entity_id" = ${P}
+      AND m."type" IN ('product_image', 'product_gallery') ORDER BY m."is_primary" DESC, m."sort_order" ASC, m."id" ASC LIMIT 1)`), 'card_image'],
+];
 import {
     MediaEntityTypeEnum,
     MediaTypeEnum,
@@ -278,11 +300,27 @@ export class ProductRepository extends BaseRepository<ProductModel> {
             where.average_rating = { [Op.gte]: conditions.minRating };
         }
 
-        // In Stock
-        // if (conditions.inStock !== undefined) {
-        //     // This requires a subquery or join with inventory
-        //     where.inStock = conditions.inStock;
-        // }
+        // Vendors in a business category (validated as a positive integer)
+        if (conditions.vendorCategoryId) {
+            where[Op.and] = [
+                ...(where[Op.and] ?? []),
+                Sequelize.literal(
+                    `"ProductModel"."vendor_id" IN (SELECT "id" FROM "vendors" WHERE "category_id" = ${Number(conditions.vendorCategoryId)})`,
+                ),
+            ];
+        }
+
+        // In stock: the same rule checkout applies (see AVAILABLE_SQL).
+        if (conditions.inStock !== undefined) {
+            where[Op.and] = [
+                ...(where[Op.and] ?? []),
+                Sequelize.literal(
+                    conditions.inStock
+                        ? `(${AVAILABLE_SQL} IS NULL OR ${AVAILABLE_SQL} > 0)`
+                        : `(${AVAILABLE_SQL} = 0)`,
+                ),
+            ];
+        }
 
         return where;
     }
@@ -327,9 +365,10 @@ export class ProductRepository extends BaseRepository<ProductModel> {
 
     private buildSelectClause(fields?: string[]): any {
         if (!fields || fields.length === 0) {
-            // Exclude heavy fields by default
+            // Exclude heavy fields by default; add what a product card needs.
             return {
                 exclude: ['deletedAt', 'search_keywords', 'description_full'],
+                include: LIST_CARD_ATTRIBUTES,
             };
         }
 

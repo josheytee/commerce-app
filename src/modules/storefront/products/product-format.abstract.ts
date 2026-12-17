@@ -56,9 +56,12 @@ export abstract class ProductFormat {
             ? Math.round(((bestCompareAt! - minPrice) / bestCompareAt!) * 100)
             : 0;
 
-        // Media
+        // Media (list queries carry the first product image as `card_image`)
         const featuredImage =
-            media.find((m) => m.is_primary)?.url ?? media[0]?.url ?? null;
+            media.find((m) => m.is_primary)?.url ??
+            media[0]?.url ??
+            (product.get?.('card_image') as string | null | undefined) ??
+            null;
         const galleryImages = media
             .map((m) => m.url)
             .filter((url): url is string => !!url);
@@ -70,6 +73,9 @@ export abstract class ProductFormat {
                 reviews.length
                 : 0;
 
+
+        const formattedVariants = this.formatVariants(variants);
+        const stock = this.productStock(product, formattedVariants);
 
         return {
             id: product.id,
@@ -95,6 +101,9 @@ export abstract class ProductFormat {
             product_type: product.product_type,
             is_featured: product.is_featured,
             is_active: product.is_active,
+
+            // Availability, by the rule checkout enforces (stock - reserved)
+            ...stock,
             // is_taxable: product.is_taxable,
             // allow_backorders: product.allow_backorders,
 
@@ -112,7 +121,37 @@ export abstract class ProductFormat {
             section: this.formatSection(product.section),
             store: this.formatStore(product.store),
             vendor: this.formatVendor(product.vendor),
-            variants: this.formatVariants(variants),
+            variants: formattedVariants,
+        };
+    }
+
+    /**
+     * Product-level availability. List queries compute it in SQL
+     * (`available_quantity`, `default_variant_id`, `variant_count`); detail
+     * queries load the variants, so it is summed from them. Services and
+     * digital products aren't limited by stock: available_quantity is null.
+     */
+    protected productStock(
+        product: ProductModel,
+        variants: ProductVariantResponseDto[],
+    ): Pick<ProductResponseDto, 'in_stock' | 'available_quantity' | 'default_variant_id' | 'variant_count'> {
+        const raw = (key: string) => product.get?.(key) as unknown;
+        const unlimited = product.product_type === 'service' || product.product_type === 'digital';
+
+        let available: number | null;
+        if (unlimited) available = null;
+        else if (raw('available_quantity') !== undefined) available = this.toNumber(raw('available_quantity')) ?? 0;
+        else available = variants.reduce((sum, v) => sum + (v.available_quantity ?? 0), 0);
+
+        const sqlDefault = this.toNumber(raw('default_variant_id'));
+        const defaultVariant = variants.find((v) => (v as { is_default?: boolean }).is_default) ?? variants[0];
+        const variantCount = this.toNumber(raw('variant_count')) ?? variants.length;
+
+        return {
+            in_stock: available === null ? variantCount > 0 : available > 0,
+            available_quantity: available,
+            default_variant_id: sqlDefault ?? defaultVariant?.id ?? null,
+            variant_count: variantCount,
         };
     }
 

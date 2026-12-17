@@ -73,6 +73,14 @@ export class VendorController {
     return this.vendorService.findVendorsWithFilters(filters);
   }
 
+  @Get('slug/:slug')
+  @Public()
+  @ApiOperation({ summary: "A selling vendor's public profile, by slug" })
+  @ApiSuccessResponse(VendorModel)
+  findBySlug(@Param('slug') slug: string): Promise<VendorModel> {
+    return this.vendorService.getVendorBySlug(slug);
+  }
+
   @Get(':id')
   @Public()
   @ApiSuccessResponse(VendorModel)

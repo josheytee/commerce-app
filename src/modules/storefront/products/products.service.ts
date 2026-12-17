@@ -43,6 +43,7 @@ export class ProductService extends ProductFormat {
             minRating,
             inStock,
             include,
+            vendorCategoryId,
         } = query;
 
         // Build filter conditions
@@ -69,6 +70,11 @@ export class ProductService extends ProductFormat {
             where.vendor_id = vendorId;
         }
 
+        // Vendors in a business category
+        if (vendorCategoryId) {
+            where.vendorCategoryId = vendorCategoryId;
+        }
+
         // Apply store filter
         if (storeId) {
             where.store_id = storeId;
@@ -84,10 +90,10 @@ export class ProductService extends ProductFormat {
             where.minRating = minRating;
         }
 
-        // Apply stock filter
-        // if (inStock !== undefined) {
-        //     where.inStock = inStock;
-        // }
+        // Apply stock filter (services and digital items are always available)
+        if (inStock !== undefined) {
+            where.inStock = inStock;
+        }
 
         // Parse fields selection
         const selectedFields = fields?.split(',').map((f) => f.trim()) || [];

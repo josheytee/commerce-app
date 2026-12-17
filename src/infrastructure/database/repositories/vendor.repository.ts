@@ -357,10 +357,19 @@ export class VendorRepository extends BaseRepository<VendorModel> {
      * (no owner or staff accounts, orders, tax or KYC documents).
      */
     async findPublicProfile(id: number): Promise<VendorModel | null> {
+        return this.findPublic({ id: Number(id) });
+    }
+
+    /** The same public profile, looked up by the vendor's slug. */
+    async findPublicProfileBySlug(slug: string): Promise<VendorModel | null> {
+        return this.findPublic({ slug });
+    }
+
+    private async findPublic(by: { id: number } | { slug: string }): Promise<VendorModel | null> {
         const scope = clientVendorScope();
-        if (scope !== undefined && scope !== Number(id)) return null;
-        return this.vendorModel.findOne({
-            where: { id, status: SELLING_VENDOR_STATUS },
+        if (scope !== undefined && 'id' in by && scope !== by.id) return null;
+        const vendor = await this.vendorModel.findOne({
+            where: { ...by, status: SELLING_VENDOR_STATUS },
             attributes: PUBLIC_VENDOR_ATTRIBUTES,
             include: [
                 { model: CategoryModel, as: 'category', attributes: ['id', 'name', 'icon'] },
@@ -369,6 +378,9 @@ export class VendorRepository extends BaseRepository<VendorModel> {
                 { model: StoreModel, as: 'stores', required: false, attributes: ['id', 'name', 'slug', 'description', 'status', 'is_verified'] },
             ],
         });
+        // A vendor-scoped client key sees only its own vendor.
+        if (vendor && scope !== undefined && vendor.id !== scope) return null;
+        return vendor;
     }
 
     async addVendorLogo(vendorId: number, imageUrl: string): Promise<MediaModel> {
