@@ -104,4 +104,8 @@ export class StoreModel extends Model<StoreModel> {
   @BelongsToMany(() => RoleModel, () => UserStoreRoleModel)
   roles: RoleModel[];
   fulfillment_types: any;
+
+  /** Customers may cancel a booking for free until this many hours before it starts. */
+  @Column({ type: DataType.INTEGER, allowNull: false, defaultValue: 24 })
+  booking_cancel_cutoff_hours: number;
 }

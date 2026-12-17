@@ -30,10 +30,12 @@ import {
   ProductVariantNotFoundException,
   InventoryReservationStatusEnum,
   FulfillmentTypeEnum,
+  ProductTypeEnum,
 } from 'src/shared';
 import { AddToCartDto } from './dto/create-cart.dto';
 import { UpdateCartDto } from './dto/update-cart.dto';
 import { InventoryService } from 'src/modules/vendor/inventory/inventory.service';
+import { BookingService } from 'src/modules/bookings/booking.service';
 
 // ============================================================
 // CART SERVICE
@@ -61,6 +63,7 @@ export class CartService {
     private readonly variantRepo: VariantRepository,
     private readonly reservationRepo: InventoryReservationRepository,
     private readonly inventoryService: InventoryService,
+    private readonly bookings: BookingService,
     private readonly sequelize: Sequelize,
   ) { }
 
@@ -120,6 +123,13 @@ export class CartService {
 
       // 3. Get or create the active cart
       const cart = await this.getOrCreateCart(customerId, t);
+
+      // Services are booked for a time, not taken from stock.
+      if (product.product_type === ProductTypeEnum.SERVICE) {
+        await this.addService(cart.id, customerId, variant, storeId, dto, t);
+        await this.refreshCartExpiry(cart.id, t);
+        return cart.id;
+      }
 
       // 4. Existing cart item?
       const existing = await this.cartItemRepo.findByVariant(
@@ -472,13 +482,49 @@ export class CartService {
     await CartItemModel.destroy({ where: { id: ids }, transaction: t });
   }
 
+  /** Add a service to the cart, holding the chosen time. */
+  private async addService(
+    cartId: number,
+    customerId: number,
+    variant: any,
+    storeId: number,
+    dto: AddToCartDto,
+    t: Transaction,
+  ): Promise<void> {
+    if (!dto.booking_date || !dto.start_time) {
+      throw new BadRequestException('Pick a date and time (booking_date, start_time) for a service');
+    }
+    if (dto.quantity !== 1) throw new BadRequestException('Book a service one at a time');
+    const existing = await this.cartItemRepo.findByVariant(cartId, variant.id);
+    if (existing) {
+      throw new ConflictException('This service is already in your cart; remove it to pick another time');
+    }
+    const booking = await this.bookings.hold(customerId, storeId, variant.id, dto.booking_date, dto.start_time, t);
+    await this.cartItemRepo.createWithTransaction(
+      {
+        cart_id: cartId,
+        product_id: variant.product_id,
+        variant_id: variant.id,
+        store_id: storeId,
+        quantity: 1,
+        item_type: FulfillmentTypeEnum.SERVICE,
+        service_booking_id: booking.id,
+      } as any,
+      t,
+    );
+  }
+
   /**
-   * Release the reservation for a cart item (idempotent).
+   * Release the reservation (or held booking) for a cart item (idempotent).
    */
   private async releaseReservationForItem(
     item: CartItemModel,
     t: Transaction,
   ): Promise<void> {
+    if (item.service_booking_id) {
+      await this.bookings.release(item.service_booking_id, t);
+      return;
+    }
     const reservation = await this.reservationRepo.findOne({
       where: {
         cart_item_id: item.id,

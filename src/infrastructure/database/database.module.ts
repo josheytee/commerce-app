@@ -56,6 +56,8 @@ import {
     VendorPayoutModel,
     NotificationModel,
     RiderModel,
+    StoreHoursModel,
+    StoreClosureModel,
 } from './models';
 
 const sqlLogger = new Logger('SQL');
@@ -137,6 +139,8 @@ export function databaseOptions(config: ConfigService): SequelizeModuleOptions {
             VendorPayoutModel,
             NotificationModel,
             RiderModel,
+            StoreHoursModel,
+            StoreClosureModel,
         ],
     };
 }

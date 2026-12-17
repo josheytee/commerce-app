@@ -230,6 +230,15 @@ export class OrderService {
           t,
         );
 
+        // Booked times stay held while the customer pays.
+        const bookingIds = cart.items.map((i) => i.service_booking_id).filter(Boolean);
+        if (bookingIds.length) {
+          await ServiceBookingModel.update(
+            { held_until: new Date(session.expires_at!.getTime() + CHECKOUT_PAYMENT_GRACE_MS) } as any,
+            { where: { id: bookingIds, status: BookingStatusEnum.HELD }, transaction: t },
+          );
+        }
+
         const groups = this.groupCartItemsByVendorAndStore(cart.items);
         const totals = { subtotal: 0, tax: 0, shipping: 0 };
         for (const group of groups) {
@@ -2199,9 +2208,12 @@ export class OrderService {
             `Service item ${item.variant_id} has no booking`,
           );
         }
-        if (b.status !== BookingStatusEnum.HELD) {
+        if (
+          b.status !== BookingStatusEnum.HELD ||
+          (b.held_until && new Date(b.held_until) < now)
+        ) {
           throw new BadRequestException(
-            `Service booking expired for variant ${item.variant_id}`,
+            `Service booking expired for variant ${item.variant_id}; pick a time again`,
           );
         }
       }

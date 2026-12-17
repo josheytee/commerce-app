@@ -156,3 +156,26 @@ export async function makeMember(sequelize: Sequelize, vendorId: number, permiss
   }
   return user;
 }
+
+/**
+ * A published service (variant with duration and capacity) at a store open
+ * every day 09:00-17:00.
+ */
+export async function makeService(
+  sequelize: Sequelize,
+  opts: { price?: number; duration?: number; capacity?: number } = {},
+) {
+  const shop = await makeProduct(sequelize, { price: opts.price ?? 5000 });
+  const m = sequelize.models as any;
+  await shop.product.update({ product_type: 'service' });
+  await shop.variant.update({ service_duration_minutes: opts.duration ?? 60, service_capacity: opts.capacity ?? 1 });
+  await m.StoreHoursModel.bulkCreate(
+    [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ store_id: shop.store.id, weekday, opens_at: '09:00', closes_at: '17:00' })),
+  );
+  return shop;
+}
+
+/** A local (Lagos) date `days` from today, YYYY-MM-DD. */
+export function lagosDate(days: number): string {
+  return new Date(Date.now() + 3600_000 + days * 86_400_000).toISOString().slice(0, 10);
+}

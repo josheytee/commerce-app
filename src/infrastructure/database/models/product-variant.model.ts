@@ -107,6 +107,14 @@ export class ProductVariantModel extends Model<ProductVariantModel> {
     @Column({ type: DataType.DECIMAL(12, 2) })
     price: number;
 
+    /** Services: how long one booking takes, in minutes. */
+    @Column({ type: DataType.INTEGER, allowNull: true })
+    service_duration_minutes: number | null;
+
+    /** Services: how many customers can be booked into the same time. */
+    @Column({ type: DataType.INTEGER, allowNull: true, defaultValue: 1 })
+    service_capacity: number | null;
+
     @Column({ type: DataType.DECIMAL(12, 2) })
     compare_at_price: number;
 

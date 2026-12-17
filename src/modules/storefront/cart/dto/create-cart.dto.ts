@@ -13,6 +13,7 @@ import {
   IsInt,
   IsPositive,
   Min,
+  Matches,
 } from 'class-validator';
 import { CartItemDto } from './cart-item.dto';
 export class CreateCartDto {
@@ -87,6 +88,19 @@ export class AddToCartDto {
   @IsInt()
   @IsPositive()
   store_id?: number;
+
+  @ApiPropertyOptional({
+    description: 'Services: the day to book (YYYY-MM-DD, Lagos time). Pick from the slots endpoint.',
+    example: '2027-01-15',
+  })
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  booking_date?: string;
+
+  @ApiPropertyOptional({ description: 'Services: the slot start (HH:MM)', example: '10:30' })
+  @IsOptional()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
+  start_time?: string;
 }
 
 export class UpdateCartQuantityDto {

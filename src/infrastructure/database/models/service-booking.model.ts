@@ -91,6 +91,19 @@ export class ServiceBookingModel extends Model<ServiceBookingModel> {
     @Column({ type: DataType.TEXT })
     notes: string;
 
+    /** A held booking keeps its slot until then (cart, then checkout). */
+    @Column({ type: DataType.DATE })
+    held_until: Date | null;
+
+    @Column({ type: DataType.DATE })
+    checked_in_at: Date | null;
+
+    @Column({ type: DataType.DATE })
+    cancelled_at: Date | null;
+
+    @Column({ type: DataType.STRING(300) })
+    cancel_reason: string | null;
+
     @Default(false)
     @Column({ type: DataType.BOOLEAN })
     reminder_sent: boolean;
