@@ -63,6 +63,10 @@ export async function startTestApp(): Promise<TestApp> {
   process.env.NODE_ENV = 'test';
   process.env.CHECKOUT_SWEEP_INTERVAL_MS = '0';
   process.env.APP_URL ||= 'http://storefront.test';
+  // Generous limits so suites aren't throttled; rate-limit tests lower them.
+  process.env.RATE_LIMIT_PER_MINUTE = '100000';
+  process.env.API_CLIENT_RATE_LIMIT_PER_MINUTE = '100000';
+  process.env.SENSITIVE_RATE_LIMIT_PER_MINUTE = '100000';
   process.env.MEDIA_STORAGE = 'local';
   process.env.MEDIA_LOCAL_DIR = require('fs').mkdtempSync(
     require('path').join(require('os').tmpdir(), 'ojalanta-it-uploads-'),

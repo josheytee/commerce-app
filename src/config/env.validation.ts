@@ -30,6 +30,12 @@ export const envSchema = Joi.object({
   // Public URLs and browser access.
   APP_URL: inProduction(Joi.string().uri()),
   CORS_ORIGINS: Joi.string().allow(''),
+  // Rate limits (per minute) and proxy trust for client IPs.
+  RATE_LIMIT_PER_MINUTE: Joi.number().integer().min(1),
+  API_CLIENT_RATE_LIMIT_PER_MINUTE: Joi.number().integer().min(1),
+  SENSITIVE_RATE_LIMIT_PER_MINUTE: Joi.number().integer().min(1),
+  TRUST_PROXY: Joi.string(),
+
   // Headless API clients: when true, every request needs X-Client-Key.
   REQUIRE_CLIENT_KEY: Joi.boolean().default(false),
   PLATFORM_ADMIN_USER_IDS: Joi.string().allow('').pattern(/^\s*\d+(\s*,\s*\d+)*\s*$/),

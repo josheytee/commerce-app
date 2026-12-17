@@ -22,6 +22,13 @@ export function configureApp(app: INestApplication): void {
       crossOriginResourcePolicy: { policy: 'cross-origin' },
     }),
   );
+  // Behind a proxy (Render, a load balancer) the client IP is in
+  // X-Forwarded-For: TRUST_PROXY=1 (hops) makes req.ip use it, which the
+  // rate limits need. Unset: the socket address.
+  const trustProxy = process.env.TRUST_PROXY;
+  if (trustProxy) {
+    express.set('trust proxy', /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy === 'true' ? true : trustProxy);
+  }
   express.use('/uploads', sandboxUploads);
   express.useStaticAssets(join(__dirname, '..', 'uploads'), { prefix: '/uploads/' });
 

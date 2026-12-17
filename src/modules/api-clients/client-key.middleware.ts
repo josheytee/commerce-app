@@ -25,7 +25,7 @@ const requireKey = () => process.env.REQUIRE_CLIENT_KEY === 'true';
 export class ClientKeyMiddleware implements NestMiddleware {
   constructor(private readonly clients: ApiClientService) {}
 
-  async use(req: Request & { client?: unknown }, res: Response, next: NextFunction) {
+  async use(req: Request & { apiClient?: unknown }, res: Response, next: NextFunction) {
     // CORS preflight carries no custom headers; the CORS layer answers it.
     if (req.method === 'OPTIONS') return next();
     const header = req.headers[CLIENT_KEY_HEADER];
@@ -59,7 +59,8 @@ export class ClientKeyMiddleware implements NestMiddleware {
     }
 
     const requestClient = this.clients.toRequestClient(client, key);
-    req.client = requestClient;
+    // Not req.client: Node's IncomingMessage.client is the socket.
+    req.apiClient = requestClient;
     const ctx = currentRequestContext();
     if (ctx) ctx.client = requestClient;
     next();

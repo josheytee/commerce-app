@@ -1,3 +1,4 @@
+import { NoRateLimit, SensitiveRateLimit } from 'src/shared/rate-limit/rate-limit';
 import {
   Body,
   Controller,
@@ -45,6 +46,7 @@ export class PaymentsController {
    * Returns 200 once handled (so Flutterwave stops retrying) and 5xx when
    * processing failed (so it retries).
    */
+  @NoRateLimit()
   @Post('webhook')
   @HttpCode(HttpStatus.OK)
   @ApiExcludeEndpoint()
@@ -69,6 +71,7 @@ export class PaymentsController {
    * Flutterwave redirected to (tx_ref, transaction_id). Public: the result
    * comes from Flutterwave, not from the caller.
    */
+  @SensitiveRateLimit()
   @Post('verify')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Verify a payment after returning from Flutterwave' })

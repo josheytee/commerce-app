@@ -1,3 +1,4 @@
+import { SensitiveRateLimit } from 'src/shared/rate-limit/rate-limit';
 import {
   Body,
   Controller,
@@ -36,6 +37,7 @@ export class AuthController {
    * Email and password in; an access token (send as `Bearer`, expires in
    * `expires_in` seconds) and a refresh token out.
    */
+  @SensitiveRateLimit()
   @Post('login')
   @HttpCode(HttpStatus.OK)
   @UseGuards(LocalAuthGuard)
@@ -45,12 +47,14 @@ export class AuthController {
   }
 
   /** Creates a customer account and logs it in. */
+  @SensitiveRateLimit()
   @Post('register')
   register(@Request() req: ExpressRequest, @Body() body: RegisterDto) {
     return this.authService.register(body, clientInfo(req));
   }
 
   /** A new token pair for a refresh token; the old pair stops working. */
+  @SensitiveRateLimit()
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
   refresh(@Request() req: ExpressRequest, @Body() body: RefreshTokenDto) {

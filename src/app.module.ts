@@ -2,7 +2,9 @@ import { Logger, MiddlewareConsumer, Module } from '@nestjs/common';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { DatabaseModule } from './infrastructure/database/database.module';
-import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { rateLimitOptions } from './shared/rate-limit/rate-limit';
 import { AllExceptionsFilter } from './shared/filters/all-exceptions.filter';
 import { ResponseInterceptor } from './shared/interceptors/response.interceptor';
 import { WinstonModule } from 'nest-winston';
@@ -29,9 +31,12 @@ import { AuthModule, StorefrontModule, VendorModule } from './modules';
     WebhookModule,
     AdminModule,
     ApiClientsModule,
+    ThrottlerModule.forRoot(rateLimitOptions()),
   ],
   controllers: [AppController],
   providers: [
+    // Rate limits run first, before authentication (see shared/rate-limit).
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
     {
       provide: APP_INTERCEPTOR,
       useClass: ResponseInterceptor,
