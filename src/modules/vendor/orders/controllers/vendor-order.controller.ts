@@ -1,3 +1,4 @@
+import { pageMeta } from 'src/modules/money/ledger.service';
 // src/modules/order/controllers/vendor-order.controller.ts
 import {
   BadRequestException,
@@ -103,20 +104,7 @@ export class VendorOrderController {
       page,
       limit,
     );
-    return {
-      items: result.rows,
-
-      meta: {
-        count: result.count,
-      },
-    };
-    // return {
-    //   orders: result.rows,
-    //   total: result.count,
-    //   page,
-    //   limit,
-    //   total_pages: Math.ceil(result.count / limit),
-    // };
+    return { items: result.rows, meta: pageMeta(page, limit, result.count) };
   }
 
   @Get(':orderId')

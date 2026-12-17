@@ -67,4 +67,46 @@ describe('vendor products: create and delete', () => {
     expect(res.status).toBe(409);
     expect(await m().ProductModel.findByPk(shop.product.id)).toBeTruthy();
   });
+
+  it('lists products a page at a time, with the total, filters and search', async () => {
+    const shop = await makeProduct(t.sequelize);
+    const token = await login(t.app, shop.owner.email);
+    // makeProduct's own product plus three more, each with two variants.
+    for (const sku of ['PGA', 'PGB', 'PGC']) {
+      expect((await create(token, shop.vendor.id, shop.store.id, sku)).status).toBe(201);
+    }
+    const list = (query: Record<string, any>) =>
+      http()
+        .get(`/api/v1/vendors/${shop.vendor.id}/products`)
+        .query(query)
+        .set('Authorization', `Bearer ${token}`);
+
+    const first = await list({ page: 1, limit: 3 });
+    expect(first.status).toBe(200);
+    expect(first.body.data).toHaveLength(3);
+    // Products, not product x variant rows.
+    expect(first.body.meta.pagination).toMatchObject({ currentPage: 1, totalPages: 2, totalItems: 4, itemsPerPage: 3 });
+
+    const second = await list({ page: 2, limit: 3 });
+    expect(second.body.data).toHaveLength(1);
+    const ids = [...first.body.data, ...second.body.data].map((p: any) => p.id);
+    expect(new Set(ids).size).toBe(4);
+
+    expect((await list({ search: 'pgb-r' })).body.data.map((p: any) => p.name)).toEqual(['Kettle PGB']);
+    expect((await list({ status: 'draft' })).body.meta.pagination.totalItems).toBe(3);
+    expect((await list({ limit: 101 })).status).toBe(400);
+  });
+
+  it('reports the total number of orders with each page', async () => {
+    const { shop } = await paidOrder(t);
+    await paidOrder(t, { shop });
+    const token = await login(t.app, shop.owner.email);
+    const res = await http()
+      .get(`/api/v1/vendors/${shop.vendor.id}/orders`)
+      .query({ page: 1, limit: 1 })
+      .set('Authorization', `Bearer ${token}`);
+    expect(res.status).toBe(200);
+    expect(res.body.data).toHaveLength(1);
+    expect(res.body.meta.pagination).toMatchObject({ currentPage: 1, totalPages: 2, totalItems: 2 });
+  });
 });

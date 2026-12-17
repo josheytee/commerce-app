@@ -1,3 +1,5 @@
+import { pageMeta } from 'src/modules/money/ledger.service';
+import { VendorProductQueryDto } from '../dto/vendor-product-query.dto';
 import {
   Injectable,
   ForbiddenException,
@@ -112,8 +114,11 @@ export class ProductService extends ProductFormat {
     return product;
   }
 
-  async findAllByVendor(vendorId: number) {
-    return this.productRepo.findByVendorId(vendorId);
+  async findAllByVendor(vendorId: number, query: VendorProductQueryDto = {}) {
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 20;
+    const { rows, count } = await this.productRepo.findByVendorId(vendorId, { ...query, page, limit });
+    return { items: rows, meta: pageMeta(page, limit, count) };
   }
 
   async findAllByStore(storeId: number) {

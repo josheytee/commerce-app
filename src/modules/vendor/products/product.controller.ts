@@ -25,7 +25,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { Permissions } from 'src/modules/user/permission/permissions.decorator';
-import { CreateProductWithVariantsDto, UpdateProductDto } from './dto';
+import { CreateProductWithVariantsDto, UpdateProductDto, VendorProductQueryDto } from './dto';
 import { PermissionsGuard } from 'src/modules/user/permission/permissions.guard';
 import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
 
@@ -151,16 +151,11 @@ export class ProductController {
   @Get()
   @ApiSuccessResponse(ProductModel)
   @Permissions('product:view')
-  async findAll(@Param('vendorId', ParseIntPipe) vendorId: number) {
-    const data = await this.productService.findAllByVendor(vendorId);
-
-    return {
-      items: data.rows,
-
-      meta: {
-        count: data.rows.length,
-      },
-    };
+  findAll(
+    @Param('vendorId', ParseIntPipe) vendorId: number,
+    @Query() query: VendorProductQueryDto,
+  ) {
+    return this.productService.findAllByVendor(vendorId, query);
   }
 
   @Get(':id')

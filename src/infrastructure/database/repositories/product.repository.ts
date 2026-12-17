@@ -997,11 +997,50 @@ export class ProductRepository extends BaseRepository<ProductModel> {
         });
     }
 
-    async findByVendorId(vendorId: number) {
+    /** One page of a vendor's products (admin list). */
+    async findByVendorId(
+        vendorId: number,
+        q: {
+            page?: number;
+            limit?: number;
+            status?: string;
+            product_type?: string;
+            store_id?: number;
+            search?: string;
+            sortBy?: string;
+            sortOrder?: 'ASC' | 'DESC';
+        } = {},
+    ) {
+        const page = q.page ?? 1;
+        const limit = q.limit ?? 20;
+        const where: any = { vendor_id: vendorId };
+        if (q.status) where.status = q.status;
+        if (q.product_type) where.product_type = q.product_type;
+        if (q.store_id) where.store_id = q.store_id;
+        const search = q.search?.trim();
+        if (search) {
+            const like = this.model.sequelize!.escape(`%${search}%`);
+            where[Op.or] = [
+                { name: { [Op.iLike]: `%${search}%` } },
+                {
+                    id: {
+                        [Op.in]: Sequelize.literal(
+                            `(SELECT product_id FROM product_variants WHERE sku ILIKE ${like} AND deleted_at IS NULL)`,
+                        ),
+                    },
+                },
+            ];
+        }
+        const sortable = ['created_at', 'name', 'min_variant_price', 'status'];
+        const sortBy = sortable.includes(q.sortBy ?? '') ? q.sortBy! : 'created_at';
+        const sortOrder = q.sortOrder === 'ASC' ? 'ASC' : 'DESC';
         return this.model.findAndCountAll({
-            where: {
-                vendor_id: vendorId,
-            },
+            where,
+            limit,
+            offset: (page - 1) * limit,
+            order: [[sortBy, sortOrder], ['id', 'DESC']],
+            // Variants are one-to-many: count products, not joined rows.
+            distinct: true,
             include: [
                 {
                     model: VendorModel,
