@@ -1,3 +1,5 @@
+import { VendorScope } from 'src/modules/user/permission/vendor-scope.decorator';
+import { UpdateVendorDto } from './onboarding/dto';
 import {
   Controller,
   Get,
@@ -38,6 +40,7 @@ import { VendorFilterDto, VendorListResponseDto } from './onboarding/dto';
 @ApiTags('Vendor Management')
 @Controller('vendors')
 @UseGuards(TokenAuthGuard, PermissionsGuard)
+@VendorScope('vendor', 'id')
 export class VendorController {
   constructor(private readonly vendorService: VendorService) { }
 
@@ -81,9 +84,9 @@ export class VendorController {
   @ApiSuccessResponse(VendorModel)
   update(
     @Param('id') id: number,
-    @Body() data: Partial<VendorModel>,
+    @Body() data: UpdateVendorDto,
   ): Promise<VendorModel> {
-    return this.vendorService.update(id, data);
+    return this.vendorService.update(id, data as Partial<VendorModel>);
   }
 
   @Patch(':id/set-as-default')

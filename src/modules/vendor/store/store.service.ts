@@ -1,3 +1,4 @@
+import { StoreStatusEnum } from 'src/shared';
 import { StoreRepository } from './store.repository';
 import { CreateStoreDto } from './dto';
 import { Sequelize } from 'sequelize-typescript';
@@ -25,7 +26,10 @@ export class StoreService {
       const store = await this.storeRepository.createWithTransaction(
         {
           slug: createStoreDto.slug || StringUtils.slugify(createStoreDto.name),
-          ...createStoreDto,
+          ...sanitizeStoreInput(createStoreDto),
+          vendor_id: createStoreDto.vendor_id,
+          is_verified: false,
+          is_featured: false,
         },
         transaction,
       );
@@ -102,7 +106,7 @@ export class StoreService {
   async update(id: number, data: Partial<StoreModel>): Promise<StoreModel> {
     const [affectedCount, [updatedVendor]] = await this.storeRepository.update(
       id,
-      data,
+      sanitizeStoreInput(data),
     );
     if (affectedCount === 0) {
       throw new NotFoundException('Store not found');
@@ -117,7 +121,10 @@ export class StoreService {
   ): Promise<StoreModel> {
     const store = await this.findOneByVendorId(vendorId, storeId);
 
-    await store.update(data);
+    const changes = sanitizeStoreInput(data);
+    // A suspended store stays suspended until the platform lifts it.
+    if (store.status === StoreStatusEnum.SUSPENDED) delete changes.status;
+    await store.update(changes);
 
     return store;
   }
@@ -126,4 +133,24 @@ export class StoreService {
     const store = await this.findOneByVendorId(vendorId, storeId);
     await store.destroy();
   }
+}
+
+/** Store fields a vendor must never set: verification, featuring and ownership are platform-controlled. */
+const STORE_PROTECTED_FIELDS = [
+  'id',
+  'vendor_id',
+  'is_verified',
+  'is_featured',
+  'created_at',
+  'updated_at',
+  'deleted_at',
+] as const;
+
+function sanitizeStoreInput<T extends object>(data: T): Partial<T> & { status?: any } {
+  const copy: any = { ...data };
+  for (const field of STORE_PROTECTED_FIELDS) delete copy[field];
+  if (copy.status === StoreStatusEnum.SUSPENDED) {
+    throw new BadRequestException('Only the platform can suspend a store');
+  }
+  return copy;
 }

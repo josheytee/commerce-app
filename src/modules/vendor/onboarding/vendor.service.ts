@@ -14,7 +14,13 @@ import {
 import { Sequelize } from 'sequelize-typescript';
 import { RoleRepository } from '../../user/role/role.repository';
 import { UserVendorRoleRepository } from '../../user/user-vendor-role/user-vendor-role.repository';
-import { CreateVendorDto, VendorFilterDto, VendorListResponseDto } from './dto';
+import {
+  CreateVendorDto,
+  stripVendorProtectedFields,
+  VendorFilterDto,
+  VendorListResponseDto,
+} from './dto';
+import { VendorStatusEnum } from 'src/shared';
 import { MediaRepository } from 'src/infrastructure/database/repositories';
 
 @Injectable()
@@ -41,6 +47,7 @@ export class VendorService {
       //   throw new Error('User already has a vendor account');
       // }
       const vendorData = {
+        // Protected fields are stripped below, then set to safe defaults.
         //   business_name: createVendorDto.business_name,
         //   business_phone: createVendorDto.business_phone,
         //   business_email: createVendorDto.business_email,
@@ -66,7 +73,10 @@ export class VendorService {
         //   metadata: createVendorDto.metadata || {},
         //   user_id: createVendorDto.user_id,
         //   category_id: createVendorDto.category_id,
-        ...createVendorDto,
+        ...stripVendorProtectedFields(createVendorDto),
+        user_id: createVendorDto.user_id,
+        status: VendorStatusEnum.PENDING,
+        is_verified: false,
       };
 
       // Remove undefined values
@@ -194,7 +204,7 @@ export class VendorService {
   async update(id: number, data: Partial<VendorModel>): Promise<VendorModel> {
     const [affectedCount, [updatedVendor]] = await this.vendorRepository.update(
       id,
-      data,
+      stripVendorProtectedFields(data) as Partial<VendorModel>,
     );
     if (affectedCount === 0) {
       throw new NotFoundException('VendorModel not found');

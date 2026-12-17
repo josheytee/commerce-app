@@ -2,6 +2,8 @@ import {
   ApiHideProperty,
   ApiProperty,
   ApiPropertyOptional,
+  OmitType,
+  PartialType,
 } from '@nestjs/swagger';
 import {
   IsString,
@@ -207,4 +209,47 @@ export class CreateVendorDto {
   @IsNumber()
   @IsOptional()
   category_id?: number;
+}
+
+/**
+ * Fields a vendor must never set on itself. Verification and status are
+ * decided by the platform; ratings are computed; ownership comes from the
+ * authenticated user; the default vendor is chosen via set-as-default.
+ */
+export const VENDOR_PROTECTED_FIELDS = [
+  'id',
+  'user_id',
+  'status',
+  'is_verified',
+  'verified_at',
+  'submitted_at',
+  'reviewed_at',
+  'rejection_reason',
+  'is_default',
+  'rating_average',
+  'total_ratings',
+  'total_reviews',
+  'created_at',
+  'updated_at',
+  'deleted_at',
+] as const;
+
+/** Body for POST /vendors. */
+export class OnboardVendorDto extends OmitType(CreateVendorDto, [
+  'user_id',
+  'status',
+  'is_verified',
+  'is_default',
+  'rating_average',
+  'total_ratings',
+  'total_reviews',
+] as const) { }
+
+/** Body for PATCH /vendors/:id. */
+export class UpdateVendorDto extends PartialType(OnboardVendorDto) { }
+
+export function stripVendorProtectedFields<T extends object>(data: T): Partial<T> {
+  const copy: any = { ...data };
+  for (const field of VENDOR_PROTECTED_FIELDS) delete copy[field];
+  return copy;
 }
