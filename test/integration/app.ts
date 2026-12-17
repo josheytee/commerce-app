@@ -29,6 +29,19 @@ export class FakeFlutterwave {
   async findTransactionByReference(txRef: string) {
     return this.transactions.get(txRef) ?? null;
   }
+  banks = [
+    { code: '044', name: 'Access Bank' },
+    { code: '058', name: 'GTBank' },
+  ];
+  /** account number -> holder name; anything else does not resolve. */
+  accounts = new Map<string, string>([['0123456789', 'ADA LOVELACE STORES']]);
+  async listBanks() {
+    return this.banks;
+  }
+  async resolveAccount(accountNumber: string, bankCode: string) {
+    if (!this.banks.some((b) => b.code === bankCode)) return null;
+    return this.accounts.get(accountNumber) ?? null;
+  }
   isValidWebhookSignature() {
     return true;
   }

@@ -51,3 +51,4 @@ export * from './service-booking.model';
 export * from './shipment-events.model';
 export * from './api-client.model';
 export * from './vendor-ledger-entry.model';
+export * from './vendor-payout-account.model';

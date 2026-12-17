@@ -135,3 +135,22 @@ export async function deliver(orders: any, orderId: number) {
   await orders.shipOrder(orderId, 'TRK-1', 'GIG');
   return orders.deliverOrder(orderId);
 }
+
+/** A staff member of a vendor (non-owner role) holding the given permissions. */
+export async function makeMember(sequelize: Sequelize, vendorId: number, permissions: string[]) {
+  const m = sequelize.models as any;
+  const u = uniq();
+  const user = await m.UserModel.create({
+    username: `staff_${u}`,
+    email: `staff_${u}@example.test`,
+    password_hash: bcrypt.hashSync(PASSWORD, 4),
+    gender: 'female',
+  });
+  const [role] = await m.RoleModel.findOrCreate({ where: { id: 2 }, defaults: { id: 2, name: 'staff' } });
+  const membership = await m.UserVendorRoleModel.create({ user_id: user.id, vendor_id: vendorId, role_id: role.id });
+  for (const name of permissions) {
+    const [p] = await m.PermissionModel.findOrCreate({ where: { name }, defaults: { name } });
+    await m.UserVendorRolePermissionModel.create({ user_vendor_role_id: membership.id, permission_id: p.id });
+  }
+  return user;
+}

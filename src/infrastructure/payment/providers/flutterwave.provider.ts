@@ -26,6 +26,11 @@ export interface FlutterwaveTransaction {
   created_at?: string;
 }
 
+export interface FlutterwaveBank {
+  code: string;
+  name: string;
+}
+
 export class PaymentProviderError extends Error {
   constructor(
     message: string,
@@ -107,6 +112,34 @@ export class FlutterwavePaymentProvider {
         error instanceof PaymentProviderError &&
         (error.httpStatus === 400 || error.httpStatus === 404)
       ) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  /** Banks Flutterwave can pay out to in a country (ISO code, e.g. NG). */
+  async listBanks(country = 'NG'): Promise<FlutterwaveBank[]> {
+    const body = await this.request('GET', `/banks/${encodeURIComponent(country)}`);
+    return (body?.data ?? [])
+      .filter((b: any) => b?.code && b?.name)
+      .map((b: any) => ({ code: String(b.code), name: String(b.name) }));
+  }
+
+  /**
+   * The account holder's name for a bank account, or null when the bank
+   * reports no such account. Server errors still throw.
+   */
+  async resolveAccount(accountNumber: string, bankCode: string): Promise<string | null> {
+    try {
+      const body = await this.request('POST', '/accounts/resolve', {
+        account_number: accountNumber,
+        account_bank: bankCode,
+      });
+      const name = body?.data?.account_name;
+      return name ? String(name) : null;
+    } catch (error) {
+      if (error instanceof PaymentProviderError && error.httpStatus !== undefined && error.httpStatus < 500) {
         return null;
       }
       throw error;
