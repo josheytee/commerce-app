@@ -11,6 +11,7 @@ import { Sequelize } from 'sequelize-typescript';
 import { OrderItemModel, OrderModel, ServiceBookingModel, StoreModel } from 'src/infrastructure';
 import { NotificationService } from 'src/modules/notifications/notification.service';
 import { OrderService } from 'src/modules/vendor/orders/order.service';
+import { orderItemName } from 'src/modules/vendor/orders/order-item-name';
 import { BookingStatusEnum } from 'src/shared';
 import { daysBetween, lagosInstant, lagosNow, toClock, toMinutes } from './booking-time';
 
@@ -217,6 +218,5 @@ export class AppointmentService implements OnApplicationBootstrap, OnApplication
 }
 
 function serviceName(item: OrderItemModel): string {
-  const snap: any = item.product_variant_snapshot ?? {};
-  return [snap.product_name, snap.variant_name].filter(Boolean).join(' – ') || 'Service';
+  return orderItemName(item.product_variant_snapshot, 'Service');
 }

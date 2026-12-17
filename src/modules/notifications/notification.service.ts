@@ -1,4 +1,5 @@
 import { Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
+import { orderItemName } from 'src/modules/vendor/orders/order-item-name';
 import { QueryTypes, Transaction } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 import {
@@ -219,7 +220,7 @@ export class NotificationService implements OnApplicationBootstrap, OnApplicatio
       order.items ??
       (await OrderItemModel.findAll({ where: { order_id: order.id }, transaction: t }));
     const lines = items.map((i) => ({
-      name: [i.product_variant_snapshot?.product_name, i.product_variant_snapshot?.variant_name].filter(Boolean).join(' – ') || 'Item',
+      name: orderItemName(i.product_variant_snapshot),
       quantity: i.quantity,
       total: i.total_price,
     }));

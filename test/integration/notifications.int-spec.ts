@@ -30,7 +30,7 @@ describe('email notifications', () => {
     const toBuyer = t.mail.to(buyer.user.email);
     expect(toBuyer).toHaveLength(1);
     expect(toBuyer[0].subject).toContain(`Order ${order.order_reference} confirmed`);
-    expect(toBuyer[0].text).toContain('2 × ');
+    expect(toBuyer[0].text).toContain(`2 × ${shop.product.name}`);
     expect(toBuyer[0].text).toContain('₦15,000.00');
     const toVendor = t.mail.to(shop.owner.email);
     expect(toVendor).toHaveLength(1);

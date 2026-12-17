@@ -58,6 +58,7 @@ describe('appointments: after a booking is paid', () => {
     const code = await codeFor(b.buyer.user.email);
     const mail = t.mail.to(b.buyer.user.email).find((x) => x.subject.startsWith('Booked:'))!;
     expect(mail.text).toContain(`${lagosDate(3)}, 11:00–12:00`);
+    expect(mail.subject).toContain(`Booked: ${b.shop.product.name} on`);
     expect(code).toMatch(/^\d{6}$/);
 
     const mine = await http().get('/api/v1/orders').set('Authorization', `Bearer ${b.token}`);
@@ -68,7 +69,7 @@ describe('appointments: after a booking is paid', () => {
     const list = await http().get(`/api/v1/vendors/${b.shop.vendor.id}/bookings?date=${lagosDate(3)}`).set('Authorization', `Bearer ${b.owner}`);
     expect(list.status).toBe(200);
     expect(list.body.data).toEqual([
-      expect.objectContaining({ id: b.booking.id, status: 'confirmed', start_time: '11:00', order: expect.objectContaining({ id: b.order.id }) }),
+      expect.objectContaining({ id: b.booking.id, status: 'confirmed', start_time: '11:00', service: b.shop.product.name, order: expect.objectContaining({ id: b.order.id }) }),
     ]);
   });
 

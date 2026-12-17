@@ -14,6 +14,7 @@ import { nanoid } from 'nanoid';
 import { FlutterwavePaymentProvider } from 'src/infrastructure/payment/providers/flutterwave.provider';
 import { toTxRef } from './payments/tx-ref';
 import { assertTransition } from './order-transitions';
+import { orderItemName } from './order-item-name';
 import { lagosInstant, toClock, toMinutes } from 'src/modules/bookings/booking-time';
 import { LedgerService } from 'src/modules/money/ledger.service';
 import { NotificationService } from 'src/modules/notifications/notification.service';
@@ -1772,13 +1773,12 @@ export class OrderService {
     const found = await this.appointmentBooking(order, t);
     if (!found) return;
     const code = await this.issueHandoverCode(order, t);
-    const snap: any = found.item.product_variant_snapshot ?? {};
     await this.notify.toCustomer(
       order,
       'booking.confirmed',
       {
         code,
-        service: [snap.product_name, snap.variant_name].filter(Boolean).join(' – ') || 'Your booking',
+        service: orderItemName(found.item.product_variant_snapshot, 'Your booking'),
         date: String(found.booking.booking_date),
         start_time: toClock(toMinutes(String(found.booking.start_time))),
         end_time: toClock(toMinutes(String(found.booking.end_time))),
