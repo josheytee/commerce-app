@@ -1,4 +1,4 @@
-import { INestApplication, ValidationPipe, VersioningType } from '@nestjs/common';
+import { INestApplication, ValidationPipe, VERSION_NEUTRAL, VersioningType } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import helmet from 'helmet';
 import { join } from 'path';
@@ -31,6 +31,31 @@ export function configureApp(app: INestApplication): void {
   // are stripped (not rejected) so existing clients keep working.
   express.useGlobalPipes(new ValidationPipe(GLOBAL_VALIDATION_OPTIONS));
 
+  // Versioned API: every route is served under /api/v1/... . The
+  // unversioned /api/... paths still work for existing clients but are
+  // deprecated (see markUnversionedDeprecated).
+  express.use(markUnversionedDeprecated);
   express.setGlobalPrefix('api');
-  express.enableVersioning({ type: VersioningType.URI });
+  express.enableVersioning({
+    type: VersioningType.URI,
+    defaultVersion: [VERSION_NEUTRAL, API_VERSION],
+  });
+}
+
+export const API_VERSION = '1';
+
+/** Paths that are not API resources and stay unversioned. */
+const UNVERSIONED_OK = /^\/api\/(docs|docs-json|docs-yaml)(\/|$)/;
+
+/**
+ * Unversioned /api/... requests get `Deprecation: true` and a Link to the
+ * /api/v1 equivalent (RFC 8594 / draft-ietf-httpapi-deprecation-header).
+ */
+function markUnversionedDeprecated(req: any, res: any, next: () => void) {
+  const path: string = req.path ?? '';
+  if (path.startsWith('/api/') && !/^\/api\/v\d+(\/|$)/.test(path) && !UNVERSIONED_OK.test(path)) {
+    res.setHeader('Deprecation', 'true');
+    res.setHeader('Link', `</api/v${API_VERSION}${path.slice(4)}>; rel="successor-version"`);
+  }
+  next();
 }
