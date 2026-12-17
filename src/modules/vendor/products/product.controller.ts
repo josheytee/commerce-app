@@ -28,7 +28,6 @@ import { Permissions } from 'src/modules/user/permission/permissions.decorator';
 import { CreateProductWithVariantsDto, UpdateProductDto } from './dto';
 import { PermissionsGuard } from 'src/modules/user/permission/permissions.guard';
 import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
-import { Public } from 'src/modules/auth/decorators/public.decorator';
 
 @ApiTags('Vendor - Products')
 @Controller('vendors/:vendorId/products')
@@ -143,7 +142,6 @@ export class ProductController {
 
   @Get('search')
   @ApiSuccessResponse(ProductModel)
-  @Public()
   async searchByAttributes(
     @Query('attributes') attributes: { attributeId: number; value: string }[],
   ) {
@@ -153,7 +151,6 @@ export class ProductController {
   @Get()
   @ApiSuccessResponse(ProductModel)
   @Permissions('product:view')
-  @Public()
   async findAll(@Param('vendorId', ParseIntPipe) vendorId: number) {
     const data = await this.productService.findAllByVendor(vendorId);
 
@@ -168,7 +165,6 @@ export class ProductController {
 
   @Get(':id')
   @Permissions('product:view')
-  @Public()
   @ApiSuccessResponse(ProductModel)
   findOne(
     @Param('id') id: number,

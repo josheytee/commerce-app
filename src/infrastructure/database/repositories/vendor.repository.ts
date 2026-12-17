@@ -1,5 +1,7 @@
 // repositories/vendor.repository.ts
 import { Injectable } from '@nestjs/common';
+import { SELLING_VENDOR_STATUS } from '../selling-vendor';
+import { clientVendorScope } from 'src/shared/logging/request-context';
 import { InjectModel } from '@nestjs/sequelize';
 import { BaseRepository } from 'src/infrastructure/database/repositories/base.repository';
 import {
@@ -20,6 +22,25 @@ import {
     VendorListResponseDto,
     VendorSortBy,
 } from '../../../modules/vendor/onboarding/dto';
+
+/** Vendor fields anyone may see. */
+export const PUBLIC_VENDOR_ATTRIBUTES = [
+    'id',
+    'business_name',
+    'slug',
+    'business_type',
+    'business_description',
+    'business_short_description',
+    'rating_average',
+    'total_ratings',
+    'total_reviews',
+    'delivery_options',
+    'status',
+    'is_verified',
+    'verified_at',
+    'category_id',
+    'created_at',
+];
 
 @Injectable()
 export class VendorRepository extends BaseRepository<VendorModel> {
@@ -91,17 +112,14 @@ export class VendorRepository extends BaseRepository<VendorModel> {
             featured,
         } = filters;
 
-        // Build where clause
-        const where: any = {};
-
-        // Status filter
-        if (userId) {
-            where.user_id = userId;
-        }
-        // Status filter
-        if (status) {
-            where.status = status;
-        }
+        // Public listing: only vendors that are selling (verified, not
+        // suspended or closed), and only public fields. A vendor's API
+        // client sees only that vendor.
+        const where: any = { status: SELLING_VENDOR_STATUS };
+        const scope = clientVendorScope();
+        if (scope !== undefined) where.id = scope;
+        void status;
+        void userId;
 
         // Category filter
         if (categoryId) {
@@ -113,10 +131,8 @@ export class VendorRepository extends BaseRepository<VendorModel> {
             where.is_verified = isVerified;
         }
 
-        // Featured filter
-        if (isFeatured !== undefined) {
-            where.is_featured = isFeatured;
-        }
+        // (Vendors have no is_featured column: isFeatured/featured are ignored.)
+        void isFeatured;
 
         // Search filter
         if (search) {
@@ -170,7 +186,7 @@ export class VendorRepository extends BaseRepository<VendorModel> {
             {
                 model: CategoryModel,
                 as: 'category',
-                attributes: ['id', 'name', 'slug'],
+                attributes: ['id', 'name', 'icon'],
             },
             {
                 model: StoreModel,
@@ -189,11 +205,6 @@ export class VendorRepository extends BaseRepository<VendorModel> {
                 as: 'cover_image',
                 required: false,
                 attributes: ['id', 'url', 'thumbnail_url', 'alt_text'],
-            },
-            {
-                model: UserModel,
-                as: 'user',
-                attributes: ['id', 'first_name', 'last_name', 'email', 'phone_number'],
             },
         ];
 
@@ -238,7 +249,9 @@ export class VendorRepository extends BaseRepository<VendorModel> {
 
             const vendorIds = orderCounts.map((o: any) => o.vendor_id);
             if (vendorIds.length > 0) {
-                where.id = { [Op.in]: vendorIds };
+                where.id = scope !== undefined
+                    ? (vendorIds.includes(scope) ? scope : -1)
+                    : { [Op.in]: vendorIds };
             } else {
                 return {
                     data: [],
@@ -257,14 +270,12 @@ export class VendorRepository extends BaseRepository<VendorModel> {
             order = [['updated_at', 'DESC']];
         }
 
-        // Featured vendors
-        if (featured) {
-            where.is_featured = true;
-        }
+        void featured;
 
         // Execute main query
         const { rows, count } = await this.vendorModel.findAndCountAll({
             where,
+            attributes: PUBLIC_VENDOR_ATTRIBUTES,
             include,
             order,
             offset,
@@ -341,9 +352,22 @@ export class VendorRepository extends BaseRepository<VendorModel> {
         });
     }
 
-    async findWithFullDetails(id: number): Promise<VendorModel | null> {
-        return this.findById(id, {
-            include: ['user', 'logo', 'cover_image', 'stores', 'users', 'orders'],
+    /**
+     * A vendor's public profile: selling vendors only, public fields only
+     * (no owner or staff accounts, orders, tax or KYC documents).
+     */
+    async findPublicProfile(id: number): Promise<VendorModel | null> {
+        const scope = clientVendorScope();
+        if (scope !== undefined && scope !== Number(id)) return null;
+        return this.vendorModel.findOne({
+            where: { id, status: SELLING_VENDOR_STATUS },
+            attributes: PUBLIC_VENDOR_ATTRIBUTES,
+            include: [
+                { model: CategoryModel, as: 'category', attributes: ['id', 'name', 'icon'] },
+                { model: MediaModel, as: 'logo', required: false, attributes: ['id', 'url', 'thumbnail_url', 'alt_text'] },
+                { model: MediaModel, as: 'cover_image', required: false, attributes: ['id', 'url', 'thumbnail_url', 'alt_text'] },
+                { model: StoreModel, as: 'stores', required: false, attributes: ['id', 'name', 'slug', 'description', 'status', 'is_verified'] },
+            ],
         });
     }
 

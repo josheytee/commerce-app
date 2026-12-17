@@ -20,7 +20,6 @@ import { ApiSuccessResponse } from 'src/shared/dto/common/api.response';
 import { PermissionsGuard } from 'src/modules/user/permission/permissions.guard';
 import { Permissions } from 'src/modules/user/permission/permissions.decorator';
 import { ProductModel, StoreModel } from 'src/infrastructure';
-import { Public } from 'src/modules/auth/decorators/public.decorator';
 import { ProductService } from '../products/services';
 import { AuthenticatedRequest } from 'src/modules/auth';
 
@@ -52,7 +51,6 @@ export class StoreController {
   @Get()
   @Permissions('store:view')
   @ApiSuccessResponse(StoreModel)
-  @Public()
   findAll(
     @Param('vendorId', ParseIntPipe) vendorId: number,
     @Req() req: AuthenticatedRequest,
@@ -62,7 +60,6 @@ export class StoreController {
 
   @Get(':id')
   @Permissions('store:view')
-  @Public()
   @ApiSuccessResponse(StoreModel)
   findOne(
     @Param('vendorId', ParseIntPipe) vendorId: number,
@@ -73,7 +70,6 @@ export class StoreController {
 
   @Get(':id/products')
   @Permissions('store:view')
-  @Public()
   @ApiSuccessResponse(ProductModel)
   async findOneProducts(
     @Param('vendorId', ParseIntPipe) vendorId: number,

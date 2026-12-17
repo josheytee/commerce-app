@@ -108,6 +108,55 @@ describe('store, product, cart and tracking endpoints', () => {
     });
   });
 
+  describe('public vendor profiles', () => {
+    it('show only public fields: no accounts, password hashes, orders or KYC data', async () => {
+      const shop = await makeProduct(t.sequelize);
+      await shop.vendor.update({ tax_id: 'TIN-SECRET-1', document_url: 'https://kyc.example/doc.pdf' });
+      const buyer = await makeCustomer(t.sequelize);
+      await t.app.get(CartService).addToCart(buyer.customer.id, {
+        product_id: shop.product.id, product_variant_id: shop.variant.id, store_id: shop.store.id, quantity: 1,
+      } as any);
+      const { OrderService } = await import('src/modules/vendor/orders/order.service');
+      await t.app.get(OrderService).createCheckoutFromCart(buyer.customer.id, buyer.address.id, require('crypto').randomUUID());
+
+      for (const res of [
+        await http().get(`/api/v1/vendors/${shop.vendor.id}`),
+        await http().get('/api/v1/vendors?limit=100'),
+      ]) {
+        expect(res.status).toBe(200);
+        const body = JSON.stringify(res.body);
+        expect(body).toContain(shop.vendor.slug);
+        for (const secret of ['password_hash', shop.owner.email, 'Allen Avenue', 'TIN-SECRET-1', 'kyc.example', '"orders"', '"users"']) {
+          expect([secret, body.includes(secret)]).toEqual([secret, false]);
+        }
+      }
+    });
+
+    it("vendor dashboard routes (drafts, cost prices) need the vendor's members", async () => {
+      const shop = await makeProduct(t.sequelize);
+      await shop.variant.update({ cost_price: 4321 });
+      const v = shop.vendor.id;
+      const paths = [`/api/v1/vendors/${v}/stores`, `/api/v1/vendors/${v}/stores/${shop.store.id}`,
+        `/api/v1/vendors/${v}/products`, `/api/v1/vendors/${v}/products/${shop.product.id}`];
+      const stranger = await login(t.app, (await makeProduct(t.sequelize)).owner.email);
+      const owner = await login(t.app, shop.owner.email);
+      for (const path of paths) {
+        expect([path, (await http().get(path)).status]).toEqual([path, 401]);
+        expect([403, 404]).toContain((await http().get(path).set('Authorization', `Bearer ${stranger}`)).status);
+        expect([path, (await http().get(path).set('Authorization', `Bearer ${owner}`)).status]).toEqual([path, 200]);
+      }
+    });
+
+    it('hide vendors that are not selling', async () => {
+      const shop = await makeProduct(t.sequelize);
+      await shop.vendor.update({ status: 'pending' });
+      expect((await http().get(`/api/v1/vendors/${shop.vendor.id}`)).status).toBe(404);
+      const list = await http().get('/api/v1/vendors?status=pending&limit=100');
+      expect(list.status).toBe(200);
+      expect(JSON.stringify(list.body)).not.toContain(shop.vendor.slug);
+    });
+  });
+
   describe('product list queries', () => {
     const slugs = (res: any) => (res.body.data ?? res.body.items ?? []).map((p: any) => p.slug);
 

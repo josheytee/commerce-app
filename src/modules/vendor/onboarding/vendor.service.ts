@@ -136,9 +136,9 @@ export class VendorService {
   }
 
   async getVendor(id: number): Promise<VendorModel> {
-    const vendor = await this.vendorRepository.findWithFullDetails(id);
+    const vendor = await this.vendorRepository.findPublicProfile(id);
     if (!vendor) {
-      throw new NotFoundException('VendorModel not found');
+      throw new NotFoundException('Vendor not found');
     }
     return vendor;
   }
