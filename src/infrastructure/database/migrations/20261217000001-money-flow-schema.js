@@ -193,11 +193,20 @@ module.exports = {
       UPDATE cart_items SET item_type = 'physical'
        WHERE item_type IS NULL AND service_booking_id IS NULL;
 
-      UPDATE cart_items ci SET inventory_reservation_id = r.id
-        FROM inventory_reservations r
-       WHERE ci.inventory_reservation_id IS NULL
-         AND r.cart_item_id = ci.id
-         AND r.status::text = 'held';
+    `);
+    // Older databases link reservations to cart items; fresh ones don't
+    // have that column until a later migration.
+    await q(`
+      DO $$ BEGIN
+        IF EXISTS (SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = 'inventory_reservations' AND column_name = 'cart_item_id') THEN
+          UPDATE cart_items ci SET inventory_reservation_id = r.id
+            FROM inventory_reservations r
+           WHERE ci.inventory_reservation_id IS NULL
+             AND r.cart_item_id = ci.id
+             AND r.status::text = 'held';
+        END IF;
+      END $$;
     `);
   },
 

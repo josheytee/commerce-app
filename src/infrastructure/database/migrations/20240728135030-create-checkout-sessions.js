@@ -63,12 +63,11 @@ module.exports = {
         onDelete: 'RESTRICT',
         onUpdate: 'CASCADE',
       },
+      // carts is created later (20240816224851-create-carts), which adds
+      // this column's foreign key.
       cart_id: {
         type: DataTypes.INTEGER,
         allowNull: false,
-        references: { model: 'carts', key: 'id' },
-        onDelete: 'RESTRICT',
-        onUpdate: 'CASCADE',
       },
 
       // ---- Financials ----

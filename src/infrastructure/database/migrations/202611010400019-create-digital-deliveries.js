@@ -1,5 +1,10 @@
 'use strict';
 
+const {
+  addForeignKeyIfMissing,
+  dropForeignKeyIfExists,
+} = require('../migration-helpers');
+
 /** @type {import('sequelize-cli').Migration} */
 module.exports = {
   async up(queryInterface, Sequelize) {
@@ -76,9 +81,14 @@ module.exports = {
     await queryInterface.addIndex('digital_deliveries', ['status'], {
       name: 'dig_del_status_idx',
     });
+    // order_items (2024) couldn't reference this table yet.
+    await addForeignKeyIfMissing(queryInterface, {
+      table: 'order_items', column: 'digital_delivery_id', references: 'digital_deliveries',
+    });
   },
 
   async down(queryInterface) {
+    await dropForeignKeyIfExists(queryInterface, { table: 'order_items', column: 'digital_delivery_id' });
     await queryInterface.dropTable('digital_deliveries');
     await queryInterface.sequelize.query(
       `DROP TYPE IF EXISTS "enum_digital_delivery_status"`,

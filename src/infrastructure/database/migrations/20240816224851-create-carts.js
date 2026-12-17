@@ -39,9 +39,24 @@ module.exports = {
         allowNull: false,
       },
     });
+
+    // checkout_sessions ran first and couldn't reference carts yet.
+    await queryInterface.sequelize.query(`
+      DO $$ BEGIN
+        IF to_regclass('checkout_sessions') IS NOT NULL AND NOT EXISTS (
+          SELECT 1 FROM pg_constraint WHERE conname = 'checkout_sessions_cart_id_fkey'
+        ) THEN
+          ALTER TABLE checkout_sessions ADD CONSTRAINT checkout_sessions_cart_id_fkey
+            FOREIGN KEY (cart_id) REFERENCES carts(id) ON DELETE RESTRICT ON UPDATE CASCADE;
+        END IF;
+      END $$
+    `);
   },
 
   down: async (queryInterface, Sequelize) => {
+    await queryInterface.sequelize.query(
+      'ALTER TABLE IF EXISTS checkout_sessions DROP CONSTRAINT IF EXISTS checkout_sessions_cart_id_fkey',
+    );
     await queryInterface.dropTable('carts');
   },
 };
