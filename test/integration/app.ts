@@ -42,6 +42,25 @@ export class FakeFlutterwave {
     if (!this.banks.some((b) => b.code === bankCode)) return null;
     return this.accounts.get(accountNumber) ?? null;
   }
+  refunds: any[] = [];
+  /** Status Flutterwave reports for new refunds. */
+  refundStatus = 'completed';
+  failNextRefund: Error | null = null;
+  async refundTransaction(transactionId: string | number, amount: number) {
+    if (this.failNextRefund) {
+      const e = this.failNextRefund;
+      this.failNextRefund = null;
+      throw e;
+    }
+    const refund = { id: 7000 + this.refunds.length, status: this.refundStatus, amount, transactionId: String(transactionId) };
+    this.refunds.push(refund);
+    return { ...refund };
+  }
+  async getRefund(id: string | number) {
+    const r = this.refunds.find((x) => String(x.id) === String(id));
+    if (!r) throw new Error('not found');
+    return { ...r };
+  }
   transfers: any[] = [];
   /** Set to make the next createTransfer throw (e.g. a PaymentProviderError). */
   failNextTransfer: Error | null = null;

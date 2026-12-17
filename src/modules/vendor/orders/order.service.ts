@@ -637,57 +637,54 @@ export class OrderService {
   // REFUNDS
   // ============================================================
 
-  async refundOrder(
+  /**
+   * Record money that has gone back to the customer (a completed refund).
+   * Partial refunds keep the order's lifecycle status; a full refund marks
+   * it refunded (a cancelled order stays cancelled). The vendor's ledger is
+   * debited if the sale was already credited. Call inside the transaction
+   * that completes the refund.
+   */
+  async recordRefund(
     orderId: number,
+    refundId: number,
     amount: number,
-    reason: string,
-    actorId: number | null = null,
+    note: string,
+    actorId: number | null,
+    t: Transaction,
   ): Promise<OrderModel> {
-    if (amount <= 0) throw new BadRequestException('Refund amount must be > 0');
-
-    await this.sequelize.transaction(async (t) => {
-      const order = await this.orderRepo.findById(orderId, {
-        transaction: t,
-        lock: t.LOCK.UPDATE,
-      });
-      if (!order) throw new NotFoundException(`Order ${orderId} not found`);
-
-      const already = toMoney(order.amount_refunded);
-      const total = toMoney(order.total_amount);
-      if (already + amount > total) {
-        throw new BadRequestException(
-          `Refund exceeds order total (${already} + ${amount} > ${total})`,
-        );
-      }
-
-      const newRefunded = round2(already + amount);
-      const fullyRefunded = newRefunded >= total;
-
-      await order.update(
-        {
-          amount_refunded: moneyStr(newRefunded),
-          status: fullyRefunded
-            ? OrderStatusEnum.REFUNDED
-            : OrderStatusEnum.PARTIALLY_REFUNDED,
-        },
-        { transaction: t },
-      );
-
-      await this.logStatusHistory(
-        orderId,
-        fullyRefunded
-          ? OrderStatusEnum.REFUNDED
-          : OrderStatusEnum.PARTIALLY_REFUNDED,
-        `Refund of ${amount} issued: ${reason}`,
-        'admin',
-        actorId,
-        t,
-      );
-
-      await this.recomputeSessionRefundedAmount(order.checkout_session_id, t);
+    if (!(amount > 0)) throw new BadRequestException('Refund amount must be > 0');
+    const order = await this.orderRepo.findById(orderId, {
+      transaction: t,
+      lock: t.LOCK.UPDATE,
     });
+    if (!order) throw new NotFoundException(`Order ${orderId} not found`);
 
-    return (await this.orderRepo.findById(orderId))!;
+    const already = toMoney(order.amount_refunded);
+    const paid = toMoney(order.amount_paid);
+    const newRefunded = round2(already + amount);
+    if (newRefunded > paid + 0.005) {
+      throw new BadRequestException(
+        `Refund exceeds what was paid (${moneyStr(already)} + ${moneyStr(amount)} > ${moneyStr(paid)})`,
+      );
+    }
+    const fullyRefunded = newRefunded >= paid - 0.005;
+    const status =
+      fullyRefunded && order.status !== OrderStatusEnum.CANCELLED
+        ? OrderStatusEnum.REFUNDED
+        : order.status;
+
+    await order.update({ amount_refunded: moneyStr(newRefunded), status }, { transaction: t });
+    await this.logStatusHistory(
+      orderId,
+      status,
+      `Refund of ${moneyStr(amount)} completed${note ? `: ${note}` : ''}`,
+      'admin',
+      actorId,
+      t,
+    );
+    await this.recomputeSessionRefundedAmount(order.checkout_session_id, t);
+    await this.ledger.debitRefund(order, refundId, amount, t);
+    return order;
   }
 
   private async recomputeSessionRefundedAmount(

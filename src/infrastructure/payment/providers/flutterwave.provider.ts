@@ -52,6 +52,14 @@ export interface FlutterwaveTransfer {
   complete_message?: string;
 }
 
+/** The fields of a Flutterwave refund we rely on. */
+export interface FlutterwaveRefund {
+  id: number;
+  /** completed, pending (or another provider status); lower-cased. */
+  status: string;
+  amount: number;
+}
+
 export class PaymentProviderError extends Error {
   constructor(
     message: string,
@@ -165,6 +173,30 @@ export class FlutterwavePaymentProvider {
       }
       throw error;
     }
+  }
+
+  /** Refund part or all of a successful charge (our payment_reference). */
+  async refundTransaction(transactionId: string | number, amount: number): Promise<FlutterwaveRefund> {
+    const id = String(transactionId);
+    if (!/^\d{1,20}$/.test(id)) throw new PaymentProviderError('Invalid transaction id', 400);
+    const body = await this.request('POST', `/transactions/${id}/refund`, { amount });
+    return this.toRefund(body?.data);
+  }
+
+  async getRefund(refundId: string | number): Promise<FlutterwaveRefund> {
+    const id = String(refundId);
+    if (!/^\d{1,20}$/.test(id)) throw new PaymentProviderError('Invalid refund id', 400);
+    const body = await this.request('GET', `/refunds/${id}`);
+    return this.toRefund(body?.data);
+  }
+
+  private toRefund(data: any): FlutterwaveRefund {
+    if (!data || data.id === undefined) throw new PaymentProviderError('Flutterwave returned no refund');
+    return {
+      id: Number(data.id),
+      status: String(data.status ?? '').toLowerCase(),
+      amount: Number(data.amount_refunded ?? data.amount),
+    };
   }
 
   /** Send money to a bank account. Settles later (webhook transfer.completed). */
