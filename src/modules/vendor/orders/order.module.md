@@ -421,7 +421,8 @@ Every vendor endpoint:
 
 | Method | Path                                                              | Purpose                         |
 | ------ | ----------------------------------------------------------------- | ------------------------------- |
-| GET    | `/vendors/:vendorId/orders/stats`                                 | Aggregate stats                 |
+| GET    | `/vendors/:vendorId/orders/stats`                                 | Counts by status; money over sold orders |
+| GET    | `/vendors/:vendorId/orders/sales?days=30`                         | Sales per Lagos day, best sellers |
 | GET    | `/vendors/:vendorId/orders`                                       | List vendor orders              |
 | GET    | `/vendors/:vendorId/orders/:orderId`                              | Order details                   |
 | PATCH  | `/vendors/:vendorId/orders/:orderId/status`                       | Update status (validated)       |
@@ -551,7 +552,7 @@ Closes the return window and prevents stale pending orders.
 11. **Partial refunds** — an order item can be refunded independently.
 12. **Order splitting** — a single order shipped from multiple warehouses (once locations exist).
 13. **Digital deliverables** — `createDigitalDelivery` creates a placeholder row; actual file/URL resolution belongs in a `DigitalDeliveryService`.
-14. **Analytics** — `getVendorStats` works, but daily/weekly aggregations for dashboards are not implemented.
+14. **Analytics** — `VendorSalesService`: `stats` (counts by status; money over sold orders, valued as the ledger values them: amount paid less refunds) and `sales` (per Lagos day, the period before, top 5 products). "Sold" = `SOLD_STATUSES`: paid and not cancelled or fully refunded. The ledger stays the record of what is owed.
 
 ---
 

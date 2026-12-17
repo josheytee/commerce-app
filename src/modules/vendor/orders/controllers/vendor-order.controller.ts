@@ -1,4 +1,6 @@
 import { pageMeta } from 'src/modules/money/ledger.service';
+import { VendorSalesService } from '../vendor-sales.service';
+import { SalesQueryDto } from '../dto/sales-query.dto';
 // src/modules/order/controllers/vendor-order.controller.ts
 import {
   BadRequestException,
@@ -64,7 +66,10 @@ import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
 })
 @Controller('vendors/:vendorId/orders')
 export class VendorOrderController {
-  constructor(private readonly orderService: OrderService) { }
+  constructor(
+    private readonly orderService: OrderService,
+    private readonly sales: VendorSalesService,
+  ) { }
 
   // ============================================================
   // STATISTICS
@@ -72,13 +77,25 @@ export class VendorOrderController {
 
   @Get('stats')
   @Permissions('order:view')
-  @ApiOperation({ summary: 'Aggregate stats for the vendor' })
+  @ApiOperation({
+    summary: 'Order counts by status, and sales over paid orders',
+    description:
+      'Counts cover every order. Money (total_revenue, platform_fees, net_earnings, average_order_value) covers only ' +
+      'orders that were paid and not cancelled or fully refunded, valued as the ledger values them: amount paid less refunds.',
+  })
   @ApiOkResponse({ description: 'Order statistics for the vendor' })
-  async getStats(
-    @Req() req: AuthenticatedRequest,
-    @Param('vendorId', ParseIntPipe) vendorId: number,
-  ) {
-    return this.orderService.getVendorStats(vendorId);
+  async getStats(@Param('vendorId', ParseIntPipe) vendorId: number) {
+    return this.sales.stats(vendorId);
+  }
+
+  @Get('sales')
+  @Permissions('order:view')
+  @ApiOperation({
+    summary: 'Sales per day and best sellers',
+    description: 'Paid orders (not cancelled or fully refunded) per Lagos day over the last `days` days, the period before for comparison, and the top 5 products by units.',
+  })
+  async getSales(@Param('vendorId', ParseIntPipe) vendorId: number, @Query() q: SalesQueryDto) {
+    return this.sales.sales(vendorId, q.days ?? 30);
   }
 
   // ============================================================

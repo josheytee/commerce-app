@@ -1532,53 +1532,6 @@ export class OrderService {
   // STATISTICS
   // ============================================================
 
-  async getVendorStats(vendorId: number): Promise<Record<string, number>> {
-    const orders = await this.orderRepo.findAll({
-      where: { vendor_id: vendorId },
-    });
-
-    const stats: Record<string, number> = {
-      total_orders: orders.length,
-      pending_payment: 0,
-      confirmed: 0,
-      processing: 0,
-      out_for_delivery: 0,
-      delivered: 0,
-      completed: 0,
-      cancelled: 0,
-      payment_failed: 0,
-      total_revenue: 0,
-      platform_fees: 0,
-      net_earnings: 0,
-      average_order_value: 0,
-    };
-
-    for (const order of orders) {
-      switch (order.status) {
-        case OrderStatusEnum.PENDING_PAYMENT: stats.pending_payment++; break;
-        case OrderStatusEnum.CONFIRMED: stats.confirmed++; break;
-        case OrderStatusEnum.PROCESSING: stats.processing++; break;
-        case OrderStatusEnum.OUT_FOR_DELIVERY: stats.out_for_delivery++; break;
-        case OrderStatusEnum.DELIVERED: stats.delivered++; break;
-        case OrderStatusEnum.COMPLETED: stats.completed++; break;
-        case OrderStatusEnum.CANCELLED: stats.cancelled++; break;
-        case OrderStatusEnum.PAYMENT_FAILED: stats.payment_failed++; break;
-        default: break;
-      }
-
-      const subtotal = toMoney(order.subtotal);
-      const fee = toMoney(order.platform_fee);
-      stats.total_revenue += subtotal;
-      stats.platform_fees += fee;
-      stats.net_earnings += subtotal - fee;
-    }
-
-    stats.average_order_value =
-      stats.total_orders > 0 ? stats.total_revenue / stats.total_orders : 0;
-
-    return stats;
-  }
-
   async getCustomerOrderSummary(customerId: number) {
     const sessionIds = await this.getCustomerSessionIds(customerId);
     if (!sessionIds.length) {
