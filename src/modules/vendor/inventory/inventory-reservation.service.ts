@@ -87,7 +87,15 @@ export class InventoryReservationService {
 
         // ---- 3. Sort by variant_id to establish a global lock order ----
         // Both the *lock* and the *reservation creation* must follow this order.
-        const sorted = [...items].sort((a, b) => a.variant_id - b.variant_id);
+        // Repeated variants are merged so each gets exactly one reservation
+        // (the result map is keyed by variant).
+        const merged = new Map<number, number>();
+        for (const i of items) {
+            merged.set(i.variant_id, (merged.get(i.variant_id) ?? 0) + i.quantity);
+        }
+        const sorted = [...merged.entries()]
+            .map(([variant_id, quantity]) => ({ variant_id, quantity }))
+            .sort((a, b) => a.variant_id - b.variant_id);
 
         // ---- 4. Lock all inventories in variant_id order ----
         const inventories = await this.inventoryRepo.findAll({
@@ -136,6 +144,7 @@ export class InventoryReservationService {
             const reservation = await this.reservationRepo.createWithTransaction(
                 {
                     variant_id: item.variant_id,
+                    inventory_id: inventory.id,
                     cart_item_id: null,
                     quantity: item.quantity,
                     status: ReservationStatusEnum.HELD,
@@ -254,7 +263,7 @@ export class InventoryReservationService {
                 `while releasing reservation ${reservationId} — marking released`,
             );
             await this.reservationRepo.updateWithTransaction(
-                inventory.id,
+                reservation.id,
                 { status: ReservationStatusEnum.RELEASED },
                 t,
             );

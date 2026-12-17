@@ -427,6 +427,26 @@ export class AddressService {
   }
 
   /**
+   * Snapshot of an address that must belong to the given customer. Another
+   * customer's address (or a store's) is reported as not found, so checkout
+   * cannot ship to — or reveal — someone else's address.
+   */
+  async getCustomerSnapshotOrThrow(
+    addressId: number,
+    customerId: number,
+  ): Promise<AddressSnapshot> {
+    const address = await this.addressRepository.findById(addressId);
+    if (
+      !address ||
+      address.addressable_type !== AddressableTypeEnum.CUSTOMER ||
+      Number(address.addressable_id) !== Number(customerId)
+    ) {
+      throw new NotFoundException(`Address ${addressId} not found`);
+    }
+    return this.toSnapshot(address);
+  }
+
+  /**
    * Pure mapping — no DB hit. Useful when the caller already has the model loaded.
    */
   toSnapshot(address: AddressModel): AddressSnapshot {

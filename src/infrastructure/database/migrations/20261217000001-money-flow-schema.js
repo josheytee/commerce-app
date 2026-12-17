@@ -18,6 +18,10 @@
  *    checkout); relax the unmapped "_store_id" column if present.
  * 4. service_bookings: allow the 'held' status the code uses.
  * 5. Default currency NGN on checkout_sessions and orders.
+ * 6. cart_items: the columns checkout reads (variant_id, item_type,
+ *    inventory_reservation_id, service_booking_id). The create migration
+ *    named the variant column product_variant_id and had none of the
+ *    others. Existing cart items are linked to their held reservation.
  */
 
 /** Add enum labels to whatever enum type a column uses, if it is an enum. */
@@ -169,6 +173,30 @@ module.exports = {
     // ---------------- 5. Currency ----------------
     await q(setDefault('checkout_sessions', 'currency', 'NGN'));
     await q(setDefault('orders', 'currency', 'NGN'));
+
+    // ---------------- 6. Cart items ----------------
+    await q(`
+      DO $$ BEGIN
+        IF EXISTS (SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = 'cart_items' AND column_name = 'product_variant_id')
+           AND NOT EXISTS (SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = 'cart_items' AND column_name = 'variant_id') THEN
+          ALTER TABLE cart_items RENAME COLUMN product_variant_id TO variant_id;
+        END IF;
+      END $$;
+      ALTER TABLE cart_items ADD COLUMN IF NOT EXISTS item_type VARCHAR(20);
+      ALTER TABLE cart_items ADD COLUMN IF NOT EXISTS inventory_reservation_id INTEGER;
+      ALTER TABLE cart_items ADD COLUMN IF NOT EXISTS service_booking_id INTEGER;
+
+      UPDATE cart_items SET item_type = 'physical'
+       WHERE item_type IS NULL AND service_booking_id IS NULL;
+
+      UPDATE cart_items ci SET inventory_reservation_id = r.id
+        FROM inventory_reservations r
+       WHERE ci.inventory_reservation_id IS NULL
+         AND r.cart_item_id = ci.id
+         AND r.status::text = 'held';
+    `);
   },
 
   async down(queryInterface) {

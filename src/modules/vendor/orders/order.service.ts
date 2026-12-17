@@ -84,6 +84,11 @@ const TAX_RATE = 0.075;
 const PLATFORM_FEE_RATE = 0.1;
 const CURRENCY = 'NGN';
 
+function envAmount(name: string, fallback: number): number {
+  const value = Number(process.env[name]);
+  return Number.isFinite(value) && value >= 0 ? value : fallback;
+}
+
 // ------------------------------------------------------------
 // Money helpers
 // ------------------------------------------------------------
@@ -155,8 +160,10 @@ export class OrderService {
       };
     }
 
-    const shippingAddress =
-      await this.addressService.getSnapshotOrThrow(shippingAddressId);
+    const shippingAddress = await this.addressService.getCustomerSnapshotOrThrow(
+      shippingAddressId,
+      customerId,
+    );
     const billingAddress = shippingAddress;
 
     const { sessionId } = await this.sequelize.transaction(
@@ -268,12 +275,11 @@ export class OrderService {
       };
     }
 
-    const shippingAddress = await this.addressService.getSnapshotOrThrow(
+    const shippingAddress = await this.addressService.getCustomerSnapshotOrThrow(
       dto.address_id,
+      dto.customer_id,
     );
-    const billingAddress = dto.address_id
-      ? await this.addressService.getSnapshotOrThrow(dto.address_id)
-      : shippingAddress;
+    const billingAddress = shippingAddress;
 
     const { sessionId } = await this.sequelize.transaction(
       { isolationLevel: Transaction.ISOLATION_LEVELS.REPEATABLE_READ },
@@ -1481,15 +1487,16 @@ export class OrderService {
       });
     }
 
-    const shippingCost = this.calculateShipping(totalWeight, items.length);
+    const fulfillmentMode = this.resolveFulfillmentMode(fulfillmentTypes);
+    // Only physical goods are shipped; digital and service orders pay none.
+    const shippingCost =
+      fulfillmentMode === 'delivery'
+        ? this.calculateShipping(totalWeight, items.length)
+        : 0;
     const taxAmount = round2(subtotal * TAX_RATE);
     const platformFee = round2(subtotal * PLATFORM_FEE_RATE);
     const total = round2(subtotal + taxAmount + shippingCost);
 
-    const fulfillmentMode = this.resolveFulfillmentMode(
-      fulfillmentTypes,
-      store,
-    );
 
     const order = await this.orderRepo.createWithTransaction(
       {
@@ -1725,7 +1732,10 @@ export class OrderService {
   private validateCartReservations(cartItems: CartItemModel[]): void {
     const now = new Date();
     for (const item of cartItems) {
-      if (item.item_type === FulfillmentTypeEnum.PHYSICAL) {
+      const itemType =
+        item.item_type ??
+        (item.service_booking_id ? FulfillmentTypeEnum.SERVICE : FulfillmentTypeEnum.PHYSICAL);
+      if (itemType === FulfillmentTypeEnum.PHYSICAL) {
         const r = item.inventory_reservation;
         if (!r) {
           throw new BadRequestException(
@@ -1744,7 +1754,7 @@ export class OrderService {
         }
       }
 
-      if (item.item_type === FulfillmentTypeEnum.SERVICE) {
+      if (itemType === FulfillmentTypeEnum.SERVICE) {
         const b = item.service_booking;
         if (!b) {
           throw new BadRequestException(
@@ -1863,20 +1873,30 @@ export class OrderService {
     return FulfillmentTypeEnum.PHYSICAL;
   }
 
+  /**
+   * How an order is fulfilled. Any physical item makes it a delivery (the
+   * checkout collects a shipping address; stores have no pickup setting
+   * yet). Otherwise service orders are appointments and the rest digital.
+   */
   private resolveFulfillmentMode(
     types: Set<FulfillmentTypeEnum>,
-    store: StoreModel,
   ): 'appointment' | 'digital' | 'delivery' | 'pickup' {
+    if (types.has(FulfillmentTypeEnum.PHYSICAL)) return 'delivery';
     if (types.has(FulfillmentTypeEnum.SERVICE)) return 'appointment';
-    if (types.has(FulfillmentTypeEnum.DIGITAL)) return 'digital';
-    const storeTypes = (store as any).fulfillment_types ?? [];
-    return storeTypes.includes('delivery') ? 'delivery' : 'pickup';
+    return 'digital';
   }
 
-  private calculateShipping(totalWeightKg: number, itemCount: number): number {
-    let cost = 5;
-    if (totalWeightKg > 5) cost += Math.ceil(totalWeightKg / 5) * 2;
-    if (itemCount > 10) cost += 5;
+  /**
+   * Flat delivery fee in the checkout currency, configurable per
+   * environment until stores set their own rates:
+   *   SHIPPING_BASE_FEE   per order               (default 1500)
+   *   SHIPPING_FEE_PER_5KG  each 5 kg above 5 kg  (default 500)
+   */
+  private calculateShipping(totalWeightKg: number, _itemCount: number): number {
+    const base = envAmount('SHIPPING_BASE_FEE', 1500);
+    const per5kg = envAmount('SHIPPING_FEE_PER_5KG', 500);
+    let cost = base;
+    if (totalWeightKg > 5) cost += Math.ceil((totalWeightKg - 5) / 5) * per5kg;
     return round2(cost);
   }
 

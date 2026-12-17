@@ -28,6 +28,7 @@ import {
   ProductStatusEnum,
   ProductVariantNotFoundException,
   InventoryReservationStatusEnum,
+  FulfillmentTypeEnum,
 } from 'src/shared';
 import { AddToCartDto } from './dto/create-cart.dto';
 import { UpdateCartDto } from './dto/update-cart.dto';
@@ -432,7 +433,7 @@ export class CartService {
     inventory_id: number,
     t: Transaction,
   ): Promise<InventoryReservationModel> {
-    return this.reservationRepo.createWithTransaction(
+    const reservation = await this.reservationRepo.createWithTransaction(
       {
         variant_id: item.variant_id,
         store_id: item.store_id,
@@ -444,6 +445,16 @@ export class CartService {
       } as any,
       t,
     );
+    // Checkout reads the reservation through this link; without it the
+    // stock is held but never committed when the order is paid.
+    await item.update(
+      {
+        inventory_reservation_id: reservation.id,
+        item_type: FulfillmentTypeEnum.PHYSICAL,
+      },
+      { transaction: t },
+    );
+    return reservation;
   }
 
   /**
