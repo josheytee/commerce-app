@@ -13,6 +13,7 @@ import { envSchema, envValidationOptions } from './config/env.validation';
 import { WebhookModule } from './webhook/webhook.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { ApiClientsModule } from './modules/api-clients/api-clients.module';
+import { MoneyModule } from './modules/money/money.module';
 import { ClientKeyMiddleware } from './modules/api-clients/client-key.middleware';
 import { RequestIdMiddleware } from './shared/middleware/request-id-middleware';
 import { AuthModule, StorefrontModule, VendorModule } from './modules';
@@ -31,6 +32,7 @@ import { AuthModule, StorefrontModule, VendorModule } from './modules';
     WebhookModule,
     AdminModule,
     ApiClientsModule,
+    MoneyModule,
     ThrottlerModule.forRoot(rateLimitOptions()),
   ],
   controllers: [AppController],

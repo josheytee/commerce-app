@@ -13,6 +13,7 @@ import { nanoid } from 'nanoid';
 import { FlutterwavePaymentProvider } from 'src/infrastructure/payment/providers/flutterwave.provider';
 import { toTxRef } from './payments/tx-ref';
 import { assertTransition } from './order-transitions';
+import { LedgerService } from 'src/modules/money/ledger.service';
 import { RefundModel } from 'src/infrastructure/database/models/refund.model';
 import { CustomerService } from 'src/modules/user/customer/customer.service';
 import { AddressService } from 'src/modules/user/addresses/address.service';
@@ -124,6 +125,7 @@ export class OrderService {
   private readonly logger = new Logger(OrderService.name);
 
   constructor(
+    private readonly ledger: LedgerService,
     private readonly flutterwave: FlutterwavePaymentProvider,
     private readonly customerService: CustomerService,
     private readonly addressService: AddressService,
@@ -836,6 +838,8 @@ export class OrderService {
         { status: OrderStatusEnum.DELIVERED, delivered_at: new Date() },
         { transaction: t },
       );
+      // The vendor's share is owed from now (paid out after the hold period).
+      await this.ledger.creditSale(order, t);
 
       await this.orderItemRepo.updateByOrderId(
         orderId,
@@ -875,6 +879,8 @@ export class OrderService {
         { status: OrderStatusEnum.COMPLETED, completed_at: new Date() },
         { transaction: t },
       );
+      // Pickup orders complete without a delivery step; idempotent otherwise.
+      await this.ledger.creditSale(order, t);
 
       await this.orderItemRepo.updateByOrderId(
         orderId,

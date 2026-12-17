@@ -51,6 +51,7 @@ import {
     PaymentEventModel,
     VariantStoreModel,
     ApiClientModel,
+    VendorLedgerEntryModel,
 } from './models';
 
 const sqlLogger = new Logger('SQL');
@@ -127,6 +128,7 @@ export function databaseOptions(config: ConfigService): SequelizeModuleOptions {
             PaymentEventModel,
             VariantStoreModel,
             ApiClientModel,
+            VendorLedgerEntryModel,
         ],
     };
 }

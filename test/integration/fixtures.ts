@@ -104,3 +104,34 @@ export async function login(app: INestApplication, email: string): Promise<strin
   if (!token) throw new Error(`login failed: ${res.status} ${JSON.stringify(res.body)}`);
   return token;
 }
+
+/**
+ * A paid order: a new customer buys `quantity` of a new product (or the
+ * given shop's) and pays through the fake Flutterwave.
+ */
+export async function paidOrder(
+  t: { app: INestApplication; sequelize: Sequelize; flutterwave: any },
+  opts: { price?: number; quantity?: number; shop?: Awaited<ReturnType<typeof makeProduct>> } = {},
+) {
+  const { CartService } = await import('src/modules/storefront/cart/cart.service');
+  const { OrderService } = await import('src/modules/vendor/orders/order.service');
+  const { CheckoutPaymentService } = await import('src/modules/vendor/orders/payments/checkout-payment.service');
+  const shop = opts.shop ?? (await makeProduct(t.sequelize, { price: opts.price ?? 10000, stock: 100 }));
+  const buyer = await makeCustomer(t.sequelize);
+  await t.app.get(CartService).addToCart(buyer.customer.id, {
+    product_id: shop.product.id, product_variant_id: shop.variant.id, store_id: shop.store.id, quantity: opts.quantity ?? 1,
+  } as any);
+  const orders = t.app.get(OrderService);
+  const { orders: created } = await orders.createCheckoutFromCart(buyer.customer.id, buyer.address.id, require('crypto').randomUUID());
+  const tx = t.flutterwave.pay('successful');
+  await t.app.get(CheckoutPaymentService).handleWebhook(tx.id);
+  const order = await (t.sequelize.models as any).OrderModel.findByPk(created[0].id);
+  return { shop, buyer, order, tx, orders };
+}
+
+/** Take a paid order through processing, shipping and delivery. */
+export async function deliver(orders: any, orderId: number) {
+  await orders.fulfillOrder(orderId);
+  await orders.shipOrder(orderId, 'TRK-1', 'GIG');
+  return orders.deliverOrder(orderId);
+}
