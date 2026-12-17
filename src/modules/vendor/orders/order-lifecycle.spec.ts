@@ -21,6 +21,17 @@ describe('order transitions', () => {
     expect(canTransition(S.CONFIRMED, S.DELIVERED)).toBe(false);
     expect(canTransition(S.PENDING_PAYMENT, S.PROCESSING)).toBe(false);
   });
+  it('appointments: check-in, then done; no shipping; no cancel after check-in', () => {
+    const A = 'appointment';
+    expect(canTransition(S.CONFIRMED, S.PROCESSING, A)).toBe(true);
+    expect(canTransition(S.PROCESSING, S.COMPLETED, A)).toBe(true);
+    expect(canTransition(S.CONFIRMED, S.COMPLETED, A)).toBe(true); // no-show
+    expect(canTransition(S.CONFIRMED, S.CANCELLED, A)).toBe(true);
+    expect(canTransition(S.PROCESSING, S.CANCELLED, A)).toBe(false);
+    expect(canTransition(S.CONFIRMED, S.OUT_FOR_DELIVERY, A)).toBe(false);
+    expect(canTransition(S.CONFIRMED, S.READY_FOR_PICKUP, A)).toBe(false);
+    expect(canTransition(S.CONFIRMED, S.COMPLETED)).toBe(false);
+  });
 });
 
 function makeService(order: any, session?: any) {

@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+import { BookingStatusEnum } from 'src/shared';
+import { ArrayMaxSize, IsArray, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$|^24:00$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -68,4 +69,22 @@ export class SlotsQueryDto {
   @ApiProperty({ example: '2027-01-15' })
   @Matches(DATE, { message: 'date must be YYYY-MM-DD' })
   date: string;
+}
+
+export class BookingListQueryDto {
+  @ApiPropertyOptional({ example: '2026-12-24', description: 'One day (Lagos time); default: today onwards' })
+  @IsOptional()
+  @Matches(DATE, { message: 'date must be YYYY-MM-DD' })
+  date?: string;
+
+  @ApiPropertyOptional({ enum: ['confirmed', 'in_progress', 'completed', 'cancelled', 'no_show'] })
+  @IsOptional()
+  @IsIn(['confirmed', 'in_progress', 'completed', 'cancelled', 'no_show'])
+  status?: BookingStatusEnum;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  store_id?: number;
 }

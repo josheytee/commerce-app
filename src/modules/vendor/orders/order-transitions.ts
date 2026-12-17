@@ -25,6 +25,17 @@ export const ORDER_TRANSITIONS: Readonly<Record<string, readonly OrderStatusEnum
   [S.PARTIALLY_REFUNDED]: [],
 };
 
+/**
+ * Appointment (service) orders: confirmed when paid, processing once the
+ * customer has checked in with their code, completed when the service is
+ * done (or the customer did not turn up). Cancelling stops at check-in.
+ */
+export const APPOINTMENT_TRANSITIONS: Readonly<Record<string, readonly OrderStatusEnum[]>> = {
+  [S.PENDING_PAYMENT]: [S.CONFIRMED, S.PAYMENT_FAILED, S.CANCELLED],
+  [S.CONFIRMED]: [S.PROCESSING, S.COMPLETED, S.CANCELLED],
+  [S.PROCESSING]: [S.COMPLETED],
+};
+
 /** Statuses in which the order has been paid and not yet shipped. */
 export const PAID_CANCELLABLE: readonly OrderStatusEnum[] = [
   S.CONFIRMED,
@@ -32,13 +43,16 @@ export const PAID_CANCELLABLE: readonly OrderStatusEnum[] = [
   S.READY_FOR_PICKUP,
 ];
 
-export function canTransition(from: OrderStatusEnum, to: OrderStatusEnum): boolean {
-  return (ORDER_TRANSITIONS[from] ?? []).includes(to);
+const tableFor = (mode?: string | null) =>
+  mode === 'appointment' ? APPOINTMENT_TRANSITIONS : ORDER_TRANSITIONS;
+
+export function canTransition(from: OrderStatusEnum, to: OrderStatusEnum, mode?: string | null): boolean {
+  return (tableFor(mode)[from] ?? []).includes(to);
 }
 
-export function assertTransition(from: OrderStatusEnum, to: OrderStatusEnum): void {
-  if (!canTransition(from, to)) {
-    const allowed = ORDER_TRANSITIONS[from] ?? [];
+export function assertTransition(from: OrderStatusEnum, to: OrderStatusEnum, mode?: string | null): void {
+  if (!canTransition(from, to, mode)) {
+    const allowed = tableFor(mode)[from] ?? [];
     throw new BadRequestException(
       `Order cannot go from ${from} to ${to}. Allowed: ${allowed.join(', ') || 'none'}.`,
     );

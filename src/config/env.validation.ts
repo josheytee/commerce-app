@@ -64,6 +64,7 @@ export const envSchema = Joi.object({
   BOOKING_HOLD_MINUTES: Joi.number().integer().min(1).max(120),
   BOOKING_MIN_NOTICE_MINUTES: Joi.number().integer().min(0),
   BOOKING_MAX_DAYS_AHEAD: Joi.number().integer().min(1).max(365),
+  BOOKING_REMINDER_HOURS: Joi.number().integer().min(0).max(168),
   SHIPPING_BASE_FEE: Joi.number().min(0),
   SHIPPING_FEE_PER_5KG: Joi.number().min(0),
   CHECKOUT_SWEEP_INTERVAL_MS: Joi.number().integer().min(0),

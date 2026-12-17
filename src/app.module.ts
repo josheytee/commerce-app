@@ -17,6 +17,7 @@ import { MoneyModule } from './modules/money/money.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { RidersModule } from './modules/riders/riders.module';
 import { BookingsModule } from './modules/bookings/bookings.module';
+import { AppointmentsModule } from './modules/bookings/appointments.module';
 import { ClientKeyMiddleware } from './modules/api-clients/client-key.middleware';
 import { RequestIdMiddleware } from './shared/middleware/request-id-middleware';
 import { AuthModule, StorefrontModule, VendorModule } from './modules';
@@ -38,6 +39,7 @@ import { AuthModule, StorefrontModule, VendorModule } from './modules';
     MoneyModule,
     NotificationsModule,
     BookingsModule,
+    AppointmentsModule,
     RidersModule,
     ThrottlerModule.forRoot(rateLimitOptions()),
   ],

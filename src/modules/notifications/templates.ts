@@ -83,6 +83,22 @@ export const TEMPLATES: Record<string, Template> = {
       d.code ? handoverText(d.code, 'pickup') : '',
     ].filter(Boolean)),
 
+  'booking.confirmed': (d) =>
+    email(`Booked: ${d.service} on ${d.date}`, [
+      hello(d.name),
+      `You're booked for ${d.service} at ${d.store_name}.`,
+      `When: ${d.date}, ${d.start_time}–${d.end_time} (Lagos time)`,
+      handoverText(d.code, 'appointment'),
+    ]),
+
+  'booking.reminder': (d) =>
+    email(`Reminder: ${d.service} on ${d.date} at ${d.start_time}`, [
+      hello(d.name),
+      `This is a reminder of your booking for ${d.service} at ${d.store_name}.`,
+      `When: ${d.date}, ${d.start_time}–${d.end_time} (Lagos time)`,
+      `Bring the handover code from your booking email. If you've lost it, you can send a new one from your orders.`,
+    ]),
+
   'order.handover_code': (d) =>
     email(`Your code for order ${d.order_reference}`, [
       hello(d.name),

@@ -14,6 +14,7 @@ import { nanoid } from 'nanoid';
 import { FlutterwavePaymentProvider } from 'src/infrastructure/payment/providers/flutterwave.provider';
 import { toTxRef } from './payments/tx-ref';
 import { assertTransition } from './order-transitions';
+import { lagosInstant, toClock, toMinutes } from 'src/modules/bookings/booking-time';
 import { LedgerService } from 'src/modules/money/ledger.service';
 import { NotificationService } from 'src/modules/notifications/notification.service';
 import { RefundModel } from 'src/infrastructure/database/models/refund.model';
@@ -539,6 +540,9 @@ export class OrderService {
             t,
           );
           await this.notify.orderPaid(order, t);
+          if (order.fulfillment_mode === 'appointment') {
+            await this.sendAppointmentCode(order, t);
+          }
         }
       },
     );
@@ -768,7 +772,10 @@ export class OrderService {
         lock: t.LOCK.UPDATE,
       });
       if (!order) throw new NotFoundException(`Order ${orderId} not found`);
-      assertTransition(order.status, OrderStatusEnum.PROCESSING);
+      if (order.fulfillment_mode === 'appointment') {
+        throw new BadRequestException('An appointment starts when the customer checks in with their code');
+      }
+      assertTransition(order.status, OrderStatusEnum.PROCESSING, order.fulfillment_mode);
 
       await order.update(
         { status: OrderStatusEnum.PROCESSING },
@@ -799,7 +806,7 @@ export class OrderService {
         lock: t.LOCK.UPDATE,
       });
       if (!order) throw new NotFoundException(`Order ${orderId} not found`);
-      assertTransition(order.status, OrderStatusEnum.OUT_FOR_DELIVERY);
+      assertTransition(order.status, OrderStatusEnum.OUT_FOR_DELIVERY, order.fulfillment_mode);
 
       await order.update(
         { status: OrderStatusEnum.OUT_FOR_DELIVERY, shipped_at: new Date() },
@@ -868,7 +875,7 @@ export class OrderService {
         lock: t.LOCK.UPDATE,
       });
       if (!order) throw new NotFoundException(`Order ${orderId} not found`);
-      assertTransition(order.status, OrderStatusEnum.DELIVERED);
+      assertTransition(order.status, OrderStatusEnum.DELIVERED, order.fulfillment_mode);
 
       await order.update(
         { status: OrderStatusEnum.DELIVERED, delivered_at: new Date() },
@@ -907,6 +914,9 @@ export class OrderService {
   async completeOrder(orderId: number, actor: HandoverActor): Promise<OrderModel> {
     const current = await this.orderRepo.findById(orderId);
     if (!current) throw new NotFoundException(`Order ${orderId} not found`);
+    if (current.fulfillment_mode === 'appointment') {
+      throw new BadRequestException('Appointments are completed from the booking (check-in, complete or no-show)');
+    }
     // Collecting a pickup order is the handover; completing a delivered one is not.
     if (
       current.status === OrderStatusEnum.READY_FOR_PICKUP &&
@@ -920,7 +930,7 @@ export class OrderService {
         lock: t.LOCK.UPDATE,
       });
       if (!order) throw new NotFoundException(`Order ${orderId} not found`);
-      assertTransition(order.status, OrderStatusEnum.COMPLETED);
+      assertTransition(order.status, OrderStatusEnum.COMPLETED, order.fulfillment_mode);
 
       await order.update(
         { status: OrderStatusEnum.COMPLETED, completed_at: new Date() },
@@ -1004,7 +1014,10 @@ export class OrderService {
       });
       if (!order) throw new NotFoundException(`Order ${orderId} not found`);
       if (order.status === OrderStatusEnum.CANCELLED) return;
-      assertTransition(order.status, OrderStatusEnum.CANCELLED);
+      assertTransition(order.status, OrderStatusEnum.CANCELLED, order.fulfillment_mode);
+      if (actorType === 'customer' && order.fulfillment_mode === 'appointment') {
+        await this.assertBeforeCancelCutoff(order, t);
+      }
 
       for (const item of order.items ?? []) {
         if (item.fulfillment_type === FulfillmentTypeEnum.PHYSICAL) {
@@ -1015,7 +1028,7 @@ export class OrderService {
             );
           }
         } else if (item.fulfillment_type === FulfillmentTypeEnum.SERVICE) {
-          await this.cancelServiceBooking(item, t);
+          await this.cancelServiceBooking(item, t, reason ?? `Cancelled by ${actorType}`);
         }
       }
 
@@ -1728,12 +1741,130 @@ export class OrderService {
     }
   }
 
+  // ============================================================
+  // APPOINTMENTS
+  // ============================================================
+
+  /** The booking behind an appointment order (one per order). */
+  async appointmentBooking(
+    order: OrderModel,
+    t?: Transaction,
+  ): Promise<{ item: OrderItemModel; booking: ServiceBookingModel } | null> {
+    const item =
+      (order.items ?? []).find((i) => i.service_booking_id) ??
+      (await OrderItemModel.findOne({
+        where: { order_id: order.id, service_booking_id: { [Op.ne]: null } },
+        transaction: t,
+      }));
+    if (!item?.service_booking_id) return null;
+    const booking = await ServiceBookingModel.findByPk(item.service_booking_id, {
+      transaction: t,
+      lock: t ? t.LOCK.UPDATE : undefined,
+    });
+    return booking ? { item, booking } : null;
+  }
+
+  /** Email the customer their booking and the code they give on arrival. */
+  private async sendAppointmentCode(order: OrderModel, t: Transaction): Promise<void> {
+    const found = await this.appointmentBooking(order, t);
+    if (!found) return;
+    const code = await this.issueHandoverCode(order, t);
+    const snap: any = found.item.product_variant_snapshot ?? {};
+    await this.notify.toCustomer(
+      order,
+      'booking.confirmed',
+      {
+        code,
+        service: [snap.product_name, snap.variant_name].filter(Boolean).join(' – ') || 'Your booking',
+        date: String(found.booking.booking_date),
+        start_time: toClock(toMinutes(String(found.booking.start_time))),
+        end_time: toClock(toMinutes(String(found.booking.end_time))),
+        __secret: ['code'],
+      },
+      t,
+    );
+  }
+
+  /** The customer arrived and gave their code: the appointment starts. */
+  async checkInAppointment(orderId: number, code: string, actorId: number | null): Promise<OrderModel> {
+    const current = await this.orderRepo.findById(orderId);
+    if (!current) throw new NotFoundException(`Order ${orderId} not found`);
+    if (current.fulfillment_mode !== 'appointment') throw new BadRequestException('This order is not an appointment');
+    await this.checkHandoverCode(orderId, code, OrderStatusEnum.CONFIRMED);
+    await this.sequelize.transaction(async (t) => {
+      const order = await this.orderRepo.findById(orderId, { transaction: t, lock: t.LOCK.UPDATE });
+      if (!order) throw new NotFoundException(`Order ${orderId} not found`);
+      assertTransition(order.status, OrderStatusEnum.PROCESSING, order.fulfillment_mode);
+      const found = await this.appointmentBooking(order, t);
+      await order.update({ status: OrderStatusEnum.PROCESSING, handover_code_hash: null }, { transaction: t });
+      if (found) {
+        await found.booking.update(
+          { status: BookingStatusEnum.IN_PROGRESS, checked_in_at: new Date() },
+          { transaction: t },
+        );
+      }
+      await this.logStatusHistory(orderId, OrderStatusEnum.PROCESSING, 'Checked in with the handover code', 'vendor', actorId, t);
+    });
+    return (await this.orderRepo.findById(orderId))!;
+  }
+
+  /**
+   * End an appointment: done after check-in, or a no-show (nobody checked
+   * in). Either way the order completes and the vendor is paid.
+   */
+  async finishAppointment(
+    orderId: number,
+    outcome: 'completed' | 'no_show',
+    actorType: string,
+    actorId: number | null,
+  ): Promise<OrderModel> {
+    await this.sequelize.transaction(async (t) => {
+      const order = await this.orderRepo.findById(orderId, { transaction: t, lock: t.LOCK.UPDATE });
+      if (!order) throw new NotFoundException(`Order ${orderId} not found`);
+      if (order.fulfillment_mode !== 'appointment') throw new BadRequestException('This order is not an appointment');
+      const from = outcome === 'completed' ? OrderStatusEnum.PROCESSING : OrderStatusEnum.CONFIRMED;
+      if (order.status !== from) {
+        throw new BadRequestException(
+          outcome === 'completed'
+            ? 'Check the customer in with their code before completing'
+            : 'Only a confirmed booking nobody checked in for can be marked as a no-show',
+        );
+      }
+      assertTransition(order.status, OrderStatusEnum.COMPLETED, order.fulfillment_mode);
+      const found = await this.appointmentBooking(order, t);
+
+      await order.update(
+        { status: OrderStatusEnum.COMPLETED, completed_at: new Date(), handover_code_hash: null },
+        { transaction: t },
+      );
+      await this.ledger.creditSale(order, t);
+      await this.orderItemRepo.updateByOrderId(orderId, { status: OrderItemStatusEnum.COMPLETED }, t);
+      if (found) {
+        await found.booking.update(
+          { status: outcome === 'completed' ? BookingStatusEnum.COMPLETED : BookingStatusEnum.NO_SHOW },
+          { transaction: t },
+        );
+      }
+      await this.logStatusHistory(
+        orderId,
+        OrderStatusEnum.COMPLETED,
+        outcome === 'completed' ? 'Appointment completed' : 'Customer did not turn up (no-show)',
+        actorType,
+        actorId,
+        t,
+      );
+    });
+    return (await this.orderRepo.findById(orderId))!;
+  }
+
   /** Customer: email a new handover code (at most once a minute). */
   async resendHandoverCode(orderId: number, customerId: number): Promise<{ sent: true }> {
     await this.sequelize.transaction(async (t) => {
       const order = await this.orderRepo.findById(orderId, { transaction: t, lock: t.LOCK.UPDATE });
       if (!order || order.customer_id !== customerId) throw new NotFoundException('Order not found');
-      if (!HANDOVER_STATUSES.includes(order.status as OrderStatusEnum)) {
+      const awaitingArrival =
+        order.fulfillment_mode === 'appointment' && order.status === OrderStatusEnum.CONFIRMED;
+      if (!awaitingArrival && !HANDOVER_STATUSES.includes(order.status as OrderStatusEnum)) {
         throw new BadRequestException('This order is not waiting to be handed over');
       }
       const last = order.handover_code_sent_at ? new Date(order.handover_code_sent_at).getTime() : 0;
@@ -1782,7 +1913,7 @@ export class OrderService {
         lock: t.LOCK.UPDATE,
       });
       if (!order) throw new NotFoundException(`Order ${orderId} not found`);
-      assertTransition(order.status, OrderStatusEnum.READY_FOR_PICKUP);
+      assertTransition(order.status, OrderStatusEnum.READY_FOR_PICKUP, order.fulfillment_mode);
       await order.update(
         { status: OrderStatusEnum.READY_FOR_PICKUP },
         { transaction: t },
@@ -2036,9 +2167,11 @@ export class OrderService {
     );
   }
 
+  /** Free a held or confirmed slot. */
   private async cancelServiceBooking(
     item: OrderItemModel,
     t: Transaction,
+    reason = 'Order cancelled',
   ): Promise<void> {
     if (!item.service_booking_id) return;
     const booking = await this.serviceBookingRepo.findById(
@@ -2046,11 +2179,32 @@ export class OrderService {
       { transaction: t, lock: t.LOCK.UPDATE },
     );
     if (!booking) return;
-    if (booking.status !== BookingStatusEnum.HELD) return;
+    if (booking.status !== BookingStatusEnum.HELD && booking.status !== BookingStatusEnum.CONFIRMED) return;
     await booking.update(
-      { status: BookingStatusEnum.CANCELLED },
+      { status: BookingStatusEnum.CANCELLED, cancelled_at: new Date(), cancel_reason: reason.slice(0, 300) },
       { transaction: t },
     );
+  }
+
+  /**
+   * Customers cancel an appointment for a full refund until the store's
+   * cutoff (booking_cancel_cutoff_hours before it starts); after that the
+   * booking stands and is paid for.
+   */
+  private async assertBeforeCancelCutoff(order: OrderModel, t: Transaction): Promise<void> {
+    const booking = (order.items ?? []).map((i) => i.service_booking).find(Boolean);
+    if (!booking) return;
+    const store = await StoreModel.findByPk(order.store_id, {
+      attributes: ['id', 'booking_cancel_cutoff_hours'],
+      transaction: t,
+    });
+    const cutoffHours = Number(store?.booking_cancel_cutoff_hours ?? 24);
+    const starts = lagosInstant(String(booking.booking_date), String(booking.start_time));
+    if (starts.getTime() - Date.now() < cutoffHours * 3_600_000) {
+      throw new BadRequestException(
+        `This appointment can no longer be cancelled: the store allows cancelling up to ${cutoffHours} hour(s) before it starts`,
+      );
+    }
   }
 
   private async createDigitalDelivery(
@@ -2231,7 +2385,10 @@ export class OrderService {
           `Cannot determine vendor for item ${item.id}`,
         );
       }
-      const key = this.vendorStoreKey(vendorId, item.store_id);
+      // Each booked service is its own order: its own code, cancel window and payout.
+      const key =
+        this.vendorStoreKey(vendorId, item.store_id) +
+        (item.service_booking_id ? `:booking:${item.service_booking_id}` : '');
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key)!.push(item);
     }
