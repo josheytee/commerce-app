@@ -233,12 +233,12 @@ export class ProductRepository extends BaseRepository<ProductModel> {
 
         // Flash Deals
         if (conditions.flashDeals) {
-            where[Op.and] = [
-                { compare_at_price: { [Op.ne]: null } },
-                Sequelize.literal(
-                    '"ProductModel"."base_price" < "ProductModel"."compare_at_price"',
+            // Prices live on variants: a deal is a variant priced below its compare-at price.
+            where.id = {
+                [Op.in]: Sequelize.literal(
+                    '(SELECT "product_id" FROM "product_variants" WHERE "compare_at_price" > "price" AND "deleted_at" IS NULL)',
                 ),
-            ];
+            };
         }
 
         // Best Sellers
@@ -265,17 +265,17 @@ export class ProductRepository extends BaseRepository<ProductModel> {
         if (conditions.priceRange) {
             const { min, max } = conditions.priceRange;
             if (min !== undefined && max !== undefined) {
-                where.base_price = { [Op.between]: [min, max] };
+                where.min_variant_price = { [Op.between]: [min, max] };
             } else if (min !== undefined) {
-                where.base_price = { [Op.gte]: min };
+                where.min_variant_price = { [Op.gte]: min };
             } else if (max !== undefined) {
-                where.base_price = { [Op.lte]: max };
+                where.min_variant_price = { [Op.lte]: max };
             }
         }
 
         // Min Rating
         if (conditions.minRating) {
-            where.total_ratings = { [Op.gte]: conditions.minRating };
+            where.average_rating = { [Op.gte]: conditions.minRating };
         }
 
         // In Stock
@@ -295,11 +295,12 @@ export class ProductRepository extends BaseRepository<ProductModel> {
         // Map sort field to database column
         const sortFieldMap = {
             name: 'name',
-            base_price: 'base_price',
+            price: 'min_variant_price',
+            base_price: 'min_variant_price',
             created_at: 'created_at',
             sales_count: 'sales_count',
             views: 'views',
-            rating: 'total_ratings',
+            rating: 'average_rating',
             total_ratings: 'total_ratings',
         };
 
@@ -307,13 +308,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
         const direction = sortOrder?.toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
 
         // Special handling for certain sorts
-        if (sortBy === 'rating') {
-            // For rating, we might want to order by average rating
-            order.push([
-                Sequelize.literal(`total_ratings / NULLIF(total_reviews, 0)`),
-                direction,
-            ]);
-        } else if (sortBy === 'mostPopular') {
+        if (sortBy === 'mostPopular') {
             order.push(['views', 'DESC']);
             order.push(['sales_count', 'DESC']);
         } else {
@@ -345,8 +340,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
             slug: 'slug',
             description: 'description',
             shortDescription: 'short_description',
-            basePrice: 'base_price',
-            compareAtPrice: 'compare_at_price',
+            basePrice: 'min_variant_price',
             minVariantPrice: 'min_variant_price',
             maxVariantPrice: 'max_variant_price',
             productType: 'product_type',
@@ -357,16 +351,16 @@ export class ProductRepository extends BaseRepository<ProductModel> {
             views: 'views',
             salesCount: 'sales_count',
             totalRatings: 'total_ratings',
-            totalReviews: 'total_reviews',
-            thumbnailUrl: 'thumbnail_url',
+            averageRating: 'average_rating',
             metaTitle: 'meta_title',
             metaDescription: 'meta_description',
-            metaKeywords: 'meta_keywords',
             createdAt: 'created_at',
             updatedAt: 'updated_at',
         };
 
-        const selected = fields.map((f) => fieldMap[f] || f).filter(Boolean);
+        // Only known fields: anything else would be an unknown column (500).
+        const selected = fields.map((f) => fieldMap[f]).filter(Boolean);
+        if (selected.length > 0 && !selected.includes('id')) selected.unshift('id');
 
         return selected.length > 0 ? selected : undefined;
     }
@@ -823,13 +817,13 @@ export class ProductRepository extends BaseRepository<ProductModel> {
         let order = [];
         switch (sort) {
             case 'price_asc':
-                order = [['base_price', 'ASC']];
+                order = [['min_variant_price', 'ASC']];
                 break;
             case 'price_desc':
-                order = [['base_price', 'DESC']];
+                order = [['min_variant_price', 'DESC']];
                 break;
             case 'rating':
-                order = [['rating', 'DESC']];
+                order = [['average_rating', 'DESC']];
                 break;
             case 'newest':
                 order = [['createdAt', 'DESC']];
@@ -925,11 +919,9 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                 'id',
                 'name',
                 'slug',
-                'base_price',
                 'min_variant_price',
                 'max_variant_price',
                 'product_type',
-                'thumbnail_url',
             ],
             include: [
                 {

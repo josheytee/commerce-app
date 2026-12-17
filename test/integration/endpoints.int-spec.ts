@@ -78,6 +78,50 @@ describe('store, product, cart and tracking endpoints', () => {
     });
   });
 
+  describe('product list queries', () => {
+    const slugs = (res: any) => (res.body.data ?? res.body.items ?? []).map((p: any) => p.slug);
+
+    it('filters and sorts by variant price, rating and deals', async () => {
+      const cheap = await makeProduct(t.sequelize, { price: 1500 });
+      const dear = await makeProduct(t.sequelize, { price: 90000 });
+      await cheap.product.update({ average_rating: 4.5, meta_keywords: 'zebra-striped' });
+      await dear.variant.update({ compare_at_price: 120000 });
+      await cheap.product.reload();
+      expect(Number(cheap.product.min_variant_price)).toBe(1500);
+
+      const range = await http().get('/api/products?minPrice=1000&maxPrice=2000&limit=100');
+      expect(range.status).toBe(200);
+      expect(slugs(range)).toContain(cheap.product.slug);
+      expect(slugs(range)).not.toContain(dear.product.slug);
+
+      for (const sortBy of ['base_price', 'rating', 'total_ratings', 'views', 'sales_count', 'name']) {
+        for (const sortOrder of ['ASC', 'DESC']) {
+          const res = await http().get(`/api/products?sortBy=${sortBy}&sortOrder=${sortOrder}&limit=100`);
+          expect([sortBy, sortOrder, res.status]).toEqual([sortBy, sortOrder, 200]);
+        }
+      }
+      const byPrice = slugs(await http().get('/api/products?sortBy=base_price&sortOrder=ASC&limit=100'));
+      expect(byPrice.indexOf(cheap.product.slug)).toBeLessThan(byPrice.indexOf(dear.product.slug));
+
+      const rated = await http().get('/api/products?minRating=4&limit=100');
+      expect(slugs(rated)).toContain(cheap.product.slug);
+      expect(slugs(rated)).not.toContain(dear.product.slug);
+
+      const deals = await http().get('/api/products?filter=flash-deals&limit=100');
+      expect(deals.status).toBe(200);
+      expect(slugs(deals)).toContain(dear.product.slug);
+      expect(slugs(deals)).not.toContain(cheap.product.slug);
+
+      const found = await http().get('/api/products?search=zebra-striped');
+      expect(slugs(found)).toEqual([cheap.product.slug]);
+
+      for (const filter of ['best-sellers', 'most-popular', 'top-rated', 'new-arrivals', 'featured']) {
+        expect([filter, (await http().get(`/api/products?filter=${filter}`)).status]).toEqual([filter, 200]);
+      }
+      expect((await http().get('/api/products?fields=id,slug,notAColumn')).status).toBe(200);
+    });
+  });
+
   describe('cart', () => {
     it("clearing my cart empties it and leaves other customers' carts alone", async () => {
       const cart = t.app.get(CartService);

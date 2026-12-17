@@ -105,6 +105,9 @@ export class ProductModel extends Model<ProductModel> {
   @Column({ type: DataType.TEXT })
   meta_description: string;
 
+  @Column({ type: DataType.STRING(255) })
+  meta_keywords: string;
+
   // ============ STATUS & FLAGS ============
   @Default(ProductStatusEnum.DRAFT)
   @Column({ type: DataType.ENUM(...Object.values(ProductStatusEnum)) })
