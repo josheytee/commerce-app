@@ -3,6 +3,13 @@
 /** @type {import('sequelize-cli').Migration} */
 module.exports = {
   async up(queryInterface, Sequelize) {
+    // Some databases got this table outside migrations. Skip rather than fail;
+    // 20261217000001-money-flow-schema reconciles its enum and nullability.
+    const [[existing]] = await queryInterface.sequelize.query(
+      "SELECT to_regclass('public.digital_deliveries') AS t",
+    );
+    if (existing && existing.t) return;
+
     const { DataTypes } = Sequelize;
 
     // ------------------------------------------------------------
