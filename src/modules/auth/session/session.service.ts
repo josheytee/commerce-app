@@ -1,4 +1,5 @@
 import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
+import { clientVendorScope } from 'src/shared/logging/request-context';
 import { InjectModel } from '@nestjs/sequelize';
 import { Op } from 'sequelize';
 import {
@@ -45,6 +46,9 @@ const TOUCH_INTERVAL_MS = 5 * 60_000;
  * refresh rotates both; presenting a refresh token that was already
  * rotated away means it was copied, so the whole session is revoked.
  */
+/** The vendor scope of the calling API client (null: platform or no key). */
+const requestVendorScope = (): number | null => clientVendorScope() ?? null;
+
 @Injectable()
 export class SessionService {
   private readonly logger = new Logger(SessionService.name);
@@ -68,6 +72,7 @@ export class SessionService {
       last_used_at: new Date(now),
       user_agent: client.userAgent?.slice(0, 255) ?? null,
       ip: client.ip?.slice(0, 64) ?? null,
+      client_vendor_id: requestVendorScope(),
     } as any);
     return this.tokens(access, refresh);
   }
@@ -84,6 +89,9 @@ export class SessionService {
       include: [{ model: UserModel, as: 'user', include: USER_INCLUDES }],
     });
     if (!session?.user) return null;
+    // A sign-in through a vendor's storefront works only there, and a
+    // vendor's storefront can't use sign-ins made elsewhere.
+    if ((session.client_vendor_id ?? null) !== requestVendorScope()) return null;
 
     if (!session.last_used_at || Date.now() - session.last_used_at.getTime() > TOUCH_INTERVAL_MS) {
       await session.update({ last_used_at: new Date() }).catch(() => undefined);
@@ -115,6 +123,7 @@ export class SessionService {
     if (session.revoked_at || !session.refresh_expires_at || session.refresh_expires_at <= new Date()) {
       throw invalid;
     }
+    if ((session.client_vendor_id ?? null) !== requestVendorScope()) throw invalid;
 
     const access = newToken(ACCESS_PREFIX);
     const refresh = newToken(REFRESH_PREFIX);

@@ -54,6 +54,14 @@ import {
   StoreRepository,
 } from 'src/infrastructure/database/repositories';
 
+import { clientVendorScope } from 'src/shared/logging/request-context';
+
+/** Orders limited to the vendor of the calling API client, if any. */
+const clientVendorWhere = () => {
+  const scope = clientVendorScope();
+  return scope === undefined ? {} : { vendor_id: scope };
+};
+
 import {
   OrderStatusEnum,
   OrderItemStatusEnum,
@@ -1313,6 +1321,7 @@ export class OrderService {
 
     const where: WhereOptions = {
       checkout_session_id: { [Op.in]: sessionIds },
+      ...clientVendorWhere(),
     };
     if (status) (where as any).status = status;
 
@@ -1350,7 +1359,12 @@ export class OrderService {
       ],
     });
     // Another customer's order is "not found", so ids can't be probed.
-    if (!order || order.checkout_session?.customer_id !== customerId) {
+    const scope = clientVendorScope();
+    if (
+      !order ||
+      order.checkout_session?.customer_id !== customerId ||
+      (scope !== undefined && order.vendor_id !== scope)
+    ) {
       throw new NotFoundException('Order not found');
     }
 
@@ -1389,7 +1403,13 @@ export class OrderService {
     customerId: number,
     orderId: number,
   ): Promise<OrderModel> {
-    return this.orderRepo.findOneByCustomerId(customerId, orderId);
+    const order = await this.orderRepo.findOneByCustomerId(customerId, orderId);
+    // Through a vendor's API client, other vendors' orders don't exist.
+    const scope = clientVendorScope();
+    if (order && scope !== undefined && order.vendor_id !== scope) {
+      throw new NotFoundException('Order not found');
+    }
+    return order;
   }
 
   async getOrderItemsByOrderId(orderId: number): Promise<OrderItemModel[]> {
@@ -1495,7 +1515,7 @@ export class OrderService {
     }
 
     const orders = await this.orderRepo.findAll({
-      where: { checkout_session_id: { [Op.in]: sessionIds } },
+      where: { checkout_session_id: { [Op.in]: sessionIds }, ...clientVendorWhere() },
     });
 
     const summary = {
@@ -1549,6 +1569,7 @@ export class OrderService {
 
     const where: WhereOptions = {
       checkout_session_id: { [Op.in]: sessionIds },
+      ...clientVendorWhere(),
     };
     if (criteria.status) (where as any).status = criteria.status;
     if (criteria.orderReference)
@@ -1646,6 +1667,12 @@ export class OrderService {
     if (vendor.status !== SELLING_VENDOR_STATUS) {
       throw new BadRequestException(
         `${vendor.business_name ?? 'This vendor'} is not accepting orders`,
+      );
+    }
+    const scope = clientVendorScope();
+    if (scope !== undefined && vendorId !== scope) {
+      throw new BadRequestException(
+        `${vendor.business_name ?? 'This vendor'}'s products can't be bought through this storefront`,
       );
     }
     if (!store) throw new NotFoundException(`Store ${storeId} not found`);

@@ -63,6 +63,10 @@ export class SessionModel extends Model<SessionModel> {
   @Column(DataType.DATE)
   revoked_at: Date | null;
 
+  /** Vendor of the API client the user signed in through; null: platform or no key. */
+  @Column(DataType.INTEGER)
+  client_vendor_id: number | null;
+
   @Column(DataType.STRING(255))
   user_agent: string | null;
 
