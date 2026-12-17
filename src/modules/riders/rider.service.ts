@@ -235,7 +235,7 @@ export class RiderService {
       throw new BadRequestException('This order is not waiting for pickup');
     }
     const carrier = rider.vendor_id === null ? 'Ojalanta rider' : `${order.store_snapshot?.name ?? 'Store'} rider`;
-    await this.orders.shipOrder(orderId, `RIDER-${rider.id}-${orderId}`, carrier);
+    await this.orders.shipOrder(orderId, `RIDER-${rider.id}-${orderId}`, carrier, rider.id);
     await shipment.update({ picked_up_at: new Date() });
     await rider.update({ status: RiderStatusEnum.BUSY });
     return this.riderView(orderId);

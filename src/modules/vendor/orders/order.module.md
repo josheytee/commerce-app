@@ -353,9 +353,11 @@ Every vendor endpoint:
 
 **Ship**
 `PATCH /vendors/:vendorId/orders/:orderId/ship`
-→ `OrderService.shipOrder(orderId, trackingNumber, carrier)`
+→ `OrderService.shipOrder(orderId, trackingNumber, carrier, riderId?)`
 
 - Guard: `CONFIRMED` or `PROCESSING`.
+- Guard: if a rider is assigned, only that rider's pickup (`RiderService.pickup`
+  passes `riderId`) ships it. A courier ship gets 409 until the rider is removed.
 - Move order to `OUT_FOR_DELIVERY`, set `shipped_at`.
 - Insert `ShipmentModel`.
 - Move all items to `SHIPPED`. Log history.

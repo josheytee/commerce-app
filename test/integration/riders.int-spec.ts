@@ -132,4 +132,24 @@ describe('riders and dispatch', () => {
     expect((await dispatcher.put(`/vendors/${v}/orders/${p.order.id}/rider`, { rider_id: rid })).status).toBe(200);
     expect((await dispatcher.post(`/vendors/${v}/riders`, { email: (await riderAccount()).user.email })).status).toBe(403);
   });
+
+  it('an order with a rider is not also sent with a courier', async () => {
+    const p = await paidOrder(t);
+    const v = p.shop.vendor.id;
+    const owner = as(await login(t.app, p.shop.owner.email));
+    const r = await riderAccount();
+    const rid = (await owner.post(`/vendors/${v}/riders`, { email: r.user.email })).body.data.id;
+    expect((await owner.put(`/vendors/${v}/orders/${p.order.id}/rider`, { rider_id: rid })).status).toBe(200);
+    expect((await owner.patch(`/vendors/${v}/orders/${p.order.id}/fulfill`)).status).toBe(200);
+
+    const ship = { tracking_number: 'TRK-1', carrier: 'GIG' };
+    const refused = await owner.patch(`/vendors/${v}/orders/${p.order.id}/ship`, ship);
+    expect(refused.status).toBe(409);
+    expect(refused.body.message).toMatch(/rider is assigned/);
+    expect((await m().OrderModel.findByPk(p.order.id)).status).toBe('processing');
+
+    expect((await owner.del(`/vendors/${v}/orders/${p.order.id}/rider`)).status).toBe(200);
+    expect((await owner.patch(`/vendors/${v}/orders/${p.order.id}/ship`, ship)).status).toBe(200);
+    expect((await m().OrderModel.findByPk(p.order.id)).status).toBe('out_for_delivery');
+  });
 });

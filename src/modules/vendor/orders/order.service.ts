@@ -2,6 +2,7 @@ import { createHash, randomInt, timingSafeEqual } from 'crypto';
 // src/modules/order/order.service.ts
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -800,6 +801,8 @@ export class OrderService {
     orderId: number,
     trackingNumber: string,
     carrier: string,
+    /** The assigned rider collecting it themselves (RiderService.pickup). */
+    riderId?: number,
   ): Promise<OrderModel> {
     await this.sequelize.transaction(async (t) => {
       const order = await this.orderRepo.findById(orderId, {
@@ -809,16 +812,24 @@ export class OrderService {
       if (!order) throw new NotFoundException(`Order ${orderId} not found`);
       assertTransition(order.status, OrderStatusEnum.OUT_FOR_DELIVERY, order.fulfillment_mode);
 
-      await order.update(
-        { status: OrderStatusEnum.OUT_FOR_DELIVERY, shipped_at: new Date() },
-        { transaction: t },
-      );
-
       // Payment confirmation already opened a shipment for this order.
       const shipment = await this.shipmentRepo.findOne({
         where: { order_id: orderId },
         transaction: t,
+        lock: t.LOCK.UPDATE,
       });
+      // A rider on the order collects it themselves (POST rider/deliveries/:id/pickup).
+      // Sending it with a courier as well would leave two people delivering it.
+      if (shipment?.rider_id && shipment.rider_id !== riderId) {
+        throw new ConflictException(
+          'A rider is assigned to this order. Remove the rider first, or let them collect it.',
+        );
+      }
+
+      await order.update(
+        { status: OrderStatusEnum.OUT_FOR_DELIVERY, shipped_at: new Date() },
+        { transaction: t },
+      );
       if (shipment) {
         await shipment.update(
           {
