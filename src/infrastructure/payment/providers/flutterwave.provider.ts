@@ -1,90 +1,145 @@
-// src/payment/providers/flutterwave_payment_provider.ts
+// src/infrastructure/payment/providers/flutterwave.provider.ts
+import { Injectable, Logger } from '@nestjs/common';
+import { timingSafeEqual } from 'crypto';
 import fetch from 'node-fetch';
-import { PaymentProvider } from '../interfaces/payment-provider.interface';
-import { ConfigService } from '@nestjs/config';
-import { CallbackHandler } from '../interfaces/callback-handler.interface';
-import { OrderCallbackHandlerService } from '../callbacks/order-callback-handler.service';
 
-export class FlutterwavePaymentProvider implements PaymentProvider {
+export interface InitializePaymentInput {
+  /** Our reference for this payment; Flutterwave returns it as tx_ref. */
+  txRef: string;
+  amount: number;
+  currency: string;
+  redirectUrl: string;
+  customer: { email: string; phone?: string; name?: string };
+  meta?: Record<string, string | number>;
+}
+
+/** The fields of a Flutterwave transaction we rely on. */
+export interface FlutterwaveTransaction {
+  id: number;
+  tx_ref: string;
+  flw_ref?: string;
+  status: 'successful' | 'failed' | 'pending' | string;
+  amount: number;
+  charged_amount?: number;
+  currency: string;
+  payment_type?: string;
+  created_at?: string;
+}
+
+export class PaymentProviderError extends Error { }
+
+/**
+ * Flutterwave v3 API client. It never decides whether an order is paid:
+ * it only reports what Flutterwave says about a transaction.
+ *
+ * Env: FLUTTERWAVE_SECRET_KEY (API), FLUTTERWAVE_SECRET_HASH (webhook
+ * `verif-hash` header, set in the Flutterwave dashboard).
+ */
+@Injectable()
+export class FlutterwavePaymentProvider {
+  private readonly logger = new Logger(FlutterwavePaymentProvider.name);
   private readonly baseUrl = 'https://api.flutterwave.com/v3';
-  private readonly secretKey = process.env.FLUTTERWAVE_SECRET_KEY;
-  private readonly secretHash = process.env.FLUTTERWAVE_SECRET_HASH;
-  private readonly redirectUrl = process.env.REDIRECT_URL;
-  private readonly callbackHandlers: Map<string, CallbackHandler> = new Map();
 
-  constructor(
-    private readonly configService: ConfigService,
-    private readonly orderCallbackHandler: OrderCallbackHandlerService,
-  ) {
-    // this.secretHash = this.configService.get<string>('FLUTTERWAVE_SECRET_HASH');
-    // this.secretKey = this.configService.get<string>('FLUTTERWAVE_SECRET_KEY');
-    this.callbackHandlers.set('order', this.orderCallbackHandler);
+  private get secretKey(): string {
+    const key = process.env.FLUTTERWAVE_SECRET_KEY;
+    if (!key) throw new PaymentProviderError('FLUTTERWAVE_SECRET_KEY is not set');
+    return key;
   }
 
-  async initializePayment(
-    amount: number,
-    currency: string,
-    metadata: any,
-  ): Promise<any> {
-    console.log('Initializing payment with Flutterwave:', {
-      amount,
-      currency,
-      metadata,
+  /** Create a hosted payment page; returns its URL. */
+  async initializePayment(input: InitializePaymentInput): Promise<string> {
+    const body = await this.request('POST', '/payments', {
+      tx_ref: input.txRef,
+      amount: input.amount,
+      currency: input.currency,
+      redirect_url: input.redirectUrl,
+      customer: {
+        email: input.customer.email,
+        phonenumber: input.customer.phone,
+        name: input.customer.name,
+      },
+      meta: input.meta,
     });
-    const response = await fetch(`${this.baseUrl}/payments`, {
-      method: 'POST',
+
+    const link = body?.data?.link;
+    if (typeof link !== 'string' || !link) {
+      throw new PaymentProviderError('Flutterwave returned no payment link');
+    }
+    return link;
+  }
+
+  /** Look a transaction up by Flutterwave's transaction id. */
+  async getTransaction(transactionId: string | number): Promise<FlutterwaveTransaction> {
+    const id = String(transactionId);
+    if (!/^\d+$/.test(id)) {
+      throw new PaymentProviderError('Invalid Flutterwave transaction id');
+    }
+    const body = await this.request('GET', `/transactions/${id}/verify`);
+    return this.toTransaction(body?.data);
+  }
+
+  /** Look a transaction up by our tx_ref. */
+  async getTransactionByReference(txRef: string): Promise<FlutterwaveTransaction> {
+    const body = await this.request(
+      'GET',
+      `/transactions/verify_by_reference?tx_ref=${encodeURIComponent(txRef)}`,
+    );
+    return this.toTransaction(body?.data);
+  }
+
+  /** Check a webhook's `verif-hash` header against FLUTTERWAVE_SECRET_HASH. */
+  isValidWebhookSignature(header: string | string[] | undefined): boolean {
+    const expected = process.env.FLUTTERWAVE_SECRET_HASH;
+    if (!expected || typeof header !== 'string') return false;
+    const a = Buffer.from(header);
+    const b = Buffer.from(expected);
+    return a.length === b.length && timingSafeEqual(a, b);
+  }
+
+  private toTransaction(data: any): FlutterwaveTransaction {
+    if (!data || data.id === undefined || !data.tx_ref) {
+      throw new PaymentProviderError('Flutterwave returned no transaction');
+    }
+    return {
+      id: Number(data.id),
+      tx_ref: String(data.tx_ref),
+      flw_ref: data.flw_ref,
+      status: String(data.status ?? '').toLowerCase(),
+      amount: Number(data.amount),
+      charged_amount: data.charged_amount !== undefined ? Number(data.charged_amount) : undefined,
+      currency: String(data.currency ?? '').toUpperCase(),
+      payment_type: data.payment_type,
+      created_at: data.created_at,
+    };
+  }
+
+  private async request(method: 'GET' | 'POST', path: string, payload?: unknown): Promise<any> {
+    const response = await fetch(`${this.baseUrl}${path}`, {
+      method,
       headers: {
         Authorization: `Bearer ${this.secretKey}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({
-        tx_ref: metadata?.reference || `tx-${Date.now()}`,
-        amount,
-        currency,
-        redirect_url: metadata?.redirectUrl || this.redirectUrl,
-        customer: {
-          email: metadata.customer.email,
-          phonenumber: metadata.customer.phone,
-          name: metadata.customer.name,
-        },
-        meta: {
-          customer_id: metadata.customer.id,
-        },
-      }),
+      body: payload === undefined ? undefined : JSON.stringify(payload),
     });
 
-    if (!response.ok) {
-      throw new Error('Failed to initialize payment');
+    const text = await response.text();
+    let body: any = null;
+    try {
+      body = text ? JSON.parse(text) : null;
+    } catch {
+      // fall through with body = null
     }
 
-    return response.json()?.data?.link;
-  }
-
-  async handlePaymentCallback(module, queryParams: any): Promise<void> {
-    const handler = this.callbackHandlers.get(module);
-    if (handler) {
-      await handler.handleCallback(queryParams);
-    } else {
-      throw new Error(`No callback handler registered for module: ${module}`);
+    if (!response.ok || body?.status === 'error') {
+      // Log the provider message, never the request (it carries the key).
+      this.logger.warn(
+        `Flutterwave ${method} ${path.split('?')[0]} failed: ${response.status} ${body?.message ?? ''}`,
+      );
+      throw new PaymentProviderError(
+        `Flutterwave request failed (${response.status})`,
+      );
     }
-  }
-
-  async verifyPayment(transactionId: string): Promise<any> {
-    const response = await fetch(
-      `${this.baseUrl}/transactions/${transactionId}/verify`,
-      {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${this.secretKey}`,
-          'Content-Type': 'application/json',
-        },
-      },
-    );
-
-    if (!response.ok) {
-      throw new Error('Failed to verify payment');
-    }
-
-    return response.json();
+    return body;
   }
 }

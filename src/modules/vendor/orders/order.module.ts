@@ -48,6 +48,8 @@ import {
 } from 'src/infrastructure/database/repositories';
 import { InventoryModule } from '../inventory/inventory.module';
 import { CustomerOrderController, VendorOrderController } from './controllers';
+import { CheckoutPaymentService } from './payments/checkout-payment.service';
+import { PaymentsController } from './payments/payments.controller';
 import { CartModule } from 'src/modules/storefront/cart/cart.module';
 import { AddressService } from 'src/modules/user/addresses/address.service';
 import { UserVendorRoleModule } from 'src/modules/user/user-vendor-role/user-vendor-role.module';
@@ -56,7 +58,7 @@ import { UserVendorRoleModule } from 'src/modules/user/user-vendor-role/user-ven
   imports: [
     forwardRef(() => CartModule),
     forwardRef(() => InventoryModule),
-    forwardRef(() => PaymentModule),
+    PaymentModule,
     forwardRef(() => CustomerModule),
     UserVendorRoleModule,
     SequelizeModule.forFeature([
@@ -85,6 +87,7 @@ import { UserVendorRoleModule } from 'src/modules/user/user-vendor-role/user-ven
   ],
   providers: [
     OrderService,
+    CheckoutPaymentService,
     AddressService,
     CartRepository,
     OrderRepository,
@@ -105,7 +108,7 @@ import { UserVendorRoleModule } from 'src/modules/user/user-vendor-role/user-ven
     OrderStatusHistoryRepository,
     InventoryReservationRepository,
   ],
-  controllers: [VendorOrderController, CustomerOrderController],
+  controllers: [VendorOrderController, CustomerOrderController, PaymentsController],
   exports: [OrderService, OrderItemRepository, OrderRepository],
 })
 export class OrderModule { }

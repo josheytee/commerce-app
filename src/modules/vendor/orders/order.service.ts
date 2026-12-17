@@ -10,7 +10,8 @@ import { Transaction, Op, WhereOptions } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 import { nanoid } from 'nanoid';
 
-import { PaymentService } from 'src/infrastructure/payment/payment.service';
+import { FlutterwavePaymentProvider } from 'src/infrastructure/payment/providers/flutterwave.provider';
+import { toTxRef } from './payments/tx-ref';
 import { CustomerService } from 'src/modules/user/customer/customer.service';
 import { AddressService } from 'src/modules/user/addresses/address.service';
 
@@ -81,7 +82,7 @@ import { InventoryReservationService } from '../inventory/inventory-reservation.
 const CHECKOUT_TTL_MS = 30 * 60 * 1000;
 const TAX_RATE = 0.075;
 const PLATFORM_FEE_RATE = 0.1;
-const CURRENCY = 'USD';
+const CURRENCY = 'NGN';
 
 // ------------------------------------------------------------
 // Money helpers
@@ -100,7 +101,7 @@ export class OrderService {
   private readonly logger = new Logger(OrderService.name);
 
   constructor(
-    private readonly paymentService: PaymentService,
+    private readonly flutterwave: FlutterwavePaymentProvider,
     private readonly customerService: CustomerService,
     private readonly addressService: AddressService,
     private readonly reservationService: InventoryReservationService,
@@ -577,34 +578,6 @@ export class OrderService {
     });
   }
 
-  async handlePaymentCallback(data: any): Promise<void> {
-    const checkoutSessionId = data?.metadata?.checkout_session_id;
-    if (!checkoutSessionId) {
-      throw new BadRequestException('No checkout session found in callback');
-    }
-
-    const reference = data.transaction_id ?? data.tx_ref ?? data.reference;
-    const provider =
-      data?.provider === 'flutterwave'
-        ? PaymentProviderEnum.FLUTTERWAVE
-        : PaymentProviderEnum.PAYSTACK;
-
-    if (data.status === 'successful' || data.status === 'completed') {
-      await this.confirmCheckoutPayment(
-        checkoutSessionId,
-        reference,
-        provider,
-        data,
-      );
-    } else if (data.status === 'failed' || data.status === 'cancelled') {
-      await this.handlePaymentFailure(
-        checkoutSessionId,
-        data.reason ?? 'Payment failed',
-        data?.failure_code,
-      );
-    }
-  }
-
   async retryPayment(
     checkoutSessionId: number,
   ): Promise<{ payment_url: string }> {
@@ -614,6 +587,16 @@ export class OrderService {
     if (!session) throw new NotFoundException('Checkout session not found');
     if (session.payment_status === PaymentStatusEnum.PAID) {
       throw new BadRequestException('Already paid');
+    }
+    // Failed/cancelled/expired checkouts have released their stock: the
+    // customer must check out again rather than pay for them.
+    if (
+      session.payment_status !== PaymentStatusEnum.PENDING &&
+      session.payment_status !== PaymentStatusEnum.PROCESSING
+    ) {
+      throw new BadRequestException(
+        `Checkout is ${session.payment_status}; please check out again`,
+      );
     }
     if (session.expires_at && session.expires_at < new Date()) {
       throw new BadRequestException('Checkout session expired');
@@ -1821,32 +1804,42 @@ export class OrderService {
   // PRIVATE — PAYMENT
   // ============================================================
 
+  /**
+   * Open a Flutterwave payment page for a checkout. Each attempt gets its own
+   * tx_ref (see payments/tx-ref.ts); the checkout is only marked paid once
+   * CheckoutPaymentService has verified the transaction with Flutterwave.
+   */
   private async initializePayment(
     session: CheckoutSessionModel,
-    address: AddressSnapshot | null,
+    _address: AddressSnapshot | null,
   ): Promise<string> {
     const customer = await this.customerService.findOne(session.customer_id);
     if (!customer) throw new NotFoundException('Customer not found');
+    const email = customer.user?.email;
+    if (!email) {
+      throw new BadRequestException('Customer has no email address for payment');
+    }
 
-    return this.paymentService.initializePayment(
-      Number(session.total_amount),
-      session.currency,
-      {
-        reference: session.checkout_reference,
-        redirectUrl: `${process.env.APP_URL}/checkout/callback`,
-        customer: {
-          id: session.customer_id,
-          email: customer.user?.email ?? 'customer@example.com',
-          phone_number: customer.user?.phone_number ?? '',
-          name: customer.user?.fullName ?? 'Customer',
-        },
-        metadata: {
-          checkout_session_id: session.id,
-          checkout_reference: session.checkout_reference,
-          shipping_address: address,
-        },
+    const attempt = (session.metadata?.payment_attempts ?? 0) + 1;
+    await session.update({
+      metadata: { ...(session.metadata ?? {}), payment_attempts: attempt },
+    });
+
+    return this.flutterwave.initializePayment({
+      txRef: toTxRef(session.checkout_reference, attempt),
+      amount: Number(session.total_amount),
+      currency: session.currency,
+      redirectUrl: `${process.env.APP_URL}/checkout/callback`,
+      customer: {
+        email,
+        phone: customer.user?.phone_number ?? undefined,
+        name: customer.user?.fullName ?? undefined,
       },
-    );
+      meta: {
+        checkout_session_id: session.id,
+        checkout_reference: session.checkout_reference,
+      },
+    });
   }
 
   // ============================================================

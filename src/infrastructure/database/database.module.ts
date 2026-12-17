@@ -48,6 +48,7 @@ import {
     InventoryReservationModel,
     ServiceBookingModel,
     RefundModel,
+    PaymentEventModel,
     VariantStoreModel,
 } from './models';
 
@@ -116,6 +117,7 @@ import {
                 InventoryReservationModel,
                 ServiceBookingModel,
                 RefundModel,
+                PaymentEventModel,
                 VariantStoreModel,
             ],
         }),
