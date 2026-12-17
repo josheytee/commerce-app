@@ -24,8 +24,11 @@ import { ProductModel } from 'src/infrastructure/database/models/product.model';
 import { UserVendorRoleModel } from 'src/infrastructure/database/models/user-vendor-role.model';
 import { PermissionModel } from 'src/infrastructure/database/models/permission.model';
 
-/** Seeded "owner" role. Holding it for a vendor grants every permission on that vendor only. */
-export const OWNER_ROLE_ID = 1;
+/**
+ * The vendor_owner role, id 10 in 20260302000002-role-data. Holding it for a
+ * vendor grants every permission on that vendor only.
+ */
+export const OWNER_ROLE_ID = 10;
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 

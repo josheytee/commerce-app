@@ -1,3 +1,4 @@
+import { OWNER_ROLE_ID } from 'src/modules/user/permission/permissions.guard';
 import * as request from 'supertest';
 import { Sequelize as SequelizeLib } from 'sequelize';
 import { startTestApp, TestApp } from './app';
@@ -16,7 +17,7 @@ describe('seeded permissions', () => {
     // The test schema may already hold rows the role seeder also inserts.
     await t.sequelize.query('DELETE FROM user_vendor_role_permissions');
     await t.sequelize.query('DELETE FROM permissions');
-    await t.sequelize.query('DELETE FROM roles WHERE id <> 1');
+    await t.sequelize.query(`DELETE FROM roles WHERE id <> ${OWNER_ROLE_ID}`);
     await roleData.up(qi(), SequelizeLib);
     await roleData.up(qi(), SequelizeLib); // rerunnable on a database that has them
   });

@@ -1,3 +1,4 @@
+import { OWNER_ROLE_ID } from 'src/modules/user/permission/permissions.guard';
 import { Sequelize } from 'sequelize-typescript';
 import * as bcrypt from 'bcryptjs';
 import * as request from 'supertest';
@@ -85,14 +86,19 @@ export async function makeProduct(
     stock_quantity: opts.stock ?? 5,
     reserved_quantity: 0,
   }, { validate: false });
-  await ensureOwnerRole(sequelize);
-  await m.UserVendorRoleModel.create({ user_id: owner.id, vendor_id: vendor.id, role_id: 1 });
+  const ownerRole = await ensureOwnerRole(sequelize);
+  await m.UserVendorRoleModel.create({ user_id: owner.id, vendor_id: vendor.id, role_id: ownerRole.id });
   return { owner, vendor, store, product, variant, inventory };
 }
 
-async function ensureOwnerRole(sequelize: Sequelize) {
+/** The owner role as the role seeder creates it. */
+export async function ensureOwnerRole(sequelize: Sequelize) {
   const m = sequelize.models as any;
-  await m.RoleModel.findOrCreate({ where: { id: 1 }, defaults: { id: 1, name: 'owner' } });
+  const [role] = await m.RoleModel.findOrCreate({
+    where: { id: OWNER_ROLE_ID },
+    defaults: { id: OWNER_ROLE_ID, name: 'vendor_owner', description: 'Vendor Owner' },
+  });
+  return role;
 }
 
 /** Log in over HTTP like the apps do; returns the bearer token. */
@@ -147,8 +153,9 @@ export async function makeMember(sequelize: Sequelize, vendorId: number, permiss
     gender: 'female',
   });
   // One role per member: the schema allows one member per (vendor, role).
-  const nextId = Number((await m.RoleModel.max('id')) ?? 1) + 1;
-  const role = await m.RoleModel.create({ id: Math.max(nextId, 2), name: `staff_${u}` });
+  // Ids from 1000 up, clear of the seeded roles (owner is 10).
+  const nextId = Number((await m.RoleModel.max('id')) ?? 0) + 1;
+  const role = await m.RoleModel.create({ id: Math.max(nextId, 1000), name: `staff_${u}` });
   const membership = await m.UserVendorRoleModel.create({ user_id: user.id, vendor_id: vendorId, role_id: role.id });
   for (const name of permissions) {
     const [p] = await m.PermissionModel.findOrCreate({ where: { name }, defaults: { name } });

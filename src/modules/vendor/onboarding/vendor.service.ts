@@ -1,3 +1,4 @@
+import { OWNER_ROLE_ID } from 'src/modules/user/permission/permissions.guard';
 import {
   BadRequestException,
   ForbiddenException,
@@ -95,7 +96,10 @@ export class VendorService {
       );
 
       // 3. 🔑 ATTACH OWNER ROLE - This is where it belongs!
-      const ownerRole = await this.roleRepository.findById(1);
+      const ownerRole = await this.roleRepository.findOne({
+        where: { id: OWNER_ROLE_ID },
+        transaction,
+      });
 
       if (!ownerRole) {
         throw new BadRequestException(
