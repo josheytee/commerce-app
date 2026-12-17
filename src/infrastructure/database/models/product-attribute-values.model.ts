@@ -18,7 +18,7 @@ import { AttributeValueModel } from './attribute-value.model';
   underscored: true,
   indexes: [
     { fields: ['product_id', 'attribute_id'], unique: true },
-    { fields: ['attribute_id', 'attribute_value_id'] }, // Filter by attribute value
+    { fields: ['attribute_id', 'attribute_value_id'], name: 'pav_attribute_value_idx' }, // Filter by attribute value
   ],
 })
 export class ProductAttributeValueModel extends Model<ProductAttributeValueModel> {

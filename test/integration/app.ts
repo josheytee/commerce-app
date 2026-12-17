@@ -1,0 +1,101 @@
+/**
+ * Boots the real AppModule against a throwaway database (see test-db.ts)
+ * with the schema built from the models. Flutterwave is replaced by a fake
+ * that records payment pages and returns transactions the test defines.
+ */
+import 'dotenv/config';
+import { INestApplication } from '@nestjs/common';
+import { Sequelize } from 'sequelize-typescript';
+import { createTestDb, TestDb } from './test-db';
+
+export class FakeFlutterwave {
+  pages: Array<{ txRef: string; amount: number; currency: string }> = [];
+  transactions = new Map<string, any>();
+
+  async initializePayment(input: any): Promise<string> {
+    this.pages.push({ txRef: input.txRef, amount: input.amount, currency: input.currency });
+    return `https://checkout.example/pay/${input.txRef}`;
+  }
+  async getTransaction(id: string | number) {
+    const tx = [...this.transactions.values()].find((t) => String(t.id) === String(id));
+    if (!tx) throw new Error('not found');
+    return tx;
+  }
+  async getTransactionByReference(txRef: string) {
+    const tx = this.transactions.get(txRef);
+    if (!tx) throw new Error('not found');
+    return tx;
+  }
+  async findTransactionByReference(txRef: string) {
+    return this.transactions.get(txRef) ?? null;
+  }
+  isValidWebhookSignature() {
+    return true;
+  }
+  /** Record a transaction for the latest payment page. */
+  pay(status: 'successful' | 'failed', overrides: Partial<any> = {}) {
+    const page = this.pages[this.pages.length - 1];
+    const tx = {
+      id: 1000 + this.transactions.size,
+      tx_ref: page.txRef,
+      flw_ref: `FLW-${page.txRef}`,
+      status,
+      amount: page.amount,
+      charged_amount: page.amount,
+      currency: page.currency,
+      payment_type: 'card',
+      created_at: new Date().toISOString(),
+      ...overrides,
+    };
+    this.transactions.set(tx.tx_ref, tx);
+    return tx;
+  }
+}
+
+export interface TestApp {
+  app: INestApplication;
+  sequelize: Sequelize;
+  flutterwave: FakeFlutterwave;
+  close(): Promise<void>;
+}
+
+export async function startTestApp(): Promise<TestApp> {
+  process.env.NODE_ENV = 'test';
+  process.env.CHECKOUT_SWEEP_INTERVAL_MS = '0';
+  process.env.JWT_SECRET ||= 'integration-test-secret-integration-test';
+  process.env.APP_URL ||= 'http://storefront.test';
+  const db: TestDb = await createTestDb();
+  try {
+    return await boot(db);
+  } catch (error) {
+    await db.drop();
+    throw error;
+  }
+}
+
+async function boot(db: TestDb): Promise<TestApp> {
+  const { Test } = await import('@nestjs/testing');
+  const { AppModule } = await import('src/app.module');
+  const { FlutterwavePaymentProvider } = await import(
+    'src/infrastructure/payment/providers/flutterwave.provider'
+  );
+  const flutterwave = new FakeFlutterwave();
+  const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+    .overrideProvider(FlutterwavePaymentProvider)
+    .useValue(flutterwave)
+    .compile();
+  const app = moduleRef.createNestApplication({ logger: false });
+  await app.init();
+  const sequelize = app.get(Sequelize);
+  await sequelize.sync({ force: true, logging: false });
+
+  return {
+    app,
+    sequelize,
+    flutterwave,
+    async close() {
+      await app.close();
+      await db.drop();
+    },
+  };
+}

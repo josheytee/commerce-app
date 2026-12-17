@@ -23,7 +23,7 @@ import { InventoryModel } from './inventory.model';
   underscored: true,
   tableName: 'inventory_reservations',
   indexes: [
-    { fields: ['variant_id', 'store_id'], name: 'ir_variant_store_idx' },
+    { fields: ['variant_id'], name: 'ir_variant_idx' },
     { fields: ['status'], name: 'ir_status_idx' },
     { fields: ['expires_at'], name: 'ir_expires_at_idx' },
   ],

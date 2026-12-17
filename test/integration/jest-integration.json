@@ -1,0 +1,25 @@
+{
+  "moduleFileExtensions": [
+    "js",
+    "json",
+    "ts"
+  ],
+  "rootDir": "..",
+  "testEnvironment": "node",
+  "testRegex": "integration/.*\\.int-spec\\.ts$",
+  "transform": {
+    "^.+\\.(t|j)s$": [
+      "ts-jest",
+      {
+        "isolatedModules": true
+      }
+    ]
+  },
+  "moduleNameMapper": {
+    "^src/(.*)$": "<rootDir>/../src/$1",
+    "^nanoid$": "<rootDir>/integration/nanoid-cjs.ts",
+    "^uuid$": "<rootDir>/integration/uuid-cjs.ts"
+  },
+  "testTimeout": 60000,
+  "maxWorkers": 1
+}

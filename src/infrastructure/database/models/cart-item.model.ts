@@ -26,7 +26,6 @@ import { ProductModel } from './product.model';
   tableName: 'cart_items',
   indexes: [
     { fields: ['cart_id'], name: 'ci_cart_idx' },
-    { fields: ['reservation_expires_at'], name: 'ci_expiry_idx' },
   ],
 })
 export class CartItemModel extends Model<CartItemModel> {

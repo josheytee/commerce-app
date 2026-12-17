@@ -23,7 +23,7 @@ import { AttributeValueModel } from './attribute-value.model';
       unique: true,
       fields: ['variant_id', 'attribute_id'],
     },
-    { fields: ['attribute_id', 'attribute_value_id'] },
+    { fields: ['attribute_id', 'attribute_value_id'], name: 'pvav_attribute_value_idx' },
     { fields: ['variant_id'] },
   ],
 })
