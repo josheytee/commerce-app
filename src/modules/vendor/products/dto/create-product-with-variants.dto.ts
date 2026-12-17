@@ -20,6 +20,7 @@ import { Type } from 'class-transformer';
 import {
   IsArray,
   IsEnum,
+  IsIn,
   IsInt,
   IsNumber,
   IsOptional,
@@ -28,7 +29,7 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
-import { ProductStatusEnum } from 'src/shared';
+import { ProductStatusEnum, ProductTypeEnum } from 'src/shared';
 import { CreateVariantDto } from './create-variant.dto';
 
 export class CreateProductWithVariantsDto {
@@ -101,6 +102,14 @@ export class CreateProductWithVariantsDto {
   @IsOptional()
   @IsEnum(ProductStatusEnum)
   status?: ProductStatusEnum;
+
+  @ApiPropertyOptional({
+    enum: ['service', 'digital'],
+    description: 'Set for bookable services or digital goods; otherwise simple/variable follows the variant count',
+  })
+  @IsOptional()
+  @IsIn([ProductTypeEnum.SERVICE, ProductTypeEnum.DIGITAL])
+  product_type?: ProductTypeEnum.SERVICE | ProductTypeEnum.DIGITAL;
 
   @ApiPropertyOptional()
   @IsOptional()

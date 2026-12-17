@@ -112,6 +112,23 @@ describe('service bookings: availability and holds', () => {
     expect((await slots(shop, lagosDate(4))).body.data.slots[0]).toMatchObject({ start_time: '09:00', end_time: '09:30', available: 3 });
   });
 
+  it('vendors create a service product, then set its duration', async () => {
+    const shop = await makeService(t.sequelize);
+    const owner = await login(t.app, shop.owner.email);
+    const u = Date.now();
+    const created = await http().post(`/api/v1/vendors/${shop.vendor.id}/products`).set('Authorization', `Bearer ${owner}`).send({
+      name: `Haircut ${u}`, slug: `haircut-${u}`, base_price: 5000, store_id: shop.store.id, product_type: 'service',
+      variants: [{ sku: `HC-${u}`, price: 5000 }],
+    });
+    expect(created.status).toBe(201);
+    const product = await m().ProductModel.findOne({ where: { slug: `haircut-${u}` } });
+    expect(product.product_type).toBe('service');
+    const variant = await m().ProductVariantModel.findOne({ where: { product_id: product.id } });
+    const cfg = await http().patch(`/api/v1/vendors/${shop.vendor.id}/services/${variant.id}`)
+      .set('Authorization', `Bearer ${owner}`).send({ duration_minutes: 45, capacity: 1 });
+    expect(cfg.status).toBe(200);
+  });
+
   it('hides services that are not published', async () => {
     const shop = await makeService(t.sequelize);
     await shop.product.update({ status: 'draft' });

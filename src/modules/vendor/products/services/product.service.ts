@@ -132,10 +132,14 @@ export class ProductService extends ProductFormat {
         {
           ...productData,
           vendor_id: vendorId,
+          // Services and digital goods keep their type; otherwise the variant count decides.
           product_type:
-            variants?.length && variants.length > 1
-              ? ProductTypeEnum.VARIABLE
-              : ProductTypeEnum.SIMPLE,
+            productData.product_type === ProductTypeEnum.SERVICE ||
+            productData.product_type === ProductTypeEnum.DIGITAL
+              ? productData.product_type
+              : variants?.length && variants.length > 1
+                ? ProductTypeEnum.VARIABLE
+                : ProductTypeEnum.SIMPLE,
           status: productData.status ?? ProductStatusEnum.DRAFT,
         },
         t,
