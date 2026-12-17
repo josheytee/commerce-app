@@ -1403,7 +1403,10 @@ export class OrderService {
         {
           model: OrderItemModel,
           as: 'items',
-          include: [{ model: ProductVariantModel, as: 'variant' }],
+          include: [
+            { model: ProductVariantModel, as: 'variant' },
+            { model: ServiceBookingModel, as: 'service_booking', attributes: BOOKING_VIEW },
+          ],
         },
         { model: StoreModel, as: 'store' },
       ],
@@ -2624,6 +2627,9 @@ export class OrderService {
 }
 
 /** Statuses that wait for a handover code. */
+/** Booking fields customers and vendors see on an order item. */
+export const BOOKING_VIEW = ['id', 'booking_date', 'start_time', 'end_time', 'status', 'checked_in_at', 'cancelled_at', 'cancel_reason'];
+
 export const HANDOVER_STATUSES: readonly OrderStatusEnum[] = [
   OrderStatusEnum.OUT_FOR_DELIVERY,
   OrderStatusEnum.READY_FOR_PICKUP,

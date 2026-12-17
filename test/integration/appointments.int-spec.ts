@@ -60,6 +60,11 @@ describe('appointments: after a booking is paid', () => {
     expect(mail.text).toContain(`${lagosDate(3)}, 11:00–12:00`);
     expect(code).toMatch(/^\d{6}$/);
 
+    const mine = await http().get('/api/v1/orders').set('Authorization', `Bearer ${b.token}`);
+    expect(mine.body.data.orders[0].items[0].service_booking).toMatchObject({ booking_date: lagosDate(3), start_time: '11:00:00', status: 'confirmed' });
+    const detail = await http().get(`/api/v1/orders/${b.order.id}`).set('Authorization', `Bearer ${b.token}`);
+    expect(detail.body.data.items[0].service_booking).toMatchObject({ status: 'confirmed' });
+
     const list = await http().get(`/api/v1/vendors/${b.shop.vendor.id}/bookings?date=${lagosDate(3)}`).set('Authorization', `Bearer ${b.owner}`);
     expect(list.status).toBe(200);
     expect(list.body.data).toEqual([
