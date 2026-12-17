@@ -330,8 +330,7 @@ export class CartService {
     const run = async (t: Transaction) => {
       const item = await this.loadOwnedItem(customerId, itemId, t);
 
-      await this.releaseReservationForItem(item, t);
-      await item.destroy({ transaction: t });
+      await this.deleteItems([item], t);
       await this.refreshCartExpiry(item.cart_id, t);
 
       return { success: true, message: 'Item removed from cart' };
@@ -348,19 +347,16 @@ export class CartService {
 
   async clearCart(customerId: number, externalTransaction?: Transaction) {
     const run = async (t: Transaction) => {
-      const cart = await this.cartRepo.findActiveCart(customerId);
+      const cart = await this.cartRepo.lockActiveCart(customerId, t);
       if (!cart) throw new CartNotFoundException(customerId);
 
       const items = await this.cartItemRepo.findAll({
         where: { cart_id: cart.id },
         transaction: t,
       });
-
-      for (const item of items) {
-        await this.releaseReservationForItem(item, t);
-      }
-
-      await this.cartItemRepo.deleteById(cart.id);
+      // (This used to delete the cart item whose id equalled the cart's id:
+      // another customer's item, while this cart's items stayed.)
+      await this.deleteItems(items, t);
       await this.refreshCartExpiry(cart.id, t);
 
       return { success: true, message: 'Cart cleared' };
@@ -455,6 +451,23 @@ export class CartService {
       { transaction: t },
     );
     return reservation;
+  }
+
+  /**
+   * Delete cart items: release their stock holds, detach their
+   * reservation records (kept for history), then delete the rows.
+   */
+  private async deleteItems(items: CartItemModel[], t: Transaction): Promise<void> {
+    if (!items.length) return;
+    for (const item of items) {
+      await this.releaseReservationForItem(item, t);
+    }
+    const ids = items.map((i) => i.id);
+    await InventoryReservationModel.update(
+      { cart_item_id: null } as any,
+      { where: { cart_item_id: ids }, transaction: t },
+    );
+    await CartItemModel.destroy({ where: { id: ids }, transaction: t });
   }
 
   /**

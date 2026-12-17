@@ -237,8 +237,8 @@ export class OrderModel extends Model<OrderModel> {
   @HasMany(() => OrderItemModel, { foreignKey: 'order_id', as: 'items' })
   items: OrderItemModel[];
 
-  // @HasMany(() => ShipmentModel, { foreignKey: 'order_id', as: 'shipments' })
-  // shipments: ShipmentModel[];
+  @HasMany(() => ShipmentModel, { foreignKey: 'order_id', as: 'shipments' })
+  shipments: ShipmentModel[];
 
   // @HasMany(() => RefundModel, { foreignKey: 'order_id', as: 'refunds' })
   // refunds: RefundModel[];

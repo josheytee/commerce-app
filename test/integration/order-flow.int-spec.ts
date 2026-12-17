@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
+import * as request from 'supertest';
 import { startTestApp, TestApp } from './app';
-import { makeCustomer, makeProduct } from './fixtures';
+import { login, makeCustomer, makeProduct } from './fixtures';
 import { CartService } from 'src/modules/storefront/cart/cart.service';
 import { OrderService } from 'src/modules/vendor/orders/order.service';
 import { CheckoutPaymentService, PaymentOutcome } from 'src/modules/vendor/orders/payments/checkout-payment.service';
@@ -136,5 +137,28 @@ describe('order flow against Postgres', () => {
     await expect(
       orders.createCheckoutFromCart(a.customer.id, b.address.id, randomUUID()),
     ).rejects.toThrow(/not found/i);
+  });
+
+  it('the customer can track a shipped order; others cannot see it', async () => {
+    const { buyer, result } = await checkout(1, { stock: 5 });
+    await payments.handleWebhook(t.flutterwave.pay('successful').id);
+    const orderId = result.orders[0].id;
+    await orders.shipOrder(orderId, 'TRK-123', 'GIG Logistics');
+
+    const token = await login(t.app, buyer.user.email);
+    const res = await request(t.app.getHttpServer())
+      .get(`/api/orders/${orderId}/tracking`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(res.status).toBe(200);
+    expect(res.body.data.status).toBe('out_for_delivery');
+    expect(res.body.data.shipments).toEqual([
+      expect.objectContaining({ tracking_number: 'TRK-123', carrier: 'GIG Logistics', status: 'out_for_delivery' }),
+    ]);
+
+    const stranger = await makeCustomer(t.sequelize);
+    const other = await request(t.app.getHttpServer())
+      .get(`/api/orders/${orderId}/tracking`)
+      .set('Authorization', `Bearer ${await login(t.app, stranger.user.email)}`);
+    expect(other.status).toBe(404);
   });
 });

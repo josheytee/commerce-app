@@ -71,30 +71,11 @@ export class StoreRepository extends BaseRepository<StoreModel> {
     ): Promise<StoreModel> {
         // Direct query through associations
 
-        const store = await StoreModel.findOne({
-            where: { id: storeId }, // Filter by store ID
-            include: [
-                {
-                    model: VendorModel,
-                    as: 'vendor',
-                    required: true,
-                    where: { id: vendorId }, // Filter by vendor ID
-                    include: [
-                        {
-                            model: UserModel,
-                            as: 'user',
-                            required: true,
-                            attributes: [], // Don't need to return user data
-                        },
-                    ],
-                },
-                {
-                    model: AddressModel,
-                    as: 'address'
-
-                }
-            ],
+        // Returns the model instance (not a plain object): callers update
+        // and destroy it.
+        return StoreModel.findOne({
+            where: { id: storeId, vendor_id: vendorId },
+            include: [{ model: AddressModel, as: 'address' }],
         });
-        return store ? store.get({ plain: true }) : null;
     }
 }

@@ -23,6 +23,8 @@ import { StoreStatusEnum } from 'src/shared';
 @Table({
   timestamps: true,
   underscored: true,
+  // Soft delete: orders keep pointing at the stores they were placed with.
+  paranoid: true,
   tableName: 'stores',
 })
 export class StoreModel extends Model<StoreModel> {

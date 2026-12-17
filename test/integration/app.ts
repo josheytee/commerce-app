@@ -85,6 +85,8 @@ async function boot(db: TestDb): Promise<TestApp> {
     .useValue(flutterwave)
     .compile();
   const app = moduleRef.createNestApplication({ logger: false });
+  const { configureApp } = await import('src/app.setup');
+  configureApp(app);
   await app.init();
   const sequelize = app.get(Sequelize);
   await sequelize.sync({ force: true, logging: false });

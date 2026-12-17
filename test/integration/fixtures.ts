@@ -1,4 +1,9 @@
 import { Sequelize } from 'sequelize-typescript';
+import * as bcrypt from 'bcryptjs';
+import * as request from 'supertest';
+import { INestApplication } from '@nestjs/common';
+
+export const PASSWORD = 'Correct-Horse-9';
 
 let n = 0;
 const uniq = () => `${Date.now().toString(36)}${n++}`;
@@ -13,7 +18,7 @@ export async function makeCustomer(sequelize: Sequelize) {
   const user = await m.UserModel.create({
     username: `buyer_${u}`,
     email: `buyer_${u}@example.test`,
-    password_hash: 'x',
+    password_hash: bcrypt.hashSync(PASSWORD, 4),
     gender: 'female',
   });
   const customer = await m.CustomerModel.create(
@@ -46,7 +51,7 @@ export async function makeProduct(
   const owner = await m.UserModel.create({
     username: `seller_${u}`,
     email: `seller_${u}@example.test`,
-    password_hash: 'x',
+    password_hash: bcrypt.hashSync(PASSWORD, 4),
     gender: 'male',
   });
   const vendor = await m.VendorModel.create({
@@ -83,5 +88,22 @@ export async function makeProduct(
     stock_quantity: opts.stock ?? 5,
     reserved_quantity: 0,
   }, { validate: false });
-  return { vendor, store, product, variant, inventory };
+  await ensureOwnerRole(sequelize);
+  await m.UserVendorRoleModel.create({ user_id: owner.id, vendor_id: vendor.id, role_id: 1 });
+  return { owner, vendor, store, product, variant, inventory };
+}
+
+async function ensureOwnerRole(sequelize: Sequelize) {
+  const m = sequelize.models as any;
+  await m.RoleModel.findOrCreate({ where: { id: 1 }, defaults: { id: 1, name: 'owner' } });
+}
+
+/** Log in over HTTP like the apps do; returns the bearer token. */
+export async function login(app: INestApplication, email: string): Promise<string> {
+  const res = await request(app.getHttpServer())
+    .post('/api/auth/login')
+    .send({ email, password: PASSWORD });
+  const token = res.body?.data?.access_token ?? res.body?.access_token;
+  if (!token) throw new Error(`login failed: ${res.status} ${JSON.stringify(res.body)}`);
+  return token;
 }

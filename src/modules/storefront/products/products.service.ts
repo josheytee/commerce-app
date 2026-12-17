@@ -180,7 +180,7 @@ export class ProductService extends ProductFormat {
             include: includeRelations,
         });
 
-        if (!product) {
+        if (!product || !isPubliclyVisible(product)) {
             throw new NotFoundException(`Product with ID ${id} not found`);
         }
 
@@ -198,7 +198,7 @@ export class ProductService extends ProductFormat {
             include: includeRelations,
         });
 
-        if (!product) {
+        if (!product || !isPubliclyVisible(product)) {
             throw new NotFoundException(`Product with slug "${slug}" not found`);
         }
 
@@ -237,4 +237,9 @@ export class ProductService extends ProductFormat {
             throw new NotFoundException(`Product with ID ${id} not found`);
         }
     }
+}
+
+/** Only published, active products are shown on the storefront. */
+function isPubliclyVisible(product: { status?: string; is_active?: boolean }): boolean {
+    return product.status === 'published' && product.is_active !== false;
 }

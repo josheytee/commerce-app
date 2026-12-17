@@ -47,6 +47,9 @@ interface VariantInventoryPayload {
 
 @Injectable()
 export class ProductService extends ProductFormat {
+  /** Vendors see their own cost prices and stock counts. */
+  protected readonly exposeInternalFields = true;
+
   private readonly logger = new Logger(ProductService.name);
 
   constructor(

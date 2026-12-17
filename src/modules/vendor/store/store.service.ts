@@ -8,7 +8,7 @@ import {
   InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
-import { StoreModel } from 'src/infrastructure';
+import { ProductModel, StoreModel } from 'src/infrastructure';
 import { StringUtils } from 'src/shared';
 // import { VendorRepository } from '../onboarding/vendor.repository';
 @Injectable()
@@ -129,9 +129,19 @@ export class StoreService {
     return store;
   }
 
+  /**
+   * Close a store: it is soft-deleted (orders keep their history) and its
+   * products are taken off the storefront.
+   */
   async removeByVendorId(vendorId: number, storeId: number): Promise<void> {
     const store = await this.findOneByVendorId(vendorId, storeId);
-    await store.destroy();
+    await StoreModel.sequelize!.transaction(async (transaction) => {
+      await ProductModel.update(
+        { is_active: false },
+        { where: { store_id: store.id }, transaction },
+      );
+      await store.destroy({ transaction });
+    });
   }
 }
 

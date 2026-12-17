@@ -13,7 +13,15 @@ import {
     ProductMediaResponseDto,
 } from './dto';
 
+const DEFAULT_CURRENCY = 'NGN';
+
 export abstract class ProductFormat {
+    /**
+     * Whether responses may include vendor-only fields (cost price, raw
+     * stock and hold counts). Off for the public storefront.
+     */
+    protected readonly exposeInternalFields: boolean = false;
+
     // ============================================================
     // PUBLIC ENTRY POINT
     // ============================================================
@@ -127,7 +135,10 @@ export abstract class ProductFormat {
                 ? Math.round(((compareAt! - price) / compareAt!) * 100)
                 : 0;
 
-            const inventories = (variant as any).inventories ?? [];
+            // Repositories load the variant's inventory as `inventory` (HasOne).
+            const inventories = variant.inventory
+                ? [variant.inventory]
+                : ((variant as any).inventories ?? []);
             const quantity = inventories.reduce(
                 (sum: number, inv: any) => sum + (this.toNumber(inv.stock_quantity) ?? 0),
                 0,
@@ -153,14 +164,18 @@ export abstract class ProductFormat {
 
                 price,
                 compare_at_price: compareAt,
-                cost_price: cost,
                 discount_percentage: discountPercentage,
 
                 // Stock (aggregated from inventories)
-                stock_quantity: quantity,
-                reserved_quantity: reservedQuantity,
-                available_quantity: quantity - reservedQuantity,
+                available_quantity: Math.max(0, quantity - reservedQuantity),
                 is_in_stock: quantity - reservedQuantity > 0,
+                ...(this.exposeInternalFields
+                    ? {
+                        cost_price: cost,
+                        stock_quantity: quantity,
+                        reserved_quantity: reservedQuantity,
+                    }
+                    : {}),
 
                 // Shipping
                 weight: this.toNumber(variant.weight),
@@ -243,9 +258,9 @@ export abstract class ProductFormat {
         return Number.isNaN(num) ? undefined : num;
     }
 
-    private formatCurrency(amount: number, currency: string = 'USD'): string {
+    private formatCurrency(amount: number, currency: string = DEFAULT_CURRENCY): string {
         try {
-            return new Intl.NumberFormat('en-US', {
+            return new Intl.NumberFormat('en-NG', {
                 style: 'currency',
                 currency,
             }).format(amount);
@@ -256,8 +271,8 @@ export abstract class ProductFormat {
     }
 
     private formatPriceRange(min: number, max: number): string {
-        if (min === max) return this.formatCurrency(min, 'USD');
-        return `${this.formatCurrency(min, 'USD')} – ${this.formatCurrency(max, 'USD')}`;
+        if (min === max) return this.formatCurrency(min);
+        return `${this.formatCurrency(min)} – ${this.formatCurrency(max)}`;
     }
 
     private roundToOneDecimal(num: number): number {

@@ -1347,9 +1347,9 @@ export class OrderService {
         { model: CheckoutSessionModel, as: 'checkout_session' },
       ],
     });
-    if (!order) throw new NotFoundException('Order not found');
-    if (order.checkout_session?.customer_id !== customerId) {
-      throw new ForbiddenException('Unauthorized');
+    // Another customer's order is "not found", so ids can't be probed.
+    if (!order || order.checkout_session?.customer_id !== customerId) {
+      throw new NotFoundException('Order not found');
     }
 
     return {
@@ -1359,22 +1359,27 @@ export class OrderService {
       status: order.status,
       items: (order.items ?? []).map((item) => ({
         item_id: item.id,
-        product_name: item.variant?.variant_name,
+        product_name:
+          item.variant?.variant_name ??
+          (item.product_variant_snapshot as any)?.product?.name ??
+          (item.product_variant_snapshot as any)?.sku,
         quantity: item.quantity,
         status: item.status,
       })),
-      // shipments: (order.shipments ?? []).map((s) => ({
-      //   tracking_number: s.tracking_number,
-      //   carrier: s.carrier,
-      //   status: s.status,
-      //   estimated_delivery: s.estimated_delivery,
-      //   events: (s.events ?? []).map((e) => ({
-      //     timestamp: e.created_at,
-      //     status: e.status,
-      //     location: e.location,
-      //     description: e.description,
-      //   })),
-      // })),
+      shipments: (order.shipments ?? []).map((s) => ({
+        tracking_number: s.tracking_number,
+        carrier: s.carrier,
+        tracking_url: s.tracking_url,
+        status: s.status,
+        estimated_delivery: s.estimated_delivery,
+        delivered_at: s.actual_delivery,
+        events: (s.events ?? []).map((e) => ({
+          timestamp: e.created_at,
+          status: e.status,
+          location: e.location,
+          description: e.description,
+        })),
+      })),
     };
   }
 
