@@ -1,7 +1,17 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
+/** The API client (see ApiClientModel) making the request, if it sent a key. */
+export interface RequestClient {
+  id: number;
+  /** Set for a vendor's client: it only sees and sells this vendor's catalogue. */
+  vendorId: number | null;
+  kind: 'publishable' | 'secret';
+  rateLimitPerMinute: number | null;
+}
+
 export interface RequestContext {
   requestId: string;
+  client?: RequestClient;
 }
 
 const storage = new AsyncLocalStorage<RequestContext>();
@@ -13,4 +23,16 @@ export function runWithRequestContext<T>(ctx: RequestContext, fn: () => T): T {
 
 export function currentRequestId(): string | undefined {
   return storage.getStore()?.requestId;
+}
+
+export function currentRequestContext(): RequestContext | undefined {
+  return storage.getStore();
+}
+
+/**
+ * The vendor whose catalogue this request is limited to: set when the
+ * request uses a vendor's API client key, otherwise undefined.
+ */
+export function clientVendorScope(): number | undefined {
+  return storage.getStore()?.client?.vendorId ?? undefined;
 }

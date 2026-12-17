@@ -49,3 +49,4 @@ export * from './refund.model';
 export * from './payment-event.model';
 export * from './service-booking.model';
 export * from './shipment-events.model';
+export * from './api-client.model';

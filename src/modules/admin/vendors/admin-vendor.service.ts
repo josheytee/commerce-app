@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { Sequelize } from 'sequelize-typescript';
 import { AuditLogModel, StoreModel, UserModel, VendorModel } from 'src/infrastructure';
 import { VendorStatusEnum } from 'src/shared';
+import { ApiClientService } from 'src/modules/api-clients/api-client.service';
 
 const S = VendorStatusEnum;
 
@@ -29,7 +30,10 @@ const USER_FIELDS = ['id', 'email', 'first_name', 'last_name', 'phone_number'];
  */
 @Injectable()
 export class AdminVendorService {
-  constructor(private readonly sequelize: Sequelize) {}
+  constructor(
+    private readonly sequelize: Sequelize,
+    private readonly apiClients: ApiClientService,
+  ) {}
 
   async list(status: VendorStatusEnum = S.PENDING, page = 1, limit = 20) {
     const { rows, count } = await VendorModel.findAndCountAll({
@@ -113,6 +117,8 @@ export class AdminVendorService {
       );
     });
 
+    // The vendor's API keys work only while it can sell.
+    this.apiClients.invalidate();
     return this.get(id);
   }
 }

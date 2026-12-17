@@ -15,13 +15,41 @@ export function corsOrigins(env: NodeJS.ProcessEnv = process.env): CorsOptions['
   return env.NODE_ENV === 'development';
 }
 
-export function corsOptions(env: NodeJS.ProcessEnv = process.env): CorsOptions {
+/**
+ * CORS: an origin is allowed if it is in CORS_ORIGINS (or anything, in
+ * development with CORS_ORIGINS unset), or if `extraOrigin` says so
+ * (origins registered by API clients, e.g. a vendor's own storefront).
+ */
+export function corsOptions(
+  env: NodeJS.ProcessEnv = process.env,
+  extraOrigin?: (origin: string) => Promise<boolean>,
+): CorsOptions {
+  const fixed = corsOrigins(env);
   return {
-    origin: corsOrigins(env),
+    origin: (origin, callback) => {
+      if (!origin || fixed === true) return callback(null, true);
+      const normalised = origin.toLowerCase().replace(/\/$/, '');
+      if (Array.isArray(fixed) && fixed.includes(normalised)) return callback(null, true);
+      if (!extraOrigin) return callback(null, false);
+      extraOrigin(normalised).then(
+        (ok) => callback(null, ok),
+        () => callback(null, false),
+      );
+    },
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
     credentials: true,
-    allowedHeaders: 'Content-Type, Accept, Authorization, Idempotency-Key',
-    exposedHeaders: 'Content-Range, X-Content-Range',
+    allowedHeaders: 'Content-Type, Accept, Authorization, Idempotency-Key, X-Client-Key, X-Request-Id',
+    exposedHeaders: [
+      'Content-Range',
+      'X-Content-Range',
+      'X-Request-Id',
+      'Deprecation',
+      'Link',
+      'Retry-After',
+      'X-RateLimit-Limit',
+      'X-RateLimit-Remaining',
+      'X-RateLimit-Reset',
+    ].join(', '),
     optionsSuccessStatus: 204,
   };
 }

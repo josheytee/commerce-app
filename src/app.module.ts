@@ -10,6 +10,8 @@ import { ConfigModule } from '@nestjs/config';
 import { envSchema, envValidationOptions } from './config/env.validation';
 import { WebhookModule } from './webhook/webhook.module';
 import { AdminModule } from './modules/admin/admin.module';
+import { ApiClientsModule } from './modules/api-clients/api-clients.module';
+import { ClientKeyMiddleware } from './modules/api-clients/client-key.middleware';
 import { RequestIdMiddleware } from './shared/middleware/request-id-middleware';
 import { AuthModule, StorefrontModule, VendorModule } from './modules';
 @Module({
@@ -26,6 +28,7 @@ import { AuthModule, StorefrontModule, VendorModule } from './modules';
     WinstonModule,
     WebhookModule,
     AdminModule,
+    ApiClientsModule,
   ],
   controllers: [AppController],
   providers: [
@@ -43,6 +46,7 @@ import { AuthModule, StorefrontModule, VendorModule } from './modules';
 })
 export class AppModule {
   configure(consumer: MiddlewareConsumer) {
-    consumer.apply(RequestIdMiddleware).forRoutes('*');
+    // Order matters: the request context exists before the client is recorded in it.
+    consumer.apply(RequestIdMiddleware, ClientKeyMiddleware).forRoutes('*');
   }
 }

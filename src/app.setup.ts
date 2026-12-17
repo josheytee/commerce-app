@@ -4,6 +4,7 @@ import helmet from 'helmet';
 import { join } from 'path';
 import { GLOBAL_VALIDATION_OPTIONS } from './shared/validation';
 import { corsOptions, sandboxUploads } from './shared/http-security';
+import { ApiClientService } from './modules/api-clients/api-client.service';
 
 /**
  * HTTP behaviour shared by the server (main.ts) and the integration tests,
@@ -24,8 +25,12 @@ export function configureApp(app: INestApplication): void {
   express.use('/uploads', sandboxUploads);
   express.useStaticAssets(join(__dirname, '..', 'uploads'), { prefix: '/uploads/' });
 
-  // CORS: only the origins in CORS_ORIGINS (see shared/http-security.ts).
-  express.enableCors(corsOptions());
+  // CORS: the origins in CORS_ORIGINS, plus those registered by API
+  // clients (a vendor's own storefront domain). See shared/http-security.ts.
+  const clients = app.get(ApiClientService, { strict: false });
+  express.enableCors(
+    corsOptions(process.env, async (origin) => (await clients.registeredOrigins()).has(origin)),
+  );
 
   // Validate every request body/query against its DTO. Unknown properties
   // are stripped (not rejected) so existing clients keep working.

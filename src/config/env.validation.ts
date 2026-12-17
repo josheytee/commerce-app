@@ -30,6 +30,8 @@ export const envSchema = Joi.object({
   // Public URLs and browser access.
   APP_URL: inProduction(Joi.string().uri()),
   CORS_ORIGINS: Joi.string().allow(''),
+  // Headless API clients: when true, every request needs X-Client-Key.
+  REQUIRE_CLIENT_KEY: Joi.boolean().default(false),
   PLATFORM_ADMIN_USER_IDS: Joi.string().allow('').pattern(/^\s*\d+(\s*,\s*\d+)*\s*$/),
 
   // Payments.

@@ -35,6 +35,7 @@ export class RequestIdMiddleware implements NestMiddleware {
         status: res.statusCode,
         durationMs: Math.round(durationMs),
         userId: req.user?.id,
+        clientId: (req as any).client?.id,
         requestId,
       };
       // Failures themselves are logged, with stack, by AllExceptionsFilter.
