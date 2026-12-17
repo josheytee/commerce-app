@@ -35,6 +35,8 @@ function makeService(order: any, session?: any) {
   svc.serviceBookingRepo = {};
   svc.logStatusHistory = jest.fn();
   svc.cancelServiceBooking = jest.fn();
+  svc.ledger = { creditSale: jest.fn(), debitRefund: jest.fn() };
+  svc.notify = { toCustomer: jest.fn(), orderPaid: jest.fn() };
   return svc;
 }
 

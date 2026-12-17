@@ -54,6 +54,7 @@ import {
     VendorLedgerEntryModel,
     VendorPayoutAccountModel,
     VendorPayoutModel,
+    NotificationModel,
 } from './models';
 
 const sqlLogger = new Logger('SQL');
@@ -133,6 +134,7 @@ export function databaseOptions(config: ConfigService): SequelizeModuleOptions {
             VendorLedgerEntryModel,
             VendorPayoutAccountModel,
             VendorPayoutModel,
+            NotificationModel,
         ],
     };
 }

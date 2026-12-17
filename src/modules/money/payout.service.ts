@@ -24,6 +24,7 @@ import {
   PaymentProviderError,
 } from 'src/infrastructure/payment/providers/flutterwave.provider';
 import { LedgerService, pageMeta } from './ledger.service';
+import { NotificationService } from 'src/modules/notifications/notification.service';
 import { maskAccountNumber, payoutAccountCooldownHours, PayoutAccountService } from './payout-account.service';
 
 /** Smallest payout a vendor may request, in NGN. */
@@ -65,6 +66,7 @@ export class PayoutService {
     private readonly ledger: LedgerService,
     private readonly accounts: PayoutAccountService,
     private readonly flutterwave: FlutterwavePaymentProvider,
+    private readonly notify: NotificationService,
   ) {}
 
   async request(vendorId: number, userId: number, amount: number): Promise<PayoutView> {
@@ -181,6 +183,7 @@ export class PayoutService {
         t,
       );
       await this.audit(adminId, 'payout.reject', payout, t, { reason });
+      await this.notifyVendor(payout, 'payout.rejected', t, { reason });
       return present(payout);
     });
   }
@@ -286,10 +289,12 @@ export class PayoutService {
         await payout.update({ status: PayoutStatus.PAID, paid_at: new Date(), failure_reason: null }, { transaction: t });
         // Settled by Flutterwave; recorded against the approving admin.
         await this.audit(payout.reviewed_by, 'payout.paid', payout, t, { by: 'payment_provider' });
+        await this.notifyVendor(payout, 'payout.paid', t);
       } else if (transfer.status === 'FAILED') {
         const reason = (transfer.complete_message || 'Transfer failed').slice(0, 500);
         await this.close(payout, PayoutStatus.FAILED, { failure_reason: reason }, `Payout failed: ${reason}`, t);
         await this.audit(payout.reviewed_by, 'payout.failed', payout, t, { reason, by: 'payment_provider' });
+        await this.notifyVendor(payout, 'payout.failed', t, { reason });
       }
       return present(payout);
     });
@@ -310,6 +315,23 @@ export class PayoutService {
       LedgerEntryType.PAYOUT_REVERSAL,
       Number(payout.amount),
       description.slice(0, 500),
+      t,
+    );
+  }
+
+  private notifyVendor(payout: VendorPayoutModel, template: string, t: Transaction, extra: Record<string, unknown> = {}) {
+    return this.notify.toVendor(
+      payout.vendor_id,
+      template,
+      {
+        amount: payout.amount,
+        reference: payout.reference,
+        bank_name: payout.bank_name,
+        account_name: payout.account_name,
+        account_number: maskAccountNumber(payout.account_number),
+        ...extra,
+      },
+      `${template}:payout:${payout.id}`,
       t,
     );
   }

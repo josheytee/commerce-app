@@ -8,6 +8,22 @@ import { INestApplication } from '@nestjs/common';
 import { Sequelize } from 'sequelize-typescript';
 import { createTestDb, TestDb } from './test-db';
 
+/** Records emails instead of sending them. */
+export class FakeMail {
+  sent: Array<{ to: string; subject: string; text: string; html: string }> = [];
+  failNext = 0;
+  async send(m: any) {
+    if (this.failNext > 0) {
+      this.failNext--;
+      throw new Error('SMTP down');
+    }
+    this.sent.push(m);
+  }
+  to(address: string) {
+    return this.sent.filter((m) => m.to === address);
+  }
+}
+
 export class FakeFlutterwave {
   pages: Array<{ txRef: string; amount: number; currency: string }> = [];
   transactions = new Map<string, any>();
@@ -116,6 +132,7 @@ export interface TestApp {
   app: INestApplication;
   sequelize: Sequelize;
   flutterwave: FakeFlutterwave;
+  mail: FakeMail;
   close(): Promise<void>;
 }
 
@@ -143,13 +160,17 @@ export async function startTestApp(): Promise<TestApp> {
 async function boot(db: TestDb): Promise<TestApp> {
   const { Test } = await import('@nestjs/testing');
   const { AppModule } = await import('src/app.module');
+  const { MailTransport } = await import('src/modules/notifications/mail-transport');
   const { FlutterwavePaymentProvider } = await import(
     'src/infrastructure/payment/providers/flutterwave.provider'
   );
   const flutterwave = new FakeFlutterwave();
+  const mail = new FakeMail();
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(FlutterwavePaymentProvider)
     .useValue(flutterwave)
+    .overrideProvider(MailTransport)
+    .useValue(mail)
     .compile();
   const app = moduleRef.createNestApplication({ logger: false });
   const { configureApp } = await import('src/app.setup');
@@ -161,6 +182,7 @@ async function boot(db: TestDb): Promise<TestApp> {
   return {
     app,
     sequelize,
+    mail,
     flutterwave,
     async close() {
       await app.close();

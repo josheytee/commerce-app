@@ -17,6 +17,7 @@ import {
 import { OrderStatusEnum } from 'src/shared';
 import { pageMeta } from 'src/modules/money/ledger.service';
 import { OrderService } from '../order.service';
+import { NotificationService } from 'src/modules/notifications/notification.service';
 
 export type RefundStatus = 'pending' | 'processing' | 'completed' | 'failed';
 const IN_FLIGHT: RefundStatus[] = ['pending', 'processing'];
@@ -41,6 +42,7 @@ export class RefundService {
     private readonly sequelize: Sequelize,
     private readonly orders: OrderService,
     private readonly flutterwave: FlutterwavePaymentProvider,
+    private readonly notify: NotificationService,
   ) {}
 
   /** Admin: refund part or all of a paid order, and send it. */
@@ -212,7 +214,8 @@ export class RefundService {
         { status: 'completed', metadata: { ...(refund.metadata ?? {}), completed_at: new Date().toISOString(), ...(manual ? { resolved_by: adminId, resolution_note: note } : {}) } },
         { transaction: t },
       );
-      await this.orders.recordRefund(refund.order_id, refund.id, Number(refund.amount), refund.notes ?? '', adminId, t);
+      const order = await this.orders.recordRefund(refund.order_id, refund.id, Number(refund.amount), refund.notes ?? '', adminId, t);
+      await this.notify.toCustomer(order, 'refund.completed', { amount: refund.amount }, t, `:refund:${refund.id}`);
       await this.audit(adminId, manual ? 'refund.resolve_completed' : 'refund.completed', refund, t, manual ? { note } : {});
       return present(refund);
     });

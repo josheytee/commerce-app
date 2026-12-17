@@ -47,6 +47,17 @@ export const envSchema = Joi.object({
   PAYOUT_HOLD_DAYS: Joi.number().integer().min(0).max(90),
   PAYOUT_ACCOUNT_COOLDOWN_HOURS: Joi.number().min(0).max(720),
   PAYOUT_MINIMUM: Joi.number().min(0),
+
+  // Email (any SMTP server). Without SMTP_HOST, emails are only logged.
+  SMTP_HOST: Joi.string().hostname(),
+  SMTP_PORT: Joi.number().port(),
+  SMTP_SECURE: Joi.boolean(),
+  SMTP_USER: Joi.string(),
+  SMTP_PASSWORD: Joi.string(),
+  MAIL_FROM: Joi.string().when('SMTP_HOST', { is: Joi.exist(), then: Joi.required() }),
+  MAIL_BRAND_NAME: Joi.string().max(60),
+  VENDOR_APP_URL: Joi.string().uri(),
+  NOTIFICATION_SWEEP_INTERVAL_MS: Joi.number().integer().min(0),
   SHIPPING_BASE_FEE: Joi.number().min(0),
   SHIPPING_FEE_PER_5KG: Joi.number().min(0),
   CHECKOUT_SWEEP_INTERVAL_MS: Joi.number().integer().min(0),

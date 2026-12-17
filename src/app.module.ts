@@ -14,6 +14,7 @@ import { WebhookModule } from './webhook/webhook.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { ApiClientsModule } from './modules/api-clients/api-clients.module';
 import { MoneyModule } from './modules/money/money.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
 import { ClientKeyMiddleware } from './modules/api-clients/client-key.middleware';
 import { RequestIdMiddleware } from './shared/middleware/request-id-middleware';
 import { AuthModule, StorefrontModule, VendorModule } from './modules';
@@ -33,6 +34,7 @@ import { AuthModule, StorefrontModule, VendorModule } from './modules';
     AdminModule,
     ApiClientsModule,
     MoneyModule,
+    NotificationsModule,
     ThrottlerModule.forRoot(rateLimitOptions()),
   ],
   controllers: [AppController],

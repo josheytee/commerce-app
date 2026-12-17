@@ -14,6 +14,7 @@ import { FlutterwavePaymentProvider } from 'src/infrastructure/payment/providers
 import { toTxRef } from './payments/tx-ref';
 import { assertTransition } from './order-transitions';
 import { LedgerService } from 'src/modules/money/ledger.service';
+import { NotificationService } from 'src/modules/notifications/notification.service';
 import { RefundModel } from 'src/infrastructure/database/models/refund.model';
 import { CustomerService } from 'src/modules/user/customer/customer.service';
 import { AddressService } from 'src/modules/user/addresses/address.service';
@@ -126,6 +127,7 @@ export class OrderService {
 
   constructor(
     private readonly ledger: LedgerService,
+    private readonly notify: NotificationService,
     private readonly flutterwave: FlutterwavePaymentProvider,
     private readonly customerService: CustomerService,
     private readonly addressService: AddressService,
@@ -510,6 +512,7 @@ export class OrderService {
             null,
             t,
           );
+          await this.notify.orderPaid(order, t);
         }
       },
     );
@@ -817,6 +820,7 @@ export class OrderService {
         order.vendor_id,
         t,
       );
+      await this.notify.toCustomer(order, 'order.shipped', { carrier, tracking_number: trackingNumber }, t);
     });
 
     return (await this.orderRepo.findById(orderId))!;
@@ -858,6 +862,7 @@ export class OrderService {
         null,
         t,
       );
+      await this.notify.toCustomer(order, 'order.delivered', {}, t);
     });
 
     return (await this.orderRepo.findById(orderId))!;
@@ -1009,6 +1014,7 @@ export class OrderService {
         actorId,
         t,
       );
+      await this.notify.toCustomer(order, 'order.cancelled', { reason: reason ?? null, refund_due: refundDue }, t);
     });
 
     return (await this.orderRepo.findById(orderId))!;
@@ -1644,6 +1650,7 @@ export class OrderService {
         order.vendor_id,
         t,
       );
+      await this.notify.toCustomer(order, 'order.ready_for_pickup', {}, t);
     });
     return (await this.orderRepo.findById(orderId))!;
   }
@@ -1651,6 +1658,27 @@ export class OrderService {
   // ============================================================
   // PRIVATE — ORDER CREATION
   // ============================================================
+
+  /** Who to contact about an order: the customer's account, else the address. */
+  private async customerContact(
+    customerId: number,
+    address: AddressSnapshot,
+    t: Transaction,
+  ): Promise<{ name: string; email: string; phone: string }> {
+    const customer = await CustomerModel.findByPk(customerId, {
+      attributes: ['id', 'user_id'],
+      include: [{ model: UserModel, attributes: ['email', 'first_name', 'last_name', 'phone_number', 'username'] }],
+      transaction: t,
+    });
+    const user = customer?.user;
+    const a = address as any;
+    const accountName = [user?.first_name, user?.last_name].filter(Boolean).join(' ');
+    return {
+      name: accountName || a?.name || user?.username || 'Customer',
+      email: user?.email ?? a?.email ?? '',
+      phone: a?.phone ?? user?.phone_number ?? '',
+    };
+  }
 
   private async createFulfillmentOrder(
     checkoutSessionId: number,
@@ -1773,7 +1801,7 @@ export class OrderService {
     const commissionRate = commissionRateFor(vendor);
     const platformFee = round2(subtotal * commissionRate);
     const total = round2(subtotal + taxAmount + shippingCost);
-
+    const buyer = await this.customerContact(customerId, shippingAddress, t);
 
     const order = await this.orderRepo.createWithTransaction(
       {
@@ -1794,12 +1822,7 @@ export class OrderService {
         amount_paid: '0.00',
         amount_refunded: '0.00',
         currency: CURRENCY,
-        customer_snapshot: {
-          id: customerId,
-          name: (shippingAddress as any)?.name ?? 'Customer',
-          email: (shippingAddress as any)?.email ?? 'unknown@example.com',
-          phone: (shippingAddress as any)?.phone ?? '',
-        },
+        customer_snapshot: { id: customerId, ...buyer },
         store_snapshot: {
           id: store.id,
           name: store.name ?? 'Store',

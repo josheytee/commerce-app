@@ -3,6 +3,7 @@ import { Sequelize } from 'sequelize-typescript';
 import { AuditLogModel, platformCommissionRate, StoreModel, UserModel, VendorModel } from 'src/infrastructure';
 import { VendorStatusEnum } from 'src/shared';
 import { ApiClientService } from 'src/modules/api-clients/api-client.service';
+import { NotificationService } from 'src/modules/notifications/notification.service';
 
 const S = VendorStatusEnum;
 
@@ -33,6 +34,7 @@ export class AdminVendorService {
   constructor(
     private readonly sequelize: Sequelize,
     private readonly apiClients: ApiClientService,
+    private readonly notify: NotificationService,
   ) {}
 
   async list(status: VendorStatusEnum = S.PENDING, page = 1, limit = 20) {
@@ -115,6 +117,7 @@ export class AdminVendorService {
         } as any,
         { transaction },
       );
+      await this.notify.toVendor(vendor.id, `vendor.${rule.to}`, { reason: reason?.trim() || null }, undefined, transaction);
     });
 
     // The vendor's API keys work only while it can sell.
