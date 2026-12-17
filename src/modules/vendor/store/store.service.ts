@@ -54,7 +54,6 @@ export class StoreService {
 
       // Direct query through associations
       const stores = await this.storeRepository.findAllByUserId(id);
-      console.log(`Found ${stores.length} stores for user ID: ${id}`);
 
       return stores;
     } catch (error) {
@@ -72,7 +71,6 @@ export class StoreService {
 
       // Direct query through associations
       const stores = await this.storeRepository.findAllByVendorId(id);
-      console.log(`Found ${stores.length} stores for vendor ID: ${id}`);
 
       return stores;
     } catch (error) {

@@ -90,7 +90,6 @@ export class StoreController {
     @Param('id', ParseIntPipe) storeId: number,
     @Body() data: UpdateStoreDto,
   ): Promise<StoreModel> {
-    console.log('Updating store with data:', { vendorId, storeId, data });
     return this.storeService.updateByVendor(vendorId, storeId, data);
   }
 

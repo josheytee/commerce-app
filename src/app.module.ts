@@ -7,13 +7,18 @@ import { AllExceptionsFilter } from './shared/filters/all-exceptions.filter';
 import { ResponseInterceptor } from './shared/interceptors/response.interceptor';
 import { WinstonModule } from 'nest-winston';
 import { ConfigModule } from '@nestjs/config';
+import { envSchema, envValidationOptions } from './config/env.validation';
 import { WebhookModule } from './webhook/webhook.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { RequestIdMiddleware } from './shared/middleware/request-id-middleware';
 import { AuthModule, StorefrontModule, VendorModule } from './modules';
 @Module({
   imports: [
-    ConfigModule.forRoot({ isGlobal: true }),
+    ConfigModule.forRoot({
+      isGlobal: true,
+      validationSchema: envSchema,
+      validationOptions: envValidationOptions,
+    }),
     AuthModule,
     DatabaseModule,
     StorefrontModule,

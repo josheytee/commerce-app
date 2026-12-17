@@ -70,7 +70,6 @@ export class CustomerOrderController {
     payment_url: string | null;
   }> {
     const customerId = requireCustomerId(req);
-    console.log(customerId, dto, 'customerId')
     return this.orderService.createCheckoutFromCart(
       customerId,
       dto.shipping_address_id,

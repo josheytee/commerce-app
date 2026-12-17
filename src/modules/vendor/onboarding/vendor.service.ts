@@ -86,7 +86,6 @@ export class VendorService {
         }
       });
 
-      console.log('Creating vendor with data:', vendorData);
 
       const vendor = await this.vendorRepository.createWithTransaction(
         vendorData,

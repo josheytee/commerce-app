@@ -1,14 +1,48 @@
-import { Injectable, NestMiddleware } from '@nestjs/common';
+import { Injectable, Logger, NestMiddleware } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import { NextFunction, Request, Response } from 'express';
+import { runWithRequestContext } from '../logging/request-context';
 
+/** An id from a proxy or client is kept if it is short and plain. */
+const SAFE_ID = /^[A-Za-z0-9._-]{8,128}$/;
+
+/**
+ * Gives every request an id (X-Request-Id: kept from the caller if
+ * valid, else new), returns it in the response header and error
+ * bodies, tags every log line written while handling the request with
+ * it, and writes one access log line when the response is sent.
+ */
 @Injectable()
 export class RequestIdMiddleware implements NestMiddleware {
-    use(req: any, res: any, next: () => void) {
-        const requestId = randomUUID();
+  private readonly logger = new Logger('HTTP');
 
-        req.requestId = requestId;
-        res.setHeader('X-Request-Id', requestId);
+  use(req: Request & { requestId?: string; user?: any }, res: Response, next: NextFunction) {
+    const incoming = req.headers['x-request-id'];
+    const requestId =
+      typeof incoming === 'string' && SAFE_ID.test(incoming) ? incoming : randomUUID();
+    req.requestId = requestId;
+    res.setHeader('X-Request-Id', requestId);
 
-        next();
-    }
+    const started = process.hrtime.bigint();
+    res.on('finish', () => {
+      const durationMs = Number(process.hrtime.bigint() - started) / 1e6;
+      // Path only: query strings can carry references and tokens.
+      const path = (req.originalUrl ?? req.url).split('?')[0];
+      const line = {
+        message: `${req.method} ${path} ${res.statusCode} ${durationMs.toFixed(0)}ms`,
+        method: req.method,
+        path,
+        status: res.statusCode,
+        durationMs: Math.round(durationMs),
+        userId: req.user?.id,
+        requestId,
+      };
+      // Failures themselves are logged, with stack, by AllExceptionsFilter.
+      runWithRequestContext({ requestId }, () =>
+        res.statusCode >= 500 ? this.logger.warn(line) : this.logger.log(line),
+      );
+    });
+
+    runWithRequestContext({ requestId }, () => next());
+  }
 }

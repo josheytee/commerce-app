@@ -1,7 +1,7 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { WinstonModule } from 'nest-winston';
-import { instance } from './config/winston-logger.config';
+import { createAppLogger } from './config/winston-logger.config';
 import { Logger } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
@@ -10,9 +10,8 @@ import { configureApp } from './app.setup';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
-    logger: WinstonModule.createLogger({
-      instance: instance,
-    }),
+    // Created here, after AppModule's ConfigModule has loaded .env.
+    logger: WinstonModule.createLogger({ instance: createAppLogger() }),
   });
 
   configureApp(app);

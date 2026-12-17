@@ -9,7 +9,7 @@ import { VendorModel } from './models/vendor.model';
 export const SELLING_VENDOR_STATUS = 'active';
 
 /** Products where condition: vendor_id is one of the selling vendors. */
-export function sellingVendorIds() {
+export function sellingVendorIds(): Record<symbol, unknown> {
   return {
     [Op.in]: literal(
       `(SELECT "id" FROM "vendors" WHERE "status" = '${SELLING_VENDOR_STATUS}' AND "deleted_at" IS NULL)`,

@@ -1,0 +1,58 @@
+import * as Joi from 'joi';
+
+const inProduction = (schema: Joi.Schema) =>
+  Joi.when('NODE_ENV', { is: 'production', then: schema.required(), otherwise: schema.optional() });
+
+/**
+ * Environment checked at boot: a missing or malformed value stops the
+ * app with a list of every problem, instead of failing on first use.
+ * Unknown variables are allowed.
+ */
+export const envSchema = Joi.object({
+  // No default: error responses include internals only when this is
+  // explicitly 'development'.
+  NODE_ENV: Joi.string().valid('development', 'test', 'staging', 'production'),
+  PORT: Joi.number().port().default(3000),
+
+  // Database (DATABASE_URL is not used).
+  DB_HOST: Joi.string().default('localhost'),
+  DB_PORT: Joi.number().port().default(5432),
+  DB_USER: Joi.string().required(),
+  DB_PASSWORD: Joi.string().allow('').required(),
+  DB_NAME: Joi.string().required(),
+  DB_SSL: Joi.boolean().default(false),
+  DB_POOL_MAX: Joi.number().integer().min(1).default(10),
+  DB_LOG_SQL: Joi.boolean().default(false),
+
+  LOG_LEVEL: Joi.string().valid('error', 'warn', 'info', 'http', 'verbose', 'debug', 'silly'),
+  LOG_FORMAT: Joi.string().valid('json', 'pretty'),
+
+  // Public URLs and browser access.
+  APP_URL: inProduction(Joi.string().uri()),
+  CORS_ORIGINS: Joi.string().allow(''),
+  PLATFORM_ADMIN_USER_IDS: Joi.string().allow('').pattern(/^\s*\d+(\s*,\s*\d+)*\s*$/),
+
+  // Payments.
+  FLUTTERWAVE_SECRET_KEY: inProduction(Joi.string()),
+  FLUTTERWAVE_SECRET_HASH: inProduction(Joi.string()),
+  SHIPPING_BASE_FEE: Joi.number().min(0),
+  SHIPPING_FEE_PER_5KG: Joi.number().min(0),
+  CHECKOUT_SWEEP_INTERVAL_MS: Joi.number().integer().min(0),
+
+  // Sessions.
+  ACCESS_TOKEN_TTL_MINUTES: Joi.number().integer().min(1),
+  REFRESH_TOKEN_TTL_DAYS: Joi.number().integer().min(1),
+
+  // Uploads.
+  IMAGE_MAX_BYTES: Joi.number().integer().min(1),
+  MEDIA_STORAGE: Joi.string().valid('local', 's3').default('local'),
+  MEDIA_LOCAL_DIR: Joi.string(),
+  S3_BUCKET: Joi.string().when('MEDIA_STORAGE', { is: 's3', then: Joi.required() }),
+  S3_REGION: Joi.string().when('MEDIA_STORAGE', { is: 's3', then: Joi.required() }),
+  S3_ENDPOINT: Joi.string().uri(),
+  S3_PUBLIC_BASE_URL: Joi.string().uri(),
+  S3_ACCESS_KEY_ID: Joi.string(),
+  S3_SECRET_ACCESS_KEY: Joi.string(),
+});
+
+export const envValidationOptions = { allowUnknown: true, abortEarly: false };
