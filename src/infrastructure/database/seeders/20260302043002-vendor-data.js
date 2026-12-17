@@ -276,19 +276,15 @@ const generateVendors = (
   return vendors;
 };
 
-// Generate featured vendor data
-const generateFeaturedVendors = (baseVendors) => {
-  // Select top-rated vendors as featured
-  const sortedVendors = [...baseVendors].sort(
-    (a, b) => b.rating_average - a.rating_average,
-  );
-  const featuredVendors = sortedVendors.slice(0, 10);
-
-  // Update featured vendors
-  return baseVendors.map((vendor) => ({
-    ...vendor,
-    is_default: featuredVendors.some((fv) => fv.id === vendor.id),
-  }));
+// vendors.is_default is the owner's default business (the one the admin opens
+// first), so each owner gets exactly one: their first vendor.
+const markDefaultVendors = (baseVendors) => {
+  const seen = new Set();
+  return baseVendors.map((vendor) => {
+    const isDefault = !seen.has(vendor.user_id);
+    seen.add(vendor.user_id);
+    return { ...vendor, is_default: isDefault };
+  });
 };
 
 // Create media entries for vendors
@@ -376,8 +372,18 @@ module.exports = {
     // Generate 50 vendors
     let vendors = generateVendors(50, userIds, categoryData);
 
-    // Mark some vendors as featured
-    vendors = generateFeaturedVendors(vendors);
+    vendors = markDefaultVendors(vendors);
+
+    // Staff come from customers who own nothing (not the test customer), so
+    // the test vendor login belongs to vendor 1 only.
+    const staffPool = (
+      await queryInterface.sequelize.query(
+        `SELECT id FROM users
+          WHERE id > 54 AND email <> 'customer@ojalanta.com'
+          ORDER BY id`,
+        { type: queryInterface.sequelize.QueryTypes.SELECT },
+      )
+    ).map((u) => u.id);
 
     // Insert vendors
     await queryInterface.bulkInsert('vendors', vendors, {});
@@ -418,9 +424,8 @@ module.exports = {
       }
 
       // Occasionally add additional staff (store managers, etc.)
-      if (Math.random() > 0.7 && vendor.user_id) {
-        // Find another user to be staff (in production, you'd have more users)
-        const otherUser = userIds.find((id) => id !== vendor.user_id);
+      if (Math.random() > 0.7 && vendor.user_id && staffPool.length) {
+        const otherUser = faker.helpers.arrayElement(staffPool);
         if (otherUser) {
           userVendorRoles.push({
             id: mappingId++,
