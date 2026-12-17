@@ -214,26 +214,33 @@ const generateVendors = (
   const categories =
     existingCategories.length > 0 ? existingCategories : BUSINESS_CATEGORIES;
 
+  const usedSlugs = new Set();
   for (let i = 1; i <= count; i++) {
     const category = categories[Math.floor(Math.random() * categories.length)];
     const businessName = generateBusinessName(category);
-    const isVerified = Math.random() > 0.3; // 70% verified
-    const status = statuses[Math.floor(Math.random() * statuses.length)];
+    // Vendor 1 belongs to the test login (vendor@ojalanta.com): active.
+    const isVerified = i === 1 || Math.random() > 0.3; // 70% verified
+    const status =
+      i === 1 ? 'active' : statuses[Math.floor(Math.random() * statuses.length)];
     const ratingAverage = parseFloat((Math.random() * 2 + 3).toFixed(1)); // 3.0 - 5.0
     const totalRatings = Math.floor(Math.random() * 500) + 10;
     const totalReviews = Math.floor(Math.random() * 200) + 5;
 
-    // Assign user_id from existing users if provided, otherwise use a range
+    // Vendor-owner users take vendors in turn (some own two).
     const userId =
       existingUsers.length > 0
-        ? existingUsers[Math.floor(Math.random() * existingUsers.length)]
+        ? existingUsers[(i - 1) % existingUsers.length]
         : Math.floor(Math.random() * 50) + 1;
+
+    let slug = faker.helpers.slugify(businessName.toLowerCase());
+    if (usedSlugs.has(slug)) slug = `${slug}-${i}`;
+    usedSlugs.add(slug);
 
     vendors.push({
       id: i,
-      slug: faker.helpers.slugify(businessName.toLowerCase()),
+      slug,
       business_name: businessName,
-      business_phone: faker.phone.number('+234 80########'),
+      business_phone: `+234803${faker.string.numeric(7)}`,
       business_email: faker.internet.email({
         firstName: businessName.toLowerCase().replace(/\s/g, ''),
       }),
@@ -348,9 +355,14 @@ const generateVendorMedia = (vendors) => {
 module.exports = {
   async up(queryInterface, Sequelize) {
     // First, get existing users and categories if needed
-    const users = await queryInterface.sequelize.query(`SELECT id FROM users`, {
-      type: queryInterface.sequelize.QueryTypes.SELECT,
-    });
+    // Vendor owners: the user seeder's 'Vendor@123' block, test login first.
+    const users = await queryInterface.sequelize.query(
+      `SELECT id FROM users
+        WHERE email = 'vendor@ojalanta.com'
+           OR id BETWEEN 10 AND 54
+        ORDER BY (email = 'vendor@ojalanta.com') DESC, id`,
+      { type: queryInterface.sequelize.QueryTypes.SELECT },
+    );
 
     const categories = await queryInterface.sequelize.query(
       `SELECT id, name FROM categories LIMIT 20;`,

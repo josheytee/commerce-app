@@ -5,7 +5,7 @@ module.exports = {
   up: async (queryInterface, Sequelize) => {
     // Get inserted attributes
     const [attributes] = await queryInterface.sequelize.query(
-      'SELECT id, code, type FROM attributes;'
+      'SELECT id, slug AS code, type FROM attributes;'
     );
 
     if (!attributes.length) {
