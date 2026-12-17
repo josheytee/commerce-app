@@ -25,6 +25,24 @@ import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
 import { PermissionsGuard } from 'src/modules/user/permission/permissions.guard';
 import { VendorService } from './onboarding/vendor.service';
 import { MediaTypeEnum } from 'src/shared';
+import { Op } from 'sequelize';
+import { MediaModel } from 'src/infrastructure/database/models/media.model';
+
+/**
+ * A vendor has one logo and one cover. The new image becomes the primary one
+ * (the vendor's `logo` / `cover_image` associations only read primary media)
+ * and earlier ones of this type are dropped, so an old image can't come back.
+ * (The stored files stay; only the records go.)
+ */
+async function keepOnly(vendorId: number, type: MediaTypeEnum, keepId: number) {
+    await MediaModel.sequelize!.transaction(async (transaction) => {
+        await MediaModel.destroy({
+            where: { entity_type: 'vendor', entity_id: vendorId, type, id: { [Op.ne]: keepId } },
+            transaction,
+        });
+        await MediaModel.update({ is_primary: true }, { where: { id: keepId }, transaction });
+    });
+}
 
 @ApiBearerAuth()
 @ApiTags('Vendor Management')
@@ -75,6 +93,7 @@ export class VendorMediaController {
             MediaTypeEnum.VENDOR_LOGO,
             req.user.id,
         );
+        await keepOnly(+id, MediaTypeEnum.VENDOR_LOGO, media.id);
 
         return media;
     }
@@ -112,6 +131,7 @@ export class VendorMediaController {
             MediaTypeEnum.VENDOR_COVER,
             req.user.id,
         );
+        await keepOnly(+id, MediaTypeEnum.VENDOR_COVER, media.id);
 
         return {
             media,

@@ -4,11 +4,15 @@ import { CreateStoreDto } from './dto';
 import { Sequelize } from 'sequelize-typescript';
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
 import { ProductModel, StoreModel } from 'src/infrastructure';
+import { Op } from 'sequelize';
+import { OrderModel } from 'src/infrastructure/database/models/order.model';
+import { OPEN_ORDER_STATUSES } from 'src/infrastructure/database/repositories/order-item.repository';
 import { StringUtils } from 'src/shared';
 // import { VendorRepository } from '../onboarding/vendor.repository';
 @Injectable()
@@ -133,6 +137,15 @@ export class StoreService {
    */
   async removeByVendorId(vendorId: number, storeId: number): Promise<void> {
     const store = await this.findOneByVendorId(vendorId, storeId);
+    // Customers are still waiting on these: finish or cancel them first.
+    const open = await OrderModel.count({
+      where: { store_id: store.id, status: { [Op.in]: OPEN_ORDER_STATUSES } },
+    });
+    if (open > 0) {
+      throw new ConflictException(
+        `This store has ${open} unfinished order${open === 1 ? '' : 's'}. Complete or cancel them before closing it.`,
+      );
+    }
     await StoreModel.sequelize!.transaction(async (transaction) => {
       await ProductModel.update(
         { is_active: false },

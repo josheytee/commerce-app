@@ -5,7 +5,8 @@ import { OrderItemModel, OrderModel } from '../models';
 import { Op, Transaction } from 'sequelize';
 
 /** Order statuses that still need the products they contain. */
-const OPEN_ORDER_STATUSES = [
+/** Orders not yet finished: delivered, completed, cancelled and refunded are done. */
+export const OPEN_ORDER_STATUSES = [
     'pending_payment',
     'paid',
     'confirmed',
