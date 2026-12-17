@@ -6,6 +6,7 @@ import {
     CartModel,
     ProductModel,
     ProductVariantModel,
+    ServiceBookingModel,
     StoreModel,
     VendorModel,
 } from '../models';
@@ -91,6 +92,13 @@ export class CartRepository extends BaseRepository<CartModel> {
                                     attributes: ['id', 'name', 'slug', 'min_variant_price', 'max_variant_price'],
                                 },
                             ],
+                        },
+                        {
+                            // Services: the slot this line holds.
+                            model: ServiceBookingModel,
+                            as: 'service_booking',
+                            required: false,
+                            attributes: ['id', 'booking_date', 'start_time', 'end_time', 'status', 'held_until'],
                         },
                     ],
                 },

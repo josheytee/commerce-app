@@ -61,6 +61,8 @@ describe('service bookings: availability and holds', () => {
 
     const item = await m().CartItemModel.findOne({ where: { service_booking_id: booking.id } });
     expect(item.item_type).toBe('service');
+    const cart = await http().get('/api/v1/cart').set('Authorization', `Bearer ${a.token}`);
+    expect(cart.body.data.items[0].service_booking).toMatchObject({ booking_date: day, start_time: '10:00:00', status: 'held' });
     expect((await http().delete(`/api/v1/cart/items/${item.id}`).set('Authorization', `Bearer ${a.token}`)).status).toBeLessThan(300);
     await booking.reload();
     expect(booking.status).toBe('cancelled');
