@@ -64,6 +64,10 @@ export async function startTestApp(): Promise<TestApp> {
   process.env.CHECKOUT_SWEEP_INTERVAL_MS = '0';
   process.env.JWT_SECRET ||= 'integration-test-secret-integration-test';
   process.env.APP_URL ||= 'http://storefront.test';
+  process.env.MEDIA_STORAGE = 'local';
+  process.env.MEDIA_LOCAL_DIR = require('fs').mkdtempSync(
+    require('path').join(require('os').tmpdir(), 'ojalanta-it-uploads-'),
+  );
   const db: TestDb = await createTestDb();
   try {
     return await boot(db);
@@ -98,6 +102,7 @@ async function boot(db: TestDb): Promise<TestApp> {
     async close() {
       await app.close();
       await db.drop();
+      require('fs').rmSync(process.env.MEDIA_LOCAL_DIR!, { recursive: true, force: true });
     },
   };
 }

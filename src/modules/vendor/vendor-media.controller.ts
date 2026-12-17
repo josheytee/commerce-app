@@ -11,6 +11,7 @@ import {
     Req,
 } from '@nestjs/common';
 import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
+import { imageUploadOptions } from './media/image-upload';
 import { MediaUploadService } from 'src/modules/vendor/media/services/media-upload.service';
 import {
     ApiBearerAuth,
@@ -52,7 +53,7 @@ export class VendorMediaController {
             },
         },
     })
-    @UseInterceptors(FileInterceptor('logo'))
+    @UseInterceptors(FileInterceptor('logo', imageUploadOptions()))
     async uploadLogo(
         @Param('id') id: number,
         @UploadedFile() file: Express.Multer.File,
@@ -94,7 +95,7 @@ export class VendorMediaController {
             },
         },
     })
-    @UseInterceptors(FileInterceptor('cover'))
+    @UseInterceptors(FileInterceptor('cover', imageUploadOptions()))
     async uploadCover(
         @Param('id') id: string,
         @UploadedFile() file: Express.Multer.File,
@@ -136,7 +137,7 @@ export class VendorMediaController {
     //         },
     //     },
     // })
-    // @UseInterceptors(FilesInterceptor('images', 10))
+    // @UseInterceptors(FilesInterceptor('images', 10, imageUploadOptions(10)))
     // async uploadGallery(
     //     @Param('id') id: string,
     //     @UploadedFiles() files: Express.Multer.File[],
