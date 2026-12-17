@@ -18,6 +18,7 @@ import { ForgotPasswordDto, RefreshTokenDto, RegisterDto, ResetPasswordDto, User
 import { TokenAuthGuard } from './token-auth.guard';
 import { AuthenticatedRequest, AuthenticatedUser } from './interfaces';
 import { ClientInfo } from './session/session.service';
+import { vendorAccess } from 'src/modules/user/permission/vendor-access';
 
 function clientInfo(req: ExpressRequest): ClientInfo {
   return { userAgent: req.headers['user-agent'], ip: req.ip };
@@ -110,8 +111,11 @@ export class AuthController {
   @ApiBearerAuth()
   @Get('profile/vendors')
   @UseGuards(TokenAuthGuard)
-  getVendorProfile(@GetUser() user: AuthenticatedUser) {
-    return user.vendors;
+  @ApiOperation({ summary: "The user's businesses, each with `access`: is_owner, role and permissions" })
+  async getVendorProfile(@GetUser() user: AuthenticatedUser) {
+    const vendors = user.vendors ?? [];
+    const access = await vendorAccess(user.id, vendors);
+    return vendors.map((v) => ({ ...v.toJSON(), access: access.get(v.id) }));
   }
 
   @ApiBearerAuth()
