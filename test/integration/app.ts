@@ -62,7 +62,6 @@ export interface TestApp {
 export async function startTestApp(): Promise<TestApp> {
   process.env.NODE_ENV = 'test';
   process.env.CHECKOUT_SWEEP_INTERVAL_MS = '0';
-  process.env.JWT_SECRET ||= 'integration-test-secret-integration-test';
   process.env.APP_URL ||= 'http://storefront.test';
   process.env.MEDIA_STORAGE = 'local';
   process.env.MEDIA_LOCAL_DIR = require('fs').mkdtempSync(

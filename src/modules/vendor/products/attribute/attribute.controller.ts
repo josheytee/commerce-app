@@ -22,8 +22,6 @@ import { UpdateAttributeDto } from './dto/update-attribute.dto';
 import { CreateAttributeValueDto } from './dto/create-attribute-value.dto';
 import { UpdateAttributeValueDto } from './dto/update-attribute-value.dto';
 import { QueryAttributeDto } from './dto/query-attribute.dto';
-import { JwtAuthGuard } from 'src/modules/auth/jwt-auth.guard';
-// import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
 // import { RolesGuard } from 'src/common/guards/roles.guard';
 // import { Roles } from 'src/common/decorators/roles.decorator';
 

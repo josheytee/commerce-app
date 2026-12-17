@@ -58,7 +58,7 @@ export class UserModel extends Model<UserModel> implements IUser {
   @Column({
     type: DataType.ENUM,
     values: ['male', 'female'],
-    allowNull: false,
+    allowNull: true,
   })
   gender?: string;
 

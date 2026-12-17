@@ -21,10 +21,7 @@ export async function makeCustomer(sequelize: Sequelize) {
     password_hash: bcrypt.hashSync(PASSWORD, 4),
     gender: 'female',
   });
-  const customer = await m.CustomerModel.create(
-    { user_id: user.id, default_address_id: 0 },
-    { validate: false },
-  );
+  const customer = await m.CustomerModel.create({ user_id: user.id });
   const address = await m.AddressModel.create({
     addressable_id: customer.id,
     addressable_type: 'customer',

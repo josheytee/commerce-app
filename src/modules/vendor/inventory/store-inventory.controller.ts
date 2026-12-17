@@ -25,7 +25,6 @@ import {
   VendorRepository,
   StoreRepository,
 } from 'src/infrastructure/database/repositories';
-import { VendorJwtGuard } from 'src/shared/guards/vendor-jwt.guard';
 
 import {
   AddStockDto,
@@ -39,7 +38,7 @@ import { InventoryService } from './inventory.service';
 
 @ApiTags('Vendor · Inventory')
 @ApiBearerAuth()
-@UseGuards(TokenAuthGuard, PermissionsGuard, VendorJwtGuard)
+@UseGuards(TokenAuthGuard, PermissionsGuard)
 @ApiParam({ name: 'vendorId', type: Number })
 @Controller('vendors/:vendorId/stores/:storeId/inventory')
 export class StoreInventoryController {

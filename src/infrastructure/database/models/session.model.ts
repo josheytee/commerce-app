@@ -32,11 +32,40 @@ export class SessionModel extends Model<SessionModel> {
   @BelongsTo(() => UserModel)
   user: UserModel;
 
-  @AllowNull(false)
+  /** Legacy plaintext token column; no longer written. */
+  @AllowNull(true)
   @Column(DataType.STRING)
-  token!: string;
+  token: string | null;
 
+  /** SHA-256 of the access token. The token itself is never stored. */
+  @Column({ type: DataType.STRING(64), unique: true })
+  token_hash: string;
+
+  /** Access token expiry. */
   @AllowNull(false)
   @Column(DataType.DATE)
   expires_at!: Date;
+
+  /** SHA-256 of the current refresh token. */
+  @Column({ type: DataType.STRING(64), unique: true })
+  refresh_token_hash: string;
+
+  /** The refresh token rotated away last; seeing it again means theft. */
+  @Column({ type: DataType.STRING(64) })
+  previous_refresh_token_hash: string | null;
+
+  @Column(DataType.DATE)
+  refresh_expires_at: Date;
+
+  @Column(DataType.DATE)
+  last_used_at: Date | null;
+
+  @Column(DataType.DATE)
+  revoked_at: Date | null;
+
+  @Column(DataType.STRING(255))
+  user_agent: string | null;
+
+  @Column(DataType.STRING(64))
+  ip: string | null;
 }

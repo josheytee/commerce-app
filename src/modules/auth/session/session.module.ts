@@ -6,7 +6,6 @@ import { SessionModel } from 'src/infrastructure';
 
 @Module({
   imports: [SequelizeModule.forFeature([SessionModel])],
-  // SessionController deliberately not mounted: it listed every live token and could mint sessions for any user, unauthenticated.
   controllers: [],
   providers: [SessionService],
   exports: [SessionService],

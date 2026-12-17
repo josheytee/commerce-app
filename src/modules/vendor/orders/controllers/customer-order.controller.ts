@@ -39,13 +39,13 @@ import {
   RequestCancellationDto,
   SearchOrdersQueryDto,
 } from '../dto';
-import { CustomerJwtGuard } from 'src/shared/guards';
 import { AuthenticatedRequest, requireCustomerId } from 'src/modules/auth';
-import { CustomerJwtAuthGuard } from 'src/modules/auth/jwt-auth.guard';
+import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
 
 @ApiTags('Customer · Orders')
 @ApiBearerAuth()
-@UseGuards(CustomerJwtAuthGuard)
+// Session-checked, so logout and revocation take effect at once.
+@UseGuards(TokenAuthGuard)
 @Controller('orders')
 export class CustomerOrderController {
   constructor(private readonly orderService: OrderService) { }

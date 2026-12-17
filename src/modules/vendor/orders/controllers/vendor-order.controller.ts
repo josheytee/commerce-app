@@ -37,7 +37,6 @@ import {
   VendorOrdersQueryDto,
 } from '../dto';
 import { assertUserOwnsVendor, AuthenticatedRequest } from 'src/modules/auth';
-import { VendorJwtGuard } from 'src/shared/guards';
 import { PermissionsGuard } from 'src/modules/user/permission/permissions.guard';
 import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
 
@@ -53,7 +52,6 @@ import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
 
 @ApiTags('Vendor · Orders')
 @ApiBearerAuth()
-// @UseGuards(VendorJwtGuard)
 @UseGuards(TokenAuthGuard, PermissionsGuard)
 @ApiParam({
   name: 'vendorId',
