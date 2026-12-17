@@ -48,6 +48,7 @@
     "class-validator": "^0.14.1",
     "cloudinary": "^2.9.0",
     "file-type": "^22.0.0",
+    "helmet": "^9.0.0",
     "joi": "^17.13.3",
     "multer": "^2.1.1",
     "mysql2": "^3.11.0",

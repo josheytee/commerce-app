@@ -2,11 +2,13 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { WinstonModule } from 'nest-winston';
 import { instance } from './config/winston-logger.config';
-import { ValidationPipe, VersioningType } from '@nestjs/common';
+import { Logger, ValidationPipe, VersioningType } from '@nestjs/common';
 import { join } from 'path';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { GLOBAL_VALIDATION_OPTIONS } from './shared/validation';
+import helmet from 'helmet';
+import { corsOptions, corsOrigins, sandboxUploads } from './shared/http-security';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -15,23 +17,30 @@ async function bootstrap() {
     }),
   });
 
+  // Security headers. CSP is left to the uploads route below: this is a JSON
+  // API, and a global CSP would break the Swagger UI. Resources stay
+  // loadable cross-origin so the storefront can show uploaded images.
+  app.use(
+    helmet({
+      contentSecurityPolicy: false,
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+    }),
+  );
+  app.use('/uploads', sandboxUploads);
+
   // Serve static files
   app.useStaticAssets(join(__dirname, '..', 'uploads'), {
     prefix: '/uploads/',
   });
 
-  // Enable CORS
-  app.enableCors({
-    origin: true, // Allow all origins (development only)
-    // OR specify allowed origins:
-    // origin: ['http://localhost:3000', 'https://yourdomain.com'],
-    methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
-    credentials: true, // Allow cookies and authorization headers
-    allowedHeaders: 'Content-Type, Accept, Authorization',
-    exposedHeaders: 'Content-Range, X-Content-Range',
-    preflightContinue: false,
-    optionsSuccessStatus: 204,
-  });
+  // CORS: only the origins in CORS_ORIGINS (see shared/http-security.ts).
+  app.enableCors(corsOptions());
+  if (!corsOrigins()) {
+    Logger.warn(
+      'CORS_ORIGINS is not set: browsers on other origins cannot call this API',
+      'Bootstrap',
+    );
+  }
 
   // Validate every request body/query against its DTO. Unknown properties
   // are stripped (not rejected) so existing clients keep working.
