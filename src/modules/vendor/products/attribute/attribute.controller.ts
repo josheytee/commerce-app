@@ -1,3 +1,5 @@
+import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
+import { PlatformAdminGuard } from 'src/shared/guards/platform-admin.guard';
 // src/modules/attribute/attribute.controller.ts
 import {
   Body,
@@ -67,12 +69,14 @@ export class AttributeController {
   // ============================================================
 
   @Post()
+  @UseGuards(TokenAuthGuard, PlatformAdminGuard)
   // @Roles('admin')
   async create(@Body() dto: CreateAttributeDto) {
     return this.attributeService.create(dto);
   }
 
   @Patch(':id')
+  @UseGuards(TokenAuthGuard, PlatformAdminGuard)
   // @Roles('admin')
   async update(
     @Param('id', ParseIntPipe) id: number,
@@ -82,6 +86,7 @@ export class AttributeController {
   }
 
   @Delete(':id')
+  @UseGuards(TokenAuthGuard, PlatformAdminGuard)
   // @Roles('admin')
   @HttpCode(HttpStatus.NO_CONTENT)
   async remove(@Param('id', ParseIntPipe) id: number) {
@@ -93,6 +98,7 @@ export class AttributeController {
   // ============================================================
 
   @Post(':id/values')
+  @UseGuards(TokenAuthGuard, PlatformAdminGuard)
   // @Roles('admin')
   async createValue(
     @Param('id', ParseIntPipe) id: number,
@@ -102,6 +108,7 @@ export class AttributeController {
   }
 
   @Patch(':id/values/:valueId')
+  @UseGuards(TokenAuthGuard, PlatformAdminGuard)
   // @Roles('admin')
   async updateValue(
     @Param('id', ParseIntPipe) id: number,
@@ -112,6 +119,7 @@ export class AttributeController {
   }
 
   @Delete(':id/values/:valueId')
+  @UseGuards(TokenAuthGuard, PlatformAdminGuard)
   // @Roles('admin')
   @HttpCode(HttpStatus.NO_CONTENT)
   async removeValue(
@@ -122,6 +130,7 @@ export class AttributeController {
   }
 
   @Put(':id/values/reorder')
+  @UseGuards(TokenAuthGuard, PlatformAdminGuard)
   // @Roles('admin')
   @HttpCode(HttpStatus.NO_CONTENT)
   async reorderValues(

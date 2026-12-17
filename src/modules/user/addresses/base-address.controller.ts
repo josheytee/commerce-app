@@ -1,3 +1,5 @@
+import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
+import { AddressOwnerGuard, PlatformAdminGuard } from 'src/shared/guards';
 // src/modules/address/base-address.controller.ts
 import {
     Controller,
@@ -11,6 +13,7 @@ import {
     DefaultValuePipe,
     HttpStatus,
     HttpCode,
+  UseGuards,
 } from '@nestjs/common';
 import {
     ApiOperation,
@@ -25,10 +28,12 @@ import { AddressableTypeEnum } from 'src/shared/enums';
 
 @Controller('addresses')
 @ApiBearerAuth()
+@UseGuards(TokenAuthGuard)
 export class BaseAddressController {
     constructor(private readonly addressService: AddressService) { }
 
     @Get()
+    @UseGuards(PlatformAdminGuard)
     @ApiOperation({ summary: 'Get all addresses with filters' })
     @ApiResponse({
         status: HttpStatus.OK,
@@ -50,6 +55,7 @@ export class BaseAddressController {
     }
 
     @Get(':id')
+    @UseGuards(AddressOwnerGuard)
     @ApiOperation({ summary: 'Get address by ID' })
     @ApiParam({ name: 'id', description: 'Address ID', type: Number })
     @ApiResponse({
@@ -67,6 +73,7 @@ export class BaseAddressController {
     }
 
     @Put(':id')
+    @UseGuards(AddressOwnerGuard)
     @ApiOperation({ summary: 'Update address' })
     @ApiParam({ name: 'id', description: 'Address ID', type: Number })
     @ApiResponse({
@@ -90,6 +97,7 @@ export class BaseAddressController {
     }
 
     @Put(':id/verify')
+    @UseGuards(PlatformAdminGuard)
     @ApiOperation({ summary: 'Verify address' })
     @ApiParam({ name: 'id', description: 'Address ID', type: Number })
     @ApiResponse({
@@ -110,6 +118,7 @@ export class BaseAddressController {
     }
 
     @Delete(':id')
+    @UseGuards(AddressOwnerGuard)
     @HttpCode(HttpStatus.OK)
     @ApiOperation({ summary: 'Delete address (soft delete)' })
     @ApiParam({ name: 'id', description: 'Address ID', type: Number })
@@ -122,6 +131,7 @@ export class BaseAddressController {
     }
 
     @Get('search/:term')
+    @UseGuards(PlatformAdminGuard)
     @ApiOperation({ summary: 'Search addresses' })
     @ApiParam({ name: 'term', description: 'Search term', type: String })
     @ApiQuery({ name: 'entityType', enum: AddressableTypeEnum, required: false })
@@ -149,6 +159,7 @@ export class BaseAddressController {
     }
 
     @Get('nearby')
+    @UseGuards(PlatformAdminGuard)
     @ApiOperation({ summary: 'Find nearby addresses' })
     @ApiQuery({ name: 'latitude', type: Number, required: true })
     @ApiQuery({ name: 'longitude', type: Number, required: true })
@@ -182,6 +193,7 @@ export class BaseAddressController {
     }
 
     @Get('stats/:entityType/:entityId')
+    @UseGuards(PlatformAdminGuard)
     @ApiOperation({ summary: 'Get address statistics for an entity' })
     @ApiResponse({
         status: HttpStatus.OK,

@@ -1,3 +1,5 @@
+import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
+import { CustomerOwnerGuard } from 'src/shared/guards/customer-owner.guard';
 // src/modules/address/customer-address.controller.ts
 import {
   Controller,
@@ -12,6 +14,7 @@ import {
   DefaultValuePipe,
   HttpStatus,
   HttpCode,
+  UseGuards,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -29,6 +32,7 @@ import { AddressableTypeEnum, AddressTypeEnum } from 'src/shared/enums';
 @ApiTags('Customer Addresses')
 @Controller('customers/:customerId/addresses')
 @ApiBearerAuth()
+@UseGuards(TokenAuthGuard, CustomerOwnerGuard)
 export class CustomerAddressController {
   constructor(private readonly addressService: AddressService) { }
 
