@@ -9,12 +9,12 @@ import {
   Request,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { ApiAcceptedResponse, ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Request as ExpressRequest } from 'express';
 import { GetUser } from './decorators/get-user.decorator';
 import { AuthService } from './auth.service';
 import { LocalAuthGuard } from './local-auth.guard';
-import { RefreshTokenDto, RegisterDto, UserLoginDto } from './dto/requests';
+import { ForgotPasswordDto, RefreshTokenDto, RegisterDto, ResetPasswordDto, UserLoginDto } from './dto/requests';
 import { TokenAuthGuard } from './token-auth.guard';
 import { AuthenticatedRequest, AuthenticatedUser } from './interfaces';
 import { ClientInfo } from './session/session.service';
@@ -59,6 +59,25 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   refresh(@Request() req: ExpressRequest, @Body() body: RefreshTokenDto) {
     return this.authService.refresh(body.refresh_token, clientInfo(req));
+  }
+
+  @SensitiveRateLimit()
+  @Post('password/forgot')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiOperation({ summary: 'Email a password-reset link' })
+  @ApiAcceptedResponse({ description: 'Always the same answer, whether or not the email has an account' })
+  async forgotPassword(@Request() req: ExpressRequest, @Body() body: ForgotPasswordDto) {
+    await this.authService.forgotPassword(body.email, clientInfo(req));
+    return { message: 'If that email has an account, a reset link is on its way.' };
+  }
+
+  @SensitiveRateLimit()
+  @Post('password/reset')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Set a new password with a reset link; signs out every session' })
+  async resetPassword(@Request() req: ExpressRequest, @Body() body: ResetPasswordDto) {
+    await this.authService.resetPassword(body.token, body.password, clientInfo(req));
+    return { password_reset: true };
   }
 
   /** Ends this session. */

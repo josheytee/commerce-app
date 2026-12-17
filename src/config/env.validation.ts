@@ -58,6 +58,8 @@ export const envSchema = Joi.object({
   MAIL_BRAND_NAME: Joi.string().max(60),
   VENDOR_APP_URL: Joi.string().uri(),
   NOTIFICATION_SWEEP_INTERVAL_MS: Joi.number().integer().min(0),
+  PASSWORD_RESET_URL: Joi.string().uri(),
+  PASSWORD_RESET_TTL_MINUTES: Joi.number().integer().min(5).max(1440),
   SHIPPING_BASE_FEE: Joi.number().min(0),
   SHIPPING_FEE_PER_5KG: Joi.number().min(0),
   CHECKOUT_SWEEP_INTERVAL_MS: Joi.number().integer().min(0),
