@@ -8,6 +8,7 @@ import { ResponseInterceptor } from './shared/interceptors/response.interceptor'
 import { WinstonModule } from 'nest-winston';
 import { ConfigModule } from '@nestjs/config';
 import { WebhookModule } from './webhook/webhook.module';
+import { AdminModule } from './modules/admin/admin.module';
 import { RequestIdMiddleware } from './shared/middleware/request-id-middleware';
 import { AuthModule, StorefrontModule, VendorModule } from './modules';
 @Module({
@@ -19,6 +20,7 @@ import { AuthModule, StorefrontModule, VendorModule } from './modules';
     VendorModule,
     WinstonModule,
     WebhookModule,
+    AdminModule,
   ],
   controllers: [AppController],
   providers: [

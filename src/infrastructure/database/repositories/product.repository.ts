@@ -17,6 +17,7 @@ import {
     AttributeValueModel,
 } from 'src/infrastructure';
 import { BaseRepository } from './base.repository';
+import { sellingVendorIds } from '../selling-vendor';
 import {
     MediaEntityTypeEnum,
     MediaTypeEnum,
@@ -197,6 +198,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
             deletedAt: null,
             status: ProductStatusEnum.PUBLISHED,
             is_active: true,
+            vendor_id: sellingVendorIds(),
         };
 
         // Search
@@ -216,7 +218,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
 
         // Vendor
         if (conditions.vendor_id) {
-            where.vendor_id = conditions.vendor_id;
+            where.vendor_id = { ...sellingVendorIds(), [Op.eq]: conditions.vendor_id };
         }
 
         // Store
@@ -619,6 +621,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
             where: {
                 status: ProductStatusEnum.PUBLISHED,
                 is_active: true,
+                vendor_id: sellingVendorIds(),
             },
             include: [
                 {
@@ -678,6 +681,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
             where: {
                 status: ProductStatusEnum.PUBLISHED,
                 is_active: true,
+                vendor_id: sellingVendorIds(),
             },
             include: [
                 {
@@ -701,6 +705,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
             where: {
                 status: ProductStatusEnum.PUBLISHED,
                 is_active: true,
+                vendor_id: sellingVendorIds(),
             },
             include: [
                 {
@@ -727,6 +732,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
             where: {
                 status: ProductStatusEnum.PUBLISHED,
                 is_active: true,
+                vendor_id: sellingVendorIds(),
             },
             include: [
                 {
@@ -759,6 +765,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
             where: {
                 status: ProductStatusEnum.PUBLISHED,
                 is_active: true,
+                vendor_id: sellingVendorIds(),
                 createdAt: { [Op.gte]: thirtyDaysAgo },
             },
             include: [
@@ -783,6 +790,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
             where: {
                 status: ProductStatusEnum.PUBLISHED,
                 is_active: true,
+                vendor_id: sellingVendorIds(),
                 is_featured: true,
             },
             include: [
@@ -838,6 +846,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                 section_id: categoryId,
                 status: ProductStatusEnum.PUBLISHED,
                 is_active: true,
+                vendor_id: sellingVendorIds(),
             },
             include: [
                 {
@@ -871,6 +880,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                 ],
                 status: ProductStatusEnum.PUBLISHED,
                 is_active: true,
+                vendor_id: sellingVendorIds(),
             },
             include: [
                 {

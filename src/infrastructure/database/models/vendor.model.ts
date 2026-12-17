@@ -93,7 +93,7 @@ export class VendorModel extends Model<VendorModel> {
   delivery_options: string[];
 
   @Default('pending')
-  @Column({ type: DataType.ENUM('pending', 'active', 'suspended', 'inactive') })
+  @Column({ type: DataType.ENUM('pending', 'active', 'suspended', 'inactive', 'rejected') })
   status: string;
 
   @Default(false)

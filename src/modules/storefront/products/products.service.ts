@@ -1,6 +1,7 @@
 // services/product.service.ts
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { ProductRepository } from 'src/infrastructure/database/repositories';
+import { vendorCanSell } from 'src/infrastructure/database/selling-vendor';
 import {
     CreateProductDto,
     ProductResponseDto,
@@ -180,7 +181,7 @@ export class ProductService extends ProductFormat {
             include: includeRelations,
         });
 
-        if (!product || !isPubliclyVisible(product)) {
+        if (!product || !(await isPubliclyVisible(product))) {
             throw new NotFoundException(`Product with ID ${id} not found`);
         }
 
@@ -198,7 +199,7 @@ export class ProductService extends ProductFormat {
             include: includeRelations,
         });
 
-        if (!product || !isPubliclyVisible(product)) {
+        if (!product || !(await isPubliclyVisible(product))) {
             throw new NotFoundException(`Product with slug "${slug}" not found`);
         }
 
@@ -239,7 +240,15 @@ export class ProductService extends ProductFormat {
     }
 }
 
-/** Only published, active products are shown on the storefront. */
-function isPubliclyVisible(product: { status?: string; is_active?: boolean }): boolean {
-    return product.status === 'published' && product.is_active !== false;
+/** Only published, active products of a selling (verified, not suspended) vendor are shown. */
+async function isPubliclyVisible(product: {
+    status?: string;
+    is_active?: boolean;
+    vendor_id?: number;
+}): Promise<boolean> {
+    return (
+        product.status === 'published' &&
+        product.is_active !== false &&
+        (await vendorCanSell(product.vendor_id))
+    );
 }

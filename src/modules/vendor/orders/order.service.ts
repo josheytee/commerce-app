@@ -34,6 +34,7 @@ import {
   CustomerModel,
   UserModel,
   InventoryReservationModel,
+  SELLING_VENDOR_STATUS,
 } from 'src/infrastructure';
 
 import {
@@ -62,6 +63,7 @@ import {
   InventoryReservationStatusEnum as ReservationStatusEnum,
   BookingStatusEnum,
   CartStatusEnum,
+  ProductStatusEnum,
 } from 'src/shared';
 
 import { CreateOrderDto, OrderItemDto } from './dto/create-order.dto';
@@ -1641,6 +1643,11 @@ export class OrderService {
       this.storeRepo.findById(storeId, { transaction: t }),
     ]);
     if (!vendor) throw new NotFoundException(`Vendor ${vendorId} not found`);
+    if (vendor.status !== SELLING_VENDOR_STATUS) {
+      throw new BadRequestException(
+        `${vendor.business_name ?? 'This vendor'} is not accepting orders`,
+      );
+    }
     if (!store) throw new NotFoundException(`Store ${storeId} not found`);
     if (store.vendor_id !== vendorId) {
       throw new BadRequestException(
@@ -1671,6 +1678,16 @@ export class OrderService {
       const variant = variantMap.get(item.variant_id);
       if (!variant)
         throw new NotFoundException(`Variant ${item.variant_id} not found`);
+      const product = (variant as any).product as ProductModel | undefined;
+      if (
+        !product ||
+        product.status !== ProductStatusEnum.PUBLISHED ||
+        !product.is_active
+      ) {
+        throw new BadRequestException(
+          `${product?.name ?? `Variant ${variant.id}`} is no longer available`,
+        );
+      }
       if (variant.store_id !== storeId) {
         throw new BadRequestException(
           `Variant ${variant.id} does not belong to store ${storeId}`,
