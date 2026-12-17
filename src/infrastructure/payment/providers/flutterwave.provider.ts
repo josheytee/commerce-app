@@ -26,7 +26,14 @@ export interface FlutterwaveTransaction {
   created_at?: string;
 }
 
-export class PaymentProviderError extends Error { }
+export class PaymentProviderError extends Error {
+  constructor(
+    message: string,
+    readonly httpStatus?: number,
+  ) {
+    super(message);
+  }
+}
 
 /**
  * Flutterwave v3 API client. It never decides whether an order is paid:
@@ -87,6 +94,25 @@ export class FlutterwavePaymentProvider {
     return this.toTransaction(body?.data);
   }
 
+  /**
+   * Like getTransactionByReference, but null when Flutterwave has no
+   * transaction for that tx_ref (the customer never paid). Network and
+   * server errors still throw, so "unknown" is never read as "unpaid".
+   */
+  async findTransactionByReference(txRef: string): Promise<FlutterwaveTransaction | null> {
+    try {
+      return await this.getTransactionByReference(txRef);
+    } catch (error) {
+      if (
+        error instanceof PaymentProviderError &&
+        (error.httpStatus === 400 || error.httpStatus === 404)
+      ) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
   /** Check a webhook's `verif-hash` header against FLUTTERWAVE_SECRET_HASH. */
   isValidWebhookSignature(header: string | string[] | undefined): boolean {
     const expected = process.env.FLUTTERWAVE_SECRET_HASH;
@@ -138,6 +164,7 @@ export class FlutterwavePaymentProvider {
       );
       throw new PaymentProviderError(
         `Flutterwave request failed (${response.status})`,
+        response.status,
       );
     }
     return body;

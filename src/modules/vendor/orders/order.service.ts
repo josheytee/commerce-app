@@ -82,6 +82,11 @@ import { InventoryReservationService } from '../inventory/inventory-reservation.
 // ============================================================
 
 const CHECKOUT_TTL_MS = 30 * 60 * 1000;
+/**
+ * How long after a checkout's expires_at a payment already started may
+ * still land before the checkout (and its stock) is released.
+ */
+export const CHECKOUT_PAYMENT_GRACE_MS = 15 * 60 * 1000;
 const TAX_RATE = 0.075;
 const PLATFORM_FEE_RATE = 0.1;
 const CURRENCY = 'NGN';
@@ -991,15 +996,61 @@ export class OrderService {
 
   /**
    * Cancel an unpaid checkout and every order in it, releasing held stock.
-   * Locks the session like payment confirmation does, so a payment and a
-   * cancellation cannot both win; a payment that arrives afterwards is
-   * flagged for review (CheckoutPaymentService: paid_after_close).
    */
   async cancelCheckoutSession(
     checkoutSessionId: number,
     reason?: string,
   ): Promise<void> {
-    await this.sequelize.transaction(async (t) => {
+    await this.closeUnpaidCheckout(
+      checkoutSessionId,
+      PaymentStatusEnum.CANCELLED,
+      reason ?? 'Checkout cancelled by customer',
+    );
+  }
+
+  /**
+   * Expire an unpaid checkout whose payment window (plus grace for
+   * payments already in flight) has passed. Returns false when it was
+   * paid, closed or extended meanwhile.
+   */
+  async expireCheckout(checkoutSessionId: number): Promise<boolean> {
+    return this.closeUnpaidCheckout(
+      checkoutSessionId,
+      PaymentStatusEnum.EXPIRED,
+      'Checkout expired before payment',
+      new Date(Date.now() - CHECKOUT_PAYMENT_GRACE_MS),
+    );
+  }
+
+  /** Open checkouts whose payment window and grace have passed. */
+  async findExpiredOpenCheckouts(limit = 50): Promise<CheckoutSessionModel[]> {
+    return this.checkoutSessionRepo.findAll({
+      where: {
+        payment_status: [PaymentStatusEnum.PENDING, PaymentStatusEnum.PROCESSING],
+        expires_at: { [Op.lt]: new Date(Date.now() - CHECKOUT_PAYMENT_GRACE_MS) },
+      },
+      order: [['expires_at', 'ASC']],
+      limit,
+    } as any);
+  }
+
+  /**
+   * Close an unpaid checkout (cancelled or expired) and its orders,
+   * releasing held stock and bookings. The session is locked like payment
+   * confirmation locks it, so a payment and a close cannot both win; a
+   * payment that lands afterwards is flagged for review
+   * (CheckoutPaymentService: paid_after_close).
+   *
+   * With expiredBefore, the checkout is only closed if it expired before
+   * that time (re-checked under the lock).
+   */
+  private async closeUnpaidCheckout(
+    checkoutSessionId: number,
+    outcome: PaymentStatusEnum.CANCELLED | PaymentStatusEnum.EXPIRED,
+    reason: string,
+    expiredBefore?: Date,
+  ): Promise<boolean> {
+    return this.sequelize.transaction(async (t) => {
       const session = await this.checkoutSessionRepo.findById(checkoutSessionId, {
         lock: t.LOCK.UPDATE,
         transaction: t,
@@ -1021,22 +1072,30 @@ export class OrderService {
         ],
       });
       if (!session) throw new NotFoundException('Checkout session not found');
-      if (session.payment_status === PaymentStatusEnum.CANCELLED) return;
-      if (
-        session.payment_status !== PaymentStatusEnum.PENDING &&
-        session.payment_status !== PaymentStatusEnum.PROCESSING
-      ) {
+      if (session.payment_status === outcome) return false;
+      const open =
+        session.payment_status === PaymentStatusEnum.PENDING ||
+        session.payment_status === PaymentStatusEnum.PROCESSING;
+      if (!open) {
+        if (expiredBefore) return false;
         throw new BadRequestException(
           `Cannot cancel a checkout that is ${session.payment_status}`,
         );
       }
+      if (
+        expiredBefore &&
+        !(session.expires_at && session.expires_at < expiredBefore)
+      ) {
+        return false;
+      }
 
       const now = new Date();
+      const customer = outcome === PaymentStatusEnum.CANCELLED;
       await session.update(
         {
-          payment_status: PaymentStatusEnum.CANCELLED,
-          cancelled_at: now,
-          failure_message: reason ?? 'Checkout cancelled by customer',
+          payment_status: outcome,
+          cancelled_at: customer ? now : session.cancelled_at,
+          failure_message: reason,
         },
         { transaction: t },
       );
@@ -1055,12 +1114,13 @@ export class OrderService {
         await this.logStatusHistory(
           order.id,
           OrderStatusEnum.CANCELLED,
-          reason ?? 'Checkout cancelled by customer',
-          'customer',
-          session.customer_id,
+          reason,
+          customer ? 'customer' : 'system',
+          customer ? session.customer_id : null,
           t,
         );
       }
+      return true;
     });
   }
 

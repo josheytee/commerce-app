@@ -4,7 +4,7 @@ import {
     Logger,
     NotFoundException,
 } from '@nestjs/common';
-import { Op, Transaction } from 'sequelize';
+import { literal, Op, Transaction } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 
 import {
@@ -337,7 +337,10 @@ export class InventoryReservationService {
     }
 
     /**
-     * Expire stale HELD reservations. Called by a cron job.
+     * Expire stale HELD cart reservations. Called by the checkout sweep.
+     * Reservations that belong to an order are left alone: their checkout
+     * owns them and releases them when it closes, so a customer who is
+     * still paying never loses the stock.
      * Returns the number of reservations expired.
      */
     async expireStaleReservations(): Promise<number> {
@@ -347,6 +350,11 @@ export class InventoryReservationService {
                 where: {
                     status: ReservationStatusEnum.HELD,
                     expires_at: { [Op.lt]: new Date() },
+                    id: {
+                        [Op.notIn]: literal(
+                            '(SELECT inventory_reservation_id FROM order_items WHERE inventory_reservation_id IS NOT NULL)',
+                        ),
+                    },
                 },
                 lock: t.LOCK.UPDATE,
                 transaction: t,

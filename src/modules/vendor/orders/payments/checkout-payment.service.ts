@@ -11,7 +11,7 @@ import { PaymentProviderEnum, PaymentStatusEnum } from 'src/shared';
 import { OrderService } from '../order.service';
 import { checkoutReferenceFromTxRef } from './tx-ref';
 
-export type PaymentSource = 'webhook' | 'redirect' | 'admin';
+export type PaymentSource = 'webhook' | 'redirect' | 'admin' | 'sweep';
 
 /** What happened to a provider transaction. Stored on payment_events.outcome. */
 export enum PaymentOutcome {

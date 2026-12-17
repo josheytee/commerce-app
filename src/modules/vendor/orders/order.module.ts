@@ -50,6 +50,7 @@ import { InventoryModule } from '../inventory/inventory.module';
 import { CustomerOrderController, VendorOrderController } from './controllers';
 import { CheckoutPaymentService } from './payments/checkout-payment.service';
 import { PaymentsController } from './payments/payments.controller';
+import { CheckoutExpiryService } from './payments/checkout-expiry.service';
 import { CartModule } from 'src/modules/storefront/cart/cart.module';
 import { AddressService } from 'src/modules/user/addresses/address.service';
 import { UserVendorRoleModule } from 'src/modules/user/user-vendor-role/user-vendor-role.module';
@@ -88,6 +89,7 @@ import { UserVendorRoleModule } from 'src/modules/user/user-vendor-role/user-ven
   providers: [
     OrderService,
     CheckoutPaymentService,
+    CheckoutExpiryService,
     AddressService,
     CartRepository,
     OrderRepository,
