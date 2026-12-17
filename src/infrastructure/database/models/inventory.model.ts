@@ -60,10 +60,14 @@ export class InventoryModel extends Model<InventoryModel> {
   @Column({ type: DataType.INTEGER })
   reserved_quantity: number;
 
-  // Generated at the DB layer (migration):
-  //   GENERATED ALWAYS AS (quantity - reserved_quantity) STORED
-  // Declared with `declare` so Sequelize never writes it.
-  declare available_quantity: number;
+  /**
+   * Units that can still be sold. Computed from the loaded row, so it is
+   * always in step with stock and holds (the old `declare`d field was never
+   * loaded by Sequelize, so stock checks compared against NaN and passed).
+   */
+  get available_quantity(): number {
+    return Number(this.stock_quantity ?? 0) - Number(this.reserved_quantity ?? 0);
+  }
 
   // ============ STATUS & FLAGS ============
   @Default(StockStatusEnum.IN_STOCK)

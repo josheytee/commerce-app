@@ -88,7 +88,7 @@ export class CartRepository extends BaseRepository<CartModel> {
                                     model: ProductModel,
                                     as: 'product',
                                     required: false,
-                                    attributes: ['id', 'name', 'slug', 'base_price'],
+                                    attributes: ['id', 'name', 'slug', 'min_variant_price', 'max_variant_price'],
                                 },
                             ],
                         },

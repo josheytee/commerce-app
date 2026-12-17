@@ -32,6 +32,7 @@ import {
   ShipmentEventModel,
   OrderStatusHistoryModel,
   CustomerModel,
+  UserModel,
   InventoryReservationModel,
 } from 'src/infrastructure';
 
@@ -399,7 +400,9 @@ export class OrderService {
         const session = await this.checkoutSessionRepo.findById(
           checkoutSessionId,
           {
-            lock: t.LOCK.UPDATE,
+            // Lock only the checkoutsession row: Postgres rejects FOR UPDATE
+            // on the nullable side of the outer joins the includes add.
+            lock: { level: t.LOCK.UPDATE, of: CheckoutSessionModel },
             transaction: t,
             include: [
               {
@@ -511,7 +514,9 @@ export class OrderService {
       const session = await this.checkoutSessionRepo.findById(
         checkoutSessionId,
         {
-          lock: t.LOCK.UPDATE,
+          // Lock only the checkoutsession row: Postgres rejects FOR UPDATE
+          // on the nullable side of the outer joins the includes add.
+          lock: { level: t.LOCK.UPDATE, of: CheckoutSessionModel },
           transaction: t,
           include: [
             {
@@ -919,7 +924,9 @@ export class OrderService {
     await this.sequelize.transaction(async (t) => {
       const order = await this.orderRepo.findById(orderId, {
         transaction: t,
-        lock: t.LOCK.UPDATE,
+        // Lock only the order row: Postgres rejects FOR UPDATE
+        // on the nullable side of the outer joins the includes add.
+        lock: { level: t.LOCK.UPDATE, of: OrderModel },
         include: [
           {
             model: OrderItemModel,
@@ -1052,7 +1059,9 @@ export class OrderService {
   ): Promise<boolean> {
     return this.sequelize.transaction(async (t) => {
       const session = await this.checkoutSessionRepo.findById(checkoutSessionId, {
-        lock: t.LOCK.UPDATE,
+        // Lock only the checkoutsession row: Postgres rejects FOR UPDATE
+        // on the nullable side of the outer joins the includes add.
+        lock: { level: t.LOCK.UPDATE, of: CheckoutSessionModel },
         transaction: t,
         include: [
           {
@@ -2038,7 +2047,9 @@ export class OrderService {
     session: CheckoutSessionModel,
     _address: AddressSnapshot | null,
   ): Promise<string> {
-    const customer = await this.customerService.findOne(session.customer_id);
+    const customer = await CustomerModel.findByPk(session.customer_id, {
+      include: [{ model: UserModel, as: 'user' }],
+    });
     if (!customer) throw new NotFoundException('Customer not found');
     const email = customer.user?.email;
     if (!email) {
