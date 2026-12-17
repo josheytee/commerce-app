@@ -1,3 +1,4 @@
+import { OwnedChildren } from 'src/modules/user/permission/vendor-scope.decorator';
 import {
   Controller,
   Get,
@@ -33,6 +34,7 @@ import { Public } from 'src/modules/auth/decorators/public.decorator';
 @Controller('vendors/:vendorId/products')
 @ApiBearerAuth()
 @UseGuards(TokenAuthGuard, PermissionsGuard)
+@OwnedChildren({ from: 'product', param: 'id' })
 export class ProductController {
   constructor(private readonly productService: ProductService) { }
 

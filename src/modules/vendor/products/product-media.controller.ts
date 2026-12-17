@@ -1,3 +1,4 @@
+import { VendorScope } from 'src/modules/user/permission/vendor-scope.decorator';
 // product-media.controller.ts
 import {
     Controller,
@@ -30,6 +31,7 @@ import { MediaUploadService } from '../media/services';
 @ApiTags('Vendor - Products Media')
 @Controller('/products')
 @UseGuards(TokenAuthGuard, PermissionsGuard)
+@VendorScope('product', 'id')
 export class ProductMediaController {
     constructor(
         private productService: ProductService,

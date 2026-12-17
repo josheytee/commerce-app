@@ -1,3 +1,4 @@
+import { OwnedChildren } from 'src/modules/user/permission/vendor-scope.decorator';
 import {
   Controller,
   Get,
@@ -27,6 +28,7 @@ import { AuthenticatedRequest } from 'src/modules/auth';
 @ApiTags('Vendor - Stores')
 @Controller('vendors/:vendorId/stores')
 @UseGuards(TokenAuthGuard, PermissionsGuard)
+@OwnedChildren({ from: 'store', param: 'id' })
 export class StoreController {
   constructor(
     private readonly storeService: StoreService,

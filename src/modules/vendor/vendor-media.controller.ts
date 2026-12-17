@@ -1,3 +1,4 @@
+import { VendorScope } from 'src/modules/user/permission/vendor-scope.decorator';
 // vendor-media.controller.ts
 import {
     Controller,
@@ -28,6 +29,7 @@ import { MediaTypeEnum } from 'src/shared';
 @ApiTags('Vendor Management')
 @Controller('vendors')
 @UseGuards(TokenAuthGuard, PermissionsGuard)
+@VendorScope('vendor', 'id')
 export class VendorMediaController {
     constructor(
         private vendorService: VendorService,

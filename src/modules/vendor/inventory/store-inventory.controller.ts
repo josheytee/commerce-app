@@ -1,3 +1,5 @@
+import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
+import { PermissionsGuard } from 'src/modules/user/permission/permissions.guard';
 // src/modules/inventory/controllers/store-inventory.controller.ts
 import {
   Body,
@@ -37,7 +39,7 @@ import { InventoryService } from './inventory.service';
 
 @ApiTags('Vendor · Inventory')
 @ApiBearerAuth()
-@UseGuards(VendorJwtGuard)
+@UseGuards(TokenAuthGuard, PermissionsGuard, VendorJwtGuard)
 @ApiParam({ name: 'vendorId', type: Number })
 @Controller('vendors/:vendorId/stores/:storeId/inventory')
 export class StoreInventoryController {
