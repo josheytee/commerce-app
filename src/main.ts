@@ -2,10 +2,11 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { WinstonModule } from 'nest-winston';
 import { instance } from './config/winston-logger.config';
-import { VersioningType } from '@nestjs/common';
+import { ValidationPipe, VersioningType } from '@nestjs/common';
 import { join } from 'path';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
+import { GLOBAL_VALIDATION_OPTIONS } from './shared/validation';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -31,6 +32,10 @@ async function bootstrap() {
     preflightContinue: false,
     optionsSuccessStatus: 204,
   });
+
+  // Validate every request body/query against its DTO. Unknown properties
+  // are stripped (not rejected) so existing clients keep working.
+  app.useGlobalPipes(new ValidationPipe(GLOBAL_VALIDATION_OPTIONS));
 
   // Set the global prefix
   app.setGlobalPrefix('api');

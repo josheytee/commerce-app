@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import { IsInt, IsOptional, IsPositive, IsString, IsUUID, MaxLength } from 'class-validator';
 
 export class CreateOrderFromCartDto {
     // @ApiProperty({
@@ -25,5 +25,7 @@ export class CreateOrderFromCartDto {
         description: 'The ID of the shipping address for the order',
         example: 456,
     })
+    @IsInt()
+    @IsPositive()
     shipping_address_id: number;
 }
