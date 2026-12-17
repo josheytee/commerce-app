@@ -129,11 +129,11 @@ export async function paidOrder(
   return { shop, buyer, order, tx, orders };
 }
 
-/** Take a paid order through processing, shipping and delivery. */
+/** Take a paid order through processing, shipping and delivery (the customer confirms). */
 export async function deliver(orders: any, orderId: number) {
   await orders.fulfillOrder(orderId);
   await orders.shipOrder(orderId, 'TRK-1', 'GIG');
-  return orders.deliverOrder(orderId);
+  return orders.deliverOrder(orderId, { by: 'customer', actorId: null });
 }
 
 /** A staff member of a vendor (non-owner role) holding the given permissions. */

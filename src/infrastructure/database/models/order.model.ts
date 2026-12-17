@@ -217,6 +217,15 @@ export class OrderModel extends Model<OrderModel> {
   @AllowNull(true) @Column({ type: DataType.DATE }) shipped_at: Date | null;
   @AllowNull(true) @Column({ type: DataType.DATE }) delivered_at: Date | null;
   @AllowNull(true) @Column({ type: DataType.DATE }) completed_at: Date | null;
+
+  /**
+   * Handover code: SHA-256 of `${id}:${code}` for the 6-digit code emailed
+   * to the customer. Whoever hands the order over (rider, vendor) enters it
+   * as proof of delivery, pickup or attendance.
+   */
+  @AllowNull(true) @Column({ type: DataType.STRING(64) }) handover_code_hash: string | null;
+  @AllowNull(false) @Default(0) @Column({ type: DataType.INTEGER }) handover_code_attempts: number;
+  @AllowNull(true) @Column({ type: DataType.DATE }) handover_code_sent_at: Date | null;
   @AllowNull(true) @Column({ type: DataType.DATE }) cancelled_at: Date | null;
   @AllowNull(true)
   @Column({ type: DataType.DATE })

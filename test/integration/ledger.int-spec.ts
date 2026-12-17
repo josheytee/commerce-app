@@ -44,7 +44,7 @@ describe('vendor ledger', () => {
     });
 
     // Completing a delivered order doesn't credit it twice.
-    await orders.completeOrder(order.id);
+    await orders.completeOrder(order.id, { by: 'system', actorId: null });
     const entries = await http().get(`/api/v1/vendors/${shop.vendor.id}/ledger`).set('Authorization', `Bearer ${token}`);
     expect(entries.body.data).toHaveLength(1);
     expect(entries.body.data[0]).toMatchObject({ type: 'sale', amount: expected, order_id: order.id });
@@ -55,7 +55,7 @@ describe('vendor ledger', () => {
     try {
       const { shop, order, orders } = await paidOrder(t, { price: 5000 });
       await orders.markReadyForPickup(order.id);
-      await orders.completeOrder(order.id);
+      await orders.completeOrder(order.id, { by: 'customer', actorId: null });
       await order.reload();
       const token = await login(t.app, shop.owner.email);
       const net = (Number(order.total_amount) - Number(order.platform_fee)).toFixed(2);

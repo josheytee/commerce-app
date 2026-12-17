@@ -9,6 +9,8 @@ import {
   ParseIntPipe,
   Patch,
   Post,
+  HttpCode,
+  HttpStatus,
   Query,
   Req,
   UseGuards,
@@ -218,6 +220,24 @@ export class CustomerOrderController {
       'customer',
       customerId,
     );
+  }
+
+  @Post(':id/handover-code')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Email a new handover code',
+    description: 'For orders out for delivery or ready for pickup; at most once a minute. The old code stops working.',
+  })
+  resendHandoverCode(@Req() req: AuthenticatedRequest, @Param('id', ParseIntPipe) id: number) {
+    return this.orderService.resendHandoverCode(id, requireCustomerId(req));
+  }
+
+  @Post(':id/confirm-received')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Confirm you have the order (delivered, or collected for pickup)' })
+  @ApiOkResponse({ type: OrderModel })
+  confirmReceived(@Req() req: AuthenticatedRequest, @Param('id', ParseIntPipe) id: number) {
+    return this.orderService.confirmReceived(id, requireCustomerId(req));
   }
 
   @Patch(':id/request-cancel')

@@ -31,6 +31,8 @@ import { VendorRepository } from 'src/infrastructure/database/repositories';
 import {
   AddShipmentEventDto,
   FulfillOrderItemDto,
+  HandoverCodeDto,
+  OptionalHandoverCodeDto,
   ShipOrderDto,
   UpdateOrderStatusDto,
   VendorCancelOrderDto,
@@ -194,35 +196,43 @@ export class VendorOrderController {
   }
 
   @Patch(':orderId/deliver')
-  @ApiOperation({ summary: 'Mark delivered (OUT_FOR_DELIVERY → DELIVERED)' })
+  @ApiOperation({
+    summary: "Mark delivered with the customer's handover code (OUT_FOR_DELIVERY → DELIVERED)",
+    description: 'The customer gets the code by email when the order ships. Five wrong codes lock it until the customer resends.',
+  })
   @ApiOkResponse({ type: OrderModel })
   async deliverOrder(
     @Req() req: AuthenticatedRequest,
     @Param('vendorId', ParseIntPipe) vendorId: number,
     @Param('orderId', ParseIntPipe) orderId: number,
+    @Body() dto: HandoverCodeDto,
   ): Promise<OrderModel> {
     await assertUserOwnsVendor(req, vendorId, this.vendorRepo);
 
     const order = await this.orderService.findOrderById(orderId);
     this.assertOrderBelongsToVendor(order, vendorId);
 
-    return this.orderService.deliverOrder(orderId);
+    return this.orderService.deliverOrder(orderId, { by: 'vendor', code: dto.code, actorId: req.user?.id ?? null });
   }
 
   @Patch(':orderId/complete')
-  @ApiOperation({ summary: 'Mark completed (DELIVERED → COMPLETED)' })
+  @ApiOperation({
+    summary: 'Mark completed (DELIVERED or READY_FOR_PICKUP → COMPLETED)',
+    description: "A pickup order needs the customer's handover code.",
+  })
   @ApiOkResponse({ type: OrderModel })
   async completeOrder(
     @Req() req: AuthenticatedRequest,
     @Param('vendorId', ParseIntPipe) vendorId: number,
     @Param('orderId', ParseIntPipe) orderId: number,
+    @Body() dto: OptionalHandoverCodeDto,
   ): Promise<OrderModel> {
     await assertUserOwnsVendor(req, vendorId, this.vendorRepo);
 
     const order = await this.orderService.findOrderById(orderId);
     this.assertOrderBelongsToVendor(order, vendorId);
 
-    return this.orderService.completeOrder(orderId);
+    return this.orderService.completeOrder(orderId, { by: 'vendor', code: dto.code ?? '', actorId: req.user?.id ?? null });
   }
 
   @Patch(':orderId/cancel')

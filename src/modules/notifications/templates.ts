@@ -41,6 +41,16 @@ const itemLines = (items: Array<{ name: string; quantity: number; total: string 
 
 const hello = (name?: string) => (name ? `Hi ${name},` : 'Hello,');
 
+/** The handover code paragraph: what to do with it, and not to share it early. */
+const handoverText = (code: string, purpose: 'delivery' | 'pickup' | 'appointment') => {
+  const when = {
+    delivery: 'Give this code to the rider only when your order is in your hands',
+    pickup: 'Show this code when you collect your order',
+    appointment: 'Give this code at the start of your appointment',
+  }[purpose];
+  return `Your handover code: ${code}\n${when}. Don't share it before then: it confirms you received it.`;
+};
+
 export const TEMPLATES: Record<string, Template> = {
   'order.confirmed': (d) =>
     email(
@@ -70,6 +80,14 @@ export const TEMPLATES: Record<string, Template> = {
     email(`Order ${d.order_reference} is ready for pickup`, [
       hello(d.name),
       `Your order ${d.order_reference} from ${d.store_name} is ready to collect.`,
+      d.code ? handoverText(d.code, 'pickup') : '',
+    ].filter(Boolean)),
+
+  'order.handover_code': (d) =>
+    email(`Your code for order ${d.order_reference}`, [
+      hello(d.name),
+      handoverText(d.code, d.status === 'ready_for_pickup' ? 'pickup' : d.status === 'confirmed' ? 'appointment' : 'delivery'),
+      `This code replaces any earlier one.`,
     ]),
 
   'order.shipped': (d) =>
@@ -77,6 +95,7 @@ export const TEMPLATES: Record<string, Template> = {
       hello(d.name),
       `Your order ${d.order_reference} from ${d.store_name} has been sent.`,
       d.tracking_number ? `Carrier: ${d.carrier || '—'}\nTracking number: ${d.tracking_number}` : '',
+      d.code ? handoverText(d.code, 'delivery') : '',
     ].filter(Boolean)),
 
   'order.delivered': (d) =>

@@ -114,7 +114,7 @@ export class NotificationService implements OnApplicationBootstrap, OnApplicatio
           const message = render(row.template, row.data ?? {});
           await this.transport.send({ to: row.recipient, ...message });
           await NotificationModel.update(
-            { status: NotificationStatus.SENT, sent_at: new Date(), last_error: null },
+            { status: NotificationStatus.SENT, sent_at: new Date(), last_error: null, data: scrub(row.data) },
             { where: { id: row.id } },
           );
           result.sent++;
@@ -245,4 +245,17 @@ export class NotificationService implements OnApplicationBootstrap, OnApplicatio
       t,
     );
   }
+}
+
+/**
+ * Data keys listed in `__secret` (codes, reset links) are dropped once the
+ * email is sent, so they don't stay readable in the database.
+ */
+export function scrub(data: Record<string, any> | null): Record<string, any> {
+  if (!data || !Array.isArray(data.__secret)) return data ?? {};
+  const out = { ...data };
+  for (const key of data.__secret) {
+    if (typeof key === 'string' && key in out) out[key] = '[sent]';
+  }
+  return out;
 }

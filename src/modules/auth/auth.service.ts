@@ -71,7 +71,7 @@ export class AuthService {
       await this.notify.toUser(
         user.id,
         'auth.password_reset',
-        { minutes, url: `${base}?token=${secret}` },
+        { minutes, url: `${base}?token=${secret}`, __secret: ['url'] },
         t,
       );
     });

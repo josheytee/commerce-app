@@ -1,3 +1,4 @@
+import { createHash, randomInt, timingSafeEqual } from 'crypto';
 // src/modules/order/order.service.ts
 import {
   BadRequestException,
@@ -120,6 +121,22 @@ const toMoney = (v: string | number | null | undefined): number => {
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 const moneyStr = (n: number): string => round2(n).toFixed(2);
+
+/**
+ * Who hands an order over, for delivery and pickup. Vendors and riders must
+ * enter the customer's handover code; the customer, a platform admin
+ * (audited) and the auto-confirm sweep do not.
+ */
+export type HandoverActor =
+  | { by: 'vendor' | 'rider'; code: string; actorId: number | null }
+  | { by: 'customer' | 'admin' | 'system'; actorId: number | null; reason?: string };
+
+/** Wrong handover codes allowed before the code must be re-sent. */
+export const HANDOVER_MAX_ATTEMPTS = 5;
+const HANDOVER_RESEND_SECONDS = 60;
+
+export const handoverHash = (orderId: number, code: string) =>
+  createHash('sha256').update(`${orderId}:${code}`).digest('hex');
 
 @Injectable()
 export class OrderService {
@@ -820,13 +837,22 @@ export class OrderService {
         order.vendor_id,
         t,
       );
-      await this.notify.toCustomer(order, 'order.shipped', { carrier, tracking_number: trackingNumber }, t);
+      const code = await this.issueHandoverCode(order, t);
+      await this.notify.toCustomer(
+        order,
+        'order.shipped',
+        { carrier, tracking_number: trackingNumber, code, __secret: ['code'] },
+        t,
+      );
     });
 
     return (await this.orderRepo.findById(orderId))!;
   }
 
-  async deliverOrder(orderId: number): Promise<OrderModel> {
+  async deliverOrder(orderId: number, actor: HandoverActor): Promise<OrderModel> {
+    if (actor.by === 'vendor' || actor.by === 'rider') {
+      await this.checkHandoverCode(orderId, actor.code, OrderStatusEnum.OUT_FOR_DELIVERY);
+    }
     await this.sequelize.transaction(async (t) => {
       const order = await this.orderRepo.findById(orderId, {
         transaction: t,
@@ -857,18 +883,28 @@ export class OrderService {
       await this.logStatusHistory(
         orderId,
         OrderStatusEnum.DELIVERED,
-        'Order delivered',
-        'system',
-        null,
+        handoverNote('Delivered', actor),
+        actor.by,
+        actor.actorId,
         t,
       );
+      await order.update({ handover_code_hash: null }, { transaction: t });
       await this.notify.toCustomer(order, 'order.delivered', {}, t);
     });
 
     return (await this.orderRepo.findById(orderId))!;
   }
 
-  async completeOrder(orderId: number): Promise<OrderModel> {
+  async completeOrder(orderId: number, actor: HandoverActor): Promise<OrderModel> {
+    const current = await this.orderRepo.findById(orderId);
+    if (!current) throw new NotFoundException(`Order ${orderId} not found`);
+    // Collecting a pickup order is the handover; completing a delivered one is not.
+    if (
+      current.status === OrderStatusEnum.READY_FOR_PICKUP &&
+      (actor.by === 'vendor' || actor.by === 'rider')
+    ) {
+      await this.checkHandoverCode(orderId, actor.code, OrderStatusEnum.READY_FOR_PICKUP);
+    }
     await this.sequelize.transaction(async (t) => {
       const order = await this.orderRepo.findById(orderId, {
         transaction: t,
@@ -893,11 +929,12 @@ export class OrderService {
       await this.logStatusHistory(
         orderId,
         OrderStatusEnum.COMPLETED,
-        'Order completed',
-        'system',
-        null,
+        handoverNote('Completed', actor),
+        actor.by,
+        actor.actorId,
         t,
       );
+      await order.update({ handover_code_hash: null }, { transaction: t });
     });
 
     return (await this.orderRepo.findById(orderId))!;
@@ -1614,9 +1651,10 @@ export class OrderService {
       case OrderStatusEnum.READY_FOR_PICKUP:
         return this.markReadyForPickup(orderId);
       case OrderStatusEnum.DELIVERED:
-        return this.deliverOrder(orderId);
       case OrderStatusEnum.COMPLETED:
-        return this.completeOrder(orderId);
+        throw new BadRequestException(
+          "Use the deliver or complete endpoint with the customer's handover code",
+        );
       case OrderStatusEnum.CANCELLED:
         return this.cancelOrder(orderId, undefined, 'vendor', vendorId);
       case OrderStatusEnum.OUT_FOR_DELIVERY:
@@ -1628,6 +1666,104 @@ export class OrderService {
           `Status ${status} is set by the payment or refund flow`,
         );
     }
+  }
+
+  // ============================================================
+  // HANDOVER CODES
+  // ============================================================
+
+  /** A new 6-digit code for the order; any earlier one stops working. */
+  async issueHandoverCode(order: OrderModel, t: Transaction): Promise<string> {
+    const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+    await order.update(
+      {
+        handover_code_hash: handoverHash(order.id, code),
+        handover_code_attempts: 0,
+        handover_code_sent_at: new Date(),
+      },
+      { transaction: t },
+    );
+    return code;
+  }
+
+  /**
+   * Check a handover code in its own transaction, so a wrong guess still
+   * counts. Throws unless the code is right and the order is in `status`.
+   */
+  async checkHandoverCode(orderId: number, code: string, status: OrderStatusEnum): Promise<void> {
+    const outcome = await this.sequelize.transaction(async (t) => {
+      const order = await OrderModel.findByPk(orderId, { transaction: t, lock: t.LOCK.UPDATE });
+      if (!order) return 'missing';
+      if (order.status !== status) return 'status';
+      if (!order.handover_code_hash) return 'none';
+      if (order.handover_code_attempts >= HANDOVER_MAX_ATTEMPTS) return 'locked';
+      const given = Buffer.from(handoverHash(orderId, String(code ?? '').trim()));
+      const expected = Buffer.from(order.handover_code_hash);
+      if (given.length === expected.length && timingSafeEqual(given, expected)) return 'ok';
+      await order.update({ handover_code_attempts: order.handover_code_attempts + 1 }, { transaction: t });
+      return order.handover_code_attempts >= HANDOVER_MAX_ATTEMPTS ? 'locked' : 'wrong';
+    });
+    switch (outcome) {
+      case 'ok':
+        return;
+      case 'missing':
+        throw new NotFoundException(`Order ${orderId} not found`);
+      case 'status':
+        throw new BadRequestException(`Order ${orderId} is not ${status.replace(/_/g, ' ')}`);
+      case 'none':
+        throw new BadRequestException('No handover code has been sent for this order');
+      case 'locked':
+        throw new ForbiddenException('Too many wrong codes. Ask the customer to resend the code from their account.');
+      default:
+        throw new BadRequestException('Wrong handover code');
+    }
+  }
+
+  /** Customer: email a new handover code (at most once a minute). */
+  async resendHandoverCode(orderId: number, customerId: number): Promise<{ sent: true }> {
+    await this.sequelize.transaction(async (t) => {
+      const order = await this.orderRepo.findById(orderId, { transaction: t, lock: t.LOCK.UPDATE });
+      if (!order || order.customer_id !== customerId) throw new NotFoundException('Order not found');
+      if (!HANDOVER_STATUSES.includes(order.status as OrderStatusEnum)) {
+        throw new BadRequestException('This order is not waiting to be handed over');
+      }
+      const last = order.handover_code_sent_at ? new Date(order.handover_code_sent_at).getTime() : 0;
+      if (Date.now() - last < HANDOVER_RESEND_SECONDS * 1000) {
+        throw new BadRequestException('A code was just sent; try again in a minute');
+      }
+      const code = await this.issueHandoverCode(order, t);
+      await this.notify.toCustomer(
+        order,
+        'order.handover_code',
+        { code, status: order.status, __secret: ['code'] },
+        t,
+        `:${order.handover_code_hash!.slice(0, 12)}`,
+      );
+    });
+    return { sent: true };
+  }
+
+  /** Customer: "I have it" — delivered, or collected for pickup orders. */
+  async confirmReceived(orderId: number, customerId: number): Promise<OrderModel> {
+    const order = await this.orderRepo.findById(orderId);
+    if (!order || order.customer_id !== customerId) throw new NotFoundException('Order not found');
+    const actor: HandoverActor = { by: 'customer', actorId: customerId };
+    if (order.status === OrderStatusEnum.OUT_FOR_DELIVERY) return this.deliverOrder(orderId, actor);
+    if (order.status === OrderStatusEnum.READY_FOR_PICKUP) return this.completeOrder(orderId, actor);
+    throw new BadRequestException('This order is not out for delivery or ready for pickup');
+  }
+
+  /** Orders out for delivery longer than `days`, for the auto-confirm sweep. */
+  findUnconfirmedDeliveries(days: number, limit = 100) {
+    return OrderModel.findAll({
+      attributes: ['id'],
+      where: {
+        status: OrderStatusEnum.OUT_FOR_DELIVERY,
+        shipped_at: { [Op.lt]: new Date(Date.now() - days * 86_400_000) },
+      },
+      order: [['shipped_at', 'ASC']],
+      limit,
+    });
   }
 
   async markReadyForPickup(orderId: number): Promise<OrderModel> {
@@ -1650,7 +1786,8 @@ export class OrderService {
         order.vendor_id,
         t,
       );
-      await this.notify.toCustomer(order, 'order.ready_for_pickup', {}, t);
+      const code = await this.issueHandoverCode(order, t);
+      await this.notify.toCustomer(order, 'order.ready_for_pickup', { code, __secret: ['code'] }, t);
     });
     return (await this.orderRepo.findById(orderId))!;
   }
@@ -2314,5 +2451,25 @@ export class OrderService {
     return this.checkoutSessionRepo.findOne({
       where: { payment_reference: paymentReference },
     });
+  }
+}
+
+/** Statuses that wait for a handover code. */
+export const HANDOVER_STATUSES: readonly OrderStatusEnum[] = [
+  OrderStatusEnum.OUT_FOR_DELIVERY,
+  OrderStatusEnum.READY_FOR_PICKUP,
+];
+
+function handoverNote(what: string, actor: HandoverActor): string {
+  switch (actor.by) {
+    case 'vendor':
+    case 'rider':
+      return `${what}: handover code confirmed by the ${actor.by}`;
+    case 'customer':
+      return `${what}: confirmed by the customer`;
+    case 'admin':
+      return `${what}: marked by a platform admin${actor.reason ? ` (${actor.reason})` : ''}`;
+    default:
+      return `${what}: confirmed automatically${actor.reason ? ` (${actor.reason})` : ''}`;
   }
 }
