@@ -3,7 +3,17 @@ import { InjectModel } from '@nestjs/sequelize';
 import { BaseRepository } from './base.repository';
 import { OrderItemModel, OrderModel } from '../models';
 import { Op, Transaction } from 'sequelize';
-import { OrderStatusEnum } from 'src/shared/enums/order.enums';
+
+/** Order statuses that still need the products they contain. */
+const OPEN_ORDER_STATUSES = [
+    'pending_payment',
+    'paid',
+    'confirmed',
+    'processing',
+    'ready_for_pickup',
+    'shipped',
+    'out_for_delivery',
+];
 
 @Injectable()
 export class OrderItemRepository extends BaseRepository<OrderItemModel> {
@@ -36,14 +46,9 @@ export class OrderItemRepository extends BaseRepository<OrderItemModel> {
                     model: OrderModel,
                     as: 'order',
                     where: {
-                        status: {
-                            [Op.in]: [
-                                // OrderStatusEnum.PENDING_PAYMENT,
-                                // OrderStatusEnum.OUT_FOR_DELIVERY,
-                                OrderStatusEnum.PROCESSING,
-                                // OrderStatusEnum.READY_FOR_PICKUP,
-                            ],
-                        },
+                        // Every order not yet finished: deleting its product
+                        // would leave it unfulfillable.
+                        status: { [Op.in]: OPEN_ORDER_STATUSES },
                     },
                 },
             ],

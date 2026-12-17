@@ -577,7 +577,9 @@ export class ProductService extends ProductFormat {
         await this.inventoryRepo.zeroOutByVariants(ids, t);
         await this.variantRepo.softDeleteMany(ids, t);
       }
-      await this.productRepo.deleteById(id);
+      // Inside the transaction: outside it, this waits on the locks the
+      // variant updates above hold, and the request never returns.
+      await this.productRepo.delete({ where: { id }, transaction: t });
 
       return { success: true, message: 'Product deleted successfully' };
     });
