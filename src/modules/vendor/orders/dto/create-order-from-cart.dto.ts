@@ -21,11 +21,12 @@ export class CreateOrderFromCartDto {
     @IsUUID()
     idempotency_key: string;
 
-    @ApiProperty({
-        description: 'The ID of the shipping address for the order',
+    @ApiPropertyOptional({
+        description: 'The delivery address. Required unless the cart holds only service bookings.',
         example: 456,
     })
+    @IsOptional()
     @IsInt()
     @IsPositive()
-    shipping_address_id: number;
+    shipping_address_id?: number;
 }

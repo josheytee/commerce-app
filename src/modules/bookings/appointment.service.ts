@@ -204,6 +204,7 @@ export class AppointmentService implements OnApplicationBootstrap, OnApplication
       checked_in_at: b.checked_in_at,
       cancelled_at: b.cancelled_at,
       cancel_reason: b.cancel_reason,
+      note: b.notes || null,
       order: order
         ? {
             id: order.id,

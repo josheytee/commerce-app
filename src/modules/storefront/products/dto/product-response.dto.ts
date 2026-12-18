@@ -23,8 +23,14 @@ export class VendorDto {
     })
     name: string;
 
-    @ApiProperty({ example: 4.5, description: 'Vendor average rating' })
-    rating: number;
+    @ApiPropertyOptional({ example: 'tech-store', description: 'Vendor slug, for the store page link' })
+    slug?: string;
+
+    @ApiPropertyOptional({ example: 'https://cdn.example.com/logo.png', description: 'Vendor logo (details page)' })
+    logo?: string | null;
+
+    @ApiPropertyOptional({ example: 3, description: "Vendor's business category (details page), for ?vendorCategoryId=" })
+    category_id?: number;
 
     @ApiProperty({ example: true, description: 'Whether vendor is verified' })
     verified: boolean;
@@ -59,6 +65,12 @@ export class ProductStoreDto {
 
     @ApiProperty({ example: 'tech-store', description: 'Store slug' })
     slug: string;
+
+    @ApiPropertyOptional({ example: 'Ikeja', description: 'Store city (details page only; never the street address)' })
+    city?: string | null;
+
+    @ApiPropertyOptional({ example: 'Lagos', description: 'Store state (details page only)' })
+    state?: string | null;
 }
 
 
@@ -235,6 +247,12 @@ export class ProductVariantResponseDto {
         description: 'Variant status',
     })
     status: string;
+
+    @ApiPropertyOptional({ example: 60, description: 'Services: minutes one booking lasts', nullable: true })
+    service_duration_minutes?: number | null;
+
+    @ApiPropertyOptional({ example: 1, description: 'Services: bookings allowed at the same start time', nullable: true })
+    service_capacity?: number | null;
 
 
     @ApiPropertyOptional({

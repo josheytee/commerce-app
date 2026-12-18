@@ -27,6 +27,7 @@ import {
   CartNotFoundException,
   ProductNotFoundException,
   ProductStatusEnum,
+  VariantStatusEnum,
   ProductVariantNotFoundException,
   InventoryReservationStatusEnum,
   FulfillmentTypeEnum,
@@ -111,6 +112,10 @@ export class CartService {
         !(await vendorCanSell(product.vendor_id, t))
       ) {
         throw new BadRequestException('Product is not available');
+      }
+      // The vendor can switch an option off (inactive, discontinued, out of stock)
+      if (variant.status && variant.status !== VariantStatusEnum.ACTIVE) {
+        throw new BadRequestException('This option is not available');
       }
 
       // 2. Resolve store
@@ -503,7 +508,7 @@ export class CartService {
     if (existing) {
       throw new ConflictException('This service is already in your cart; remove it to pick another time');
     }
-    const booking = await this.bookings.hold(customerId, storeId, variant.id, dto.booking_date, dto.start_time, t);
+    const booking = await this.bookings.hold(customerId, storeId, variant.id, dto.booking_date, dto.start_time, t, dto.booking_note);
     await this.cartItemRepo.createWithTransaction(
       {
         cart_id: cartId,

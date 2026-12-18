@@ -182,7 +182,7 @@ export class OrderService {
 
   async createCheckoutFromCart(
     customerId: number,
-    shippingAddressId: number,
+    shippingAddressId: number | undefined,
     idempotencyKey: string,
   ): Promise<{
     checkout_session: CheckoutSessionModel;
@@ -208,16 +208,22 @@ export class OrderService {
       };
     }
 
-    const shippingAddress = await this.addressService.getCustomerSnapshotOrThrow(
-      shippingAddressId,
-      customerId,
-    );
+    // A cart of bookings only needs no delivery address (checked below).
+    const shippingAddress = shippingAddressId
+      ? await this.addressService.getCustomerSnapshotOrThrow(shippingAddressId, customerId)
+      : null;
     const billingAddress = shippingAddress;
 
     const { sessionId } = await this.sequelize.transaction(
       { isolationLevel: Transaction.ISOLATION_LEVELS.REPEATABLE_READ },
       async (t) => {
         const cart = await this.loadActiveCartForCheckout(customerId, t);
+        if (
+          !shippingAddress &&
+          cart.items.some((i: any) => this.resolveFulfillmentType(i.variant) !== FulfillmentTypeEnum.SERVICE)
+        ) {
+          throw new BadRequestException('Choose a delivery address: some items in your cart are delivered');
+        }
         this.validateCartReservations(cart.items);
 
         const session = await this.checkoutSessionRepo.createWithTransaction(
@@ -1925,7 +1931,7 @@ export class OrderService {
   /** Who to contact about an order: the customer's account, else the address. */
   private async customerContact(
     customerId: number,
-    address: AddressSnapshot,
+    address: AddressSnapshot | null,
     t: Transaction,
   ): Promise<{ name: string; email: string; phone: string }> {
     const customer = await CustomerModel.findByPk(customerId, {
@@ -1947,8 +1953,8 @@ export class OrderService {
     checkoutSessionId: number,
     customerId: number,
     group: { vendorId: number; storeId: number; items: any[] },
-    shippingAddress: AddressSnapshot,
-    billingAddress: AddressSnapshot,
+    shippingAddress: AddressSnapshot | null,
+    billingAddress: AddressSnapshot | null,
     t: Transaction,
   ): Promise<OrderModel> {
     const { vendorId, storeId, items } = group;
@@ -2611,7 +2617,7 @@ export class OrderService {
 
 /** Statuses that wait for a handover code. */
 /** Booking fields customers and vendors see on an order item. */
-export const BOOKING_VIEW = ['id', 'booking_date', 'start_time', 'end_time', 'status', 'checked_in_at', 'cancelled_at', 'cancel_reason'];
+export const BOOKING_VIEW = ['id', 'booking_date', 'start_time', 'end_time', 'status', 'checked_in_at', 'cancelled_at', 'cancel_reason', 'notes'];
 
 export const HANDOVER_STATUSES: readonly OrderStatusEnum[] = [
   OrderStatusEnum.OUT_FOR_DELIVERY,

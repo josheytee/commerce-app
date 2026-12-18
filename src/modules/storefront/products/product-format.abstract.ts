@@ -93,7 +93,7 @@ export abstract class ProductFormat {
                 : 0;
 
 
-        const formattedVariants = this.formatVariants(variants);
+        const formattedVariants = this.formatVariants(variants, product.product_type === 'service');
         const stock = this.productStock(product, formattedVariants);
 
         return {
@@ -183,6 +183,7 @@ export abstract class ProductFormat {
 
     protected formatVariants(
         variants: ProductVariantModel[] | null | undefined,
+        isService = false,
     ): ProductVariantResponseDto[] {
         if (!variants?.length) return [];
 
@@ -248,6 +249,11 @@ export abstract class ProductFormat {
 
                 status: variant.status,
                 is_default: variant.is_default,
+
+                // Services: how long one booking lasts and how many people
+                // can book the same start time (null for other products)
+                service_duration_minutes: isService ? this.toNumber((variant as any).service_duration_minutes) ?? null : null,
+                service_capacity: isService ? this.toNumber((variant as any).service_capacity) ?? null : null,
 
                 // Attributes
                 attribute_values: this.formatVariantAttributes(variant),
@@ -342,10 +348,15 @@ export abstract class ProductFormat {
 
     private formatStore(store?: StoreModel | null) {
         if (!store?.id) return null;
+        // Where the store is, when loaded: city and state only
+        const address = (store as any).address;
+        const city = address?.city?.name ?? null;
+        const state = address?.state?.name ?? null;
         return {
             id: store.id,
             name: store.name,
             slug: store.slug,
+            ...(address ? { city, state } : {}),
         };
     }
 
@@ -360,10 +371,15 @@ export abstract class ProductFormat {
 
     private formatVendor(vendor?: VendorModel | null) {
         if (!vendor?.id) return null;
+        // No rating: vendor ratings aren't kept up to date by anything yet
+        const logo = (vendor as any).logo;
         return {
             id: vendor.id,
             name: vendor.business_name ?? 'Unknown',
-            rating: this.roundToOneDecimal(this.toNumber(vendor.rating_average) ?? 0),
+            ...(vendor.slug ? { slug: vendor.slug } : {}),
+            ...(logo ? { logo: logo.thumbnail_url || logo.url || null } : {}),
+            // The vendor's line of business, for "from similar stores" (?vendorCategoryId=)
+            ...(vendor.category_id ? { category_id: vendor.category_id } : {}),
             verified: vendor.is_verified ?? false,
         };
     }
