@@ -16,6 +16,7 @@ import { FlutterwavePaymentProvider } from 'src/infrastructure/payment/providers
 import { toTxRef } from './payments/tx-ref';
 import { assertTransition } from './order-transitions';
 import { orderItemName } from './order-item-name';
+import { orderInvoice, orderTrackingView } from './order-views';
 import { lagosInstant, toClock, toMinutes } from 'src/modules/bookings/booking-time';
 import { LedgerService } from 'src/modules/money/ledger.service';
 import { NotificationService } from 'src/modules/notifications/notification.service';
@@ -40,6 +41,11 @@ import {
   CustomerModel,
   UserModel,
   InventoryReservationModel,
+  RiderModel,
+  AddressModel,
+  CityModel,
+  StateModel,
+  CountryModel,
   SELLING_VENDOR_STATUS,
   commissionRateFor,
 } from 'src/infrastructure';
@@ -1428,20 +1434,63 @@ export class OrderService {
   async getOrderTracking(customerId: number, orderId: number): Promise<any> {
     const order = await this.orderRepo.findById(orderId, {
       include: [
-        {
-          model: OrderItemModel,
-          as: 'items',
-          include: [{ model: ProductVariantModel, as: 'variant' }],
-        },
+        { model: OrderItemModel, as: 'items' },
         {
           model: ShipmentModel,
           as: 'shipments',
-          include: [{ model: ShipmentEventModel, as: 'events' }],
+          include: [
+            { model: ShipmentEventModel, as: 'events' },
+            { model: RiderModel, attributes: ['id', 'name'] },
+          ],
         },
         { model: CheckoutSessionModel, as: 'checkout_session' },
       ],
     });
-    // Another customer's order is "not found", so ids can't be probed.
+    this.assertCustomerOrder(order, customerId);
+    const history = await OrderStatusHistoryModel.findAll({
+      where: { order_id: orderId },
+      attributes: ['status', 'created_at'],
+      order: [['created_at', 'ASC']],
+    });
+    return orderTrackingView(order, history.map((h) => h.get({ plain: true }) as any));
+  }
+
+  /**
+   * The invoice for a paid order. Customers get their own orders' invoices;
+   * vendors (vendorId) only theirs. Unpaid orders have none yet.
+   */
+  async getInvoice(orderId: number, who: { customerId: number } | { vendorId: number }) {
+    const order = await this.orderRepo.findById(orderId, {
+      include: [
+        { model: OrderItemModel, as: 'items' },
+        { model: VendorModel, as: 'vendor' },
+        {
+          model: StoreModel,
+          as: 'store',
+          include: [
+            {
+              model: AddressModel,
+              include: [
+                { model: CityModel, as: 'city', attributes: ['name'] },
+                { model: StateModel, as: 'state', attributes: ['name'] },
+                { model: CountryModel, as: 'country', attributes: ['name'] },
+              ],
+            },
+          ],
+        },
+        { model: CheckoutSessionModel, as: 'checkout_session' },
+      ],
+    });
+    if ('customerId' in who) this.assertCustomerOrder(order, who.customerId);
+    else if (!order || order.vendor_id !== who.vendorId) throw new NotFoundException('Order not found');
+
+    const invoice = orderInvoice(order);
+    if (!invoice) throw new ConflictException('The invoice is available once the order is paid.');
+    return invoice;
+  }
+
+  /** Another customer's order is "not found", so ids can't be probed. */
+  private assertCustomerOrder(order: OrderModel | null, customerId: number): asserts order is OrderModel {
     const scope = clientVendorScope();
     if (
       !order ||
@@ -1450,36 +1499,6 @@ export class OrderService {
     ) {
       throw new NotFoundException('Order not found');
     }
-
-    return {
-      order_id: order.id,
-      order_reference: order.order_reference,
-      checkout_reference: order.checkout_session?.checkout_reference,
-      status: order.status,
-      items: (order.items ?? []).map((item) => ({
-        item_id: item.id,
-        product_name:
-          item.variant?.variant_name ??
-          (item.product_variant_snapshot as any)?.product?.name ??
-          (item.product_variant_snapshot as any)?.sku,
-        quantity: item.quantity,
-        status: item.status,
-      })),
-      shipments: (order.shipments ?? []).map((s) => ({
-        tracking_number: s.tracking_number,
-        carrier: s.carrier,
-        tracking_url: s.tracking_url,
-        status: s.status,
-        estimated_delivery: s.estimated_delivery,
-        delivered_at: s.actual_delivery,
-        events: (s.events ?? []).map((e) => ({
-          timestamp: e.created_at,
-          status: e.status,
-          location: e.location,
-          description: e.description,
-        })),
-      })),
-    };
   }
 
   async findOneByCustomerId(
