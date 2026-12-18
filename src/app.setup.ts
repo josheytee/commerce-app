@@ -1,10 +1,10 @@
 import { INestApplication, ValidationPipe, VERSION_NEUTRAL, VersioningType } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import helmet from 'helmet';
-import { join } from 'path';
 import { GLOBAL_VALIDATION_OPTIONS } from './shared/validation';
 import { corsOptions, sandboxUploads } from './shared/http-security';
 import { ApiClientService } from './modules/api-clients/api-client.service';
+import { localMediaDir } from './modules/vendor/media/media-storage';
 
 /**
  * HTTP behaviour shared by the server (main.ts) and the integration tests,
@@ -30,7 +30,8 @@ export function configureApp(app: INestApplication): void {
     express.set('trust proxy', /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy === 'true' ? true : trustProxy);
   }
   express.use('/uploads', sandboxUploads);
-  express.useStaticAssets(join(__dirname, '..', 'uploads'), { prefix: '/uploads/' });
+  // The same folder LocalMediaStorage writes to (MEDIA_LOCAL_DIR or ./uploads)
+  express.useStaticAssets(localMediaDir(), { prefix: '/uploads/' });
 
   // CORS: the origins in CORS_ORIGINS, plus those registered by API
   // clients (a vendor's own storefront domain). See shared/http-security.ts.

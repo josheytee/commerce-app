@@ -39,6 +39,7 @@ export class VendorService {
   async create(
     createVendorDto: Partial<CreateVendorDto>,
   ): Promise<VendorModel> {
+    await this.assertCategory(createVendorDto.category_id);
     // Check if vendor already exists
     const transaction = await this._sequelize.transaction();
     try {
@@ -224,6 +225,11 @@ export class VendorService {
   }
 
   async update(id: number, data: Partial<VendorModel>): Promise<VendorModel> {
+    if (data.category_id !== undefined && data.category_id !== null) {
+      const current = await VendorModel.findByPk(id, { attributes: ['id', 'category_id'] });
+      // Keeping a category staff have since hidden is fine; moving to one is not
+      if (current?.category_id !== Number(data.category_id)) await this.assertCategory(data.category_id);
+    }
     const [affectedCount, [updatedVendor]] = await this.vendorRepository.update(
       id,
       stripVendorProtectedFields(data) as Partial<VendorModel>,
@@ -232,6 +238,16 @@ export class VendorService {
       throw new NotFoundException('VendorModel not found');
     }
     return updatedVendor;
+  }
+
+  /** A business can only pick a category that exists and is shown. */
+  private async assertCategory(categoryId: number | null | undefined): Promise<void> {
+    if (categoryId === undefined || categoryId === null) return;
+    const category = await CategoryModel.findOne({
+      where: { id: Number(categoryId), is_active: true },
+      attributes: ['id'],
+    });
+    if (!category) throw new BadRequestException('Choose one of the listed categories');
   }
 
   /**

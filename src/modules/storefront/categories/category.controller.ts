@@ -1,41 +1,21 @@
-import {
-  Controller,
-  Get,
-  Post,
-  Body,
-  Patch,
-  Param,
-  Delete,
-} from '@nestjs/common';
+import { Controller, Get, Param } from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CategoryService } from './category.service';
-import { ApiTags } from '@nestjs/swagger';
+
 @ApiTags('Storefront - Categories')
 @Controller('categories')
 export class CategoryController {
-  constructor(private readonly categoryService: CategoryService) { }
-
-  // @Post()
-  // create(@Body() createCategoryDto: CreateCategoryDto) {
-  //   return this.categoryService.create(createCategoryDto);
-  // }
+  constructor(private readonly categoryService: CategoryService) {}
 
   @Get()
+  @ApiOperation({ summary: 'Active categories (main ones first) with selling vendor and product counts' })
   findAll() {
     return this.categoryService.findAll();
   }
 
-  @Get(':id')
-  findOne(@Param('id') id: number) {
-    return this.categoryService.findById(id);
+  @Get(':idOrSlug')
+  @ApiOperation({ summary: 'One active category by id or slug, with its parent and subcategories (404 otherwise)' })
+  findOne(@Param('idOrSlug') idOrSlug: string) {
+    return this.categoryService.findOne(String(idOrSlug).slice(0, 100));
   }
-
-  // @Patch(':id')
-  // update(@Param('id') id: string, @Body() updateCategoryDto: UpdateCategoryDto) {
-  //   return this.categoryService.update(id, updateCategoryDto);
-  // }
-
-  // @Delete(':id')
-  // remove(@Param('id') id: string) {
-  //   return this.categoryService.remove(id);
-  // }
 }

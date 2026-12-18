@@ -7,7 +7,7 @@ module.exports = {
         slug: 'electronics',
         description: 'Electronic devices, gadgets, and accessories',
         icon: 'fa-solid fa-laptop',
-        image: '/images/categories/electronics.jpg',
+        image: null, // uploaded by platform staff
         level: 0,
         sort_order: 1,
         is_active: true,
@@ -22,7 +22,7 @@ module.exports = {
         slug: 'fashion-apparel',
         description: 'Clothing, footwear, and fashion accessories',
         icon: 'fa-solid fa-shirt',
-        image: '/images/categories/fashion.jpg',
+        image: null, // uploaded by platform staff
         level: 0,
         sort_order: 2,
         is_active: true,
@@ -37,7 +37,7 @@ module.exports = {
         slug: 'food-beverage',
         description: 'Restaurants, cafes, and food suppliers',
         icon: 'fa-solid fa-utensils',
-        image: '/images/categories/food.jpg',
+        image: null, // uploaded by platform staff
         level: 0,
         sort_order: 3,
         is_active: true,
@@ -52,7 +52,7 @@ module.exports = {
         slug: 'home-living',
         description: 'Furniture, decor, and home essentials',
         icon: 'fa-solid fa-house',
-        image: '/images/categories/home.jpg',
+        image: null, // uploaded by platform staff
         level: 0,
         sort_order: 4,
         is_active: true,
@@ -67,7 +67,7 @@ module.exports = {
         slug: 'health-wellness',
         description: 'Healthcare products, fitness, and wellness services',
         icon: 'fa-solid fa-heartbeat',
-        image: '/images/categories/health.jpg',
+        image: null, // uploaded by platform staff
         level: 0,
         sort_order: 5,
         is_active: true,
@@ -82,7 +82,7 @@ module.exports = {
         slug: 'beauty-personal-care',
         description: 'Cosmetics, skincare, and personal care products',
         icon: 'fa-solid fa-spa',
-        image: '/images/categories/beauty.jpg',
+        image: null, // uploaded by platform staff
         level: 0,
         sort_order: 6,
         is_active: true,
@@ -97,7 +97,7 @@ module.exports = {
         slug: 'automotive',
         description: 'Cars, parts, and automotive services',
         icon: 'fa-solid fa-car',
-        image: '/images/categories/automotive.jpg',
+        image: null, // uploaded by platform staff
         level: 0,
         sort_order: 7,
         is_active: true,
@@ -112,7 +112,7 @@ module.exports = {
         slug: 'services',
         description: 'Professional and business services',
         icon: 'fa-solid fa-briefcase',
-        image: '/images/categories/services.jpg',
+        image: null, // uploaded by platform staff
         level: 0,
         sort_order: 8,
         is_active: true,

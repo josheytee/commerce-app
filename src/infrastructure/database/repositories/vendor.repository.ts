@@ -1,5 +1,6 @@
 // repositories/vendor.repository.ts
 import { Injectable } from '@nestjs/common';
+import { categoryAndChildrenSql } from '../category-scope';
 import { SELLING_VENDOR_STATUS } from '../selling-vendor';
 import { clientVendorScope } from 'src/shared/logging/request-context';
 import { InjectModel } from '@nestjs/sequelize';
@@ -139,9 +140,9 @@ export class VendorRepository extends BaseRepository<VendorModel> {
         void status;
         void userId;
 
-        // Category filter
+        // Category filter: the category and its subcategories
         if (categoryId) {
-            where.category_id = categoryId;
+            where.category_id = { [Op.in]: Sequelize.literal(categoryAndChildrenSql(categoryId)) };
         }
 
         // Verification filter
@@ -204,7 +205,7 @@ export class VendorRepository extends BaseRepository<VendorModel> {
             {
                 model: CategoryModel,
                 as: 'category',
-                attributes: ['id', 'name', 'icon'],
+                attributes: ['id', 'name', 'slug', 'icon'],
             },
             {
                 model: StoreModel,
@@ -390,7 +391,7 @@ export class VendorRepository extends BaseRepository<VendorModel> {
             where: { ...by, status: SELLING_VENDOR_STATUS },
             attributes: PUBLIC_VENDOR_ATTRIBUTES,
             include: [
-                { model: CategoryModel, as: 'category', attributes: ['id', 'name', 'icon'] },
+                { model: CategoryModel, as: 'category', attributes: ['id', 'name', 'slug', 'icon'] },
                 { model: MediaModel, as: 'logo', required: false, attributes: ['id', 'url', 'thumbnail_url', 'alt_text'] },
                 { model: MediaModel, as: 'cover_image', required: false, attributes: ['id', 'url', 'thumbnail_url', 'alt_text'] },
                 {
@@ -450,7 +451,7 @@ export class VendorRepository extends BaseRepository<VendorModel> {
             where: { id },
             attributes: [...PUBLIC_VENDOR_ATTRIBUTES, 'business_phone', 'business_email'],
             include: [
-                { model: CategoryModel, as: 'category', attributes: ['id', 'name', 'icon'] },
+                { model: CategoryModel, as: 'category', attributes: ['id', 'name', 'slug', 'icon'] },
                 { model: MediaModel, as: 'logo', required: false, attributes: ['id', 'url', 'thumbnail_url', 'alt_text'] },
                 { model: MediaModel, as: 'cover_image', required: false, attributes: ['id', 'url', 'thumbnail_url', 'alt_text'] },
             ],
