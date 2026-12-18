@@ -123,7 +123,7 @@ export class CartRepository extends BaseRepository<CartModel> {
                             model: ServiceBookingModel,
                             as: 'service_booking',
                             required: false,
-                            attributes: ['id', 'booking_date', 'start_time', 'end_time', 'status', 'held_until'],
+                            attributes: ['id', 'booking_date', 'start_time', 'end_time', 'status', 'held_until', 'notes'],
                         },
                     ],
                 },

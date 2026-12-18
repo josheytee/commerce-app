@@ -15,6 +15,14 @@ import {
 
 const DEFAULT_CURRENCY = 'NGN';
 
+/** How long a product counts as new after it's published (NEW_PRODUCT_DAYS, default 14). */
+export function isNewProduct(publishedAt: Date | string | null | undefined, now = Date.now()): boolean {
+    if (!publishedAt) return false;
+    const days = Number(process.env.NEW_PRODUCT_DAYS ?? 14);
+    const at = new Date(publishedAt).getTime();
+    return Number.isFinite(at) && at <= now && now - at < (Number.isFinite(days) ? days : 14) * 86_400_000;
+}
+
 export abstract class ProductFormat {
     /**
      * Whether responses may include vendor-only fields (cost price, raw
@@ -43,13 +51,19 @@ export abstract class ProductFormat {
             this.toNumber(product.max_variant_price) ??
             (prices.length ? Math.max(...prices) : 0);
 
-        // Best compare-at across variants (highest MSRP for display)
+        // The previous price of what the shown price buys: the compare-at of
+        // the variant(s) priced at the minimum. (Another variant's compare-at
+        // against the cheapest price would overstate the saving.) List
+        // queries don't load variants and carry it as `card_compare_at`.
         const compareAtCandidates = variants
+            .filter((v) => this.toNumber(v.price) === minPrice)
             .map((v) => this.toNumber(v.compare_at_price))
             .filter((n): n is number => n !== undefined && n > 0);
         const bestCompareAt = compareAtCandidates.length
             ? Math.max(...compareAtCandidates)
-            : undefined;
+            : variants.length === 0
+                ? this.toNumber(product.get?.('card_compare_at'))
+                : undefined;
 
         const hasDiscount = !!bestCompareAt && bestCompareAt > minPrice;
         const discountPercentage = hasDiscount
@@ -65,6 +79,11 @@ export abstract class ProductFormat {
         const galleryImages = media
             .map((m) => m.url)
             .filter((url): url is string => !!url);
+        const secondaryImage =
+            galleryImages.find((url) => url !== featuredImage) ??
+            (product.get?.('card_image_2') as string | null | undefined) ??
+            null;
+        const publishedAt = product.published_at ?? null;
 
         // Ratings
         const averageRating =
@@ -74,7 +93,7 @@ export abstract class ProductFormat {
                 : 0;
 
 
-        const formattedVariants = this.formatVariants(variants);
+        const formattedVariants = this.formatVariants(variants, product.product_type === 'service');
         const stock = this.productStock(product, formattedVariants);
 
         return {
@@ -115,6 +134,9 @@ export abstract class ProductFormat {
             // Media
             featured_image: featuredImage,
             gallery_images: galleryImages,
+            secondary_image: secondaryImage,
+            published_at: publishedAt,
+            is_new: isNewProduct(publishedAt),
             // published_at: product.published_at,
 
             // Relations
@@ -161,6 +183,7 @@ export abstract class ProductFormat {
 
     protected formatVariants(
         variants: ProductVariantModel[] | null | undefined,
+        isService = false,
     ): ProductVariantResponseDto[] {
         if (!variants?.length) return [];
 
@@ -226,6 +249,11 @@ export abstract class ProductFormat {
 
                 status: variant.status,
                 is_default: variant.is_default,
+
+                // Services: how long one booking lasts and how many people
+                // can book the same start time (null for other products)
+                service_duration_minutes: isService ? this.toNumber((variant as any).service_duration_minutes) ?? null : null,
+                service_capacity: isService ? this.toNumber((variant as any).service_capacity) ?? null : null,
 
                 // Attributes
                 attribute_values: this.formatVariantAttributes(variant),
@@ -320,10 +348,15 @@ export abstract class ProductFormat {
 
     private formatStore(store?: StoreModel | null) {
         if (!store?.id) return null;
+        // Where the store is, when loaded: city and state only
+        const address = (store as any).address;
+        const city = address?.city?.name ?? null;
+        const state = address?.state?.name ?? null;
         return {
             id: store.id,
             name: store.name,
             slug: store.slug,
+            ...(address ? { city, state } : {}),
         };
     }
 
@@ -338,10 +371,15 @@ export abstract class ProductFormat {
 
     private formatVendor(vendor?: VendorModel | null) {
         if (!vendor?.id) return null;
+        // No rating: vendor ratings aren't kept up to date by anything yet
+        const logo = (vendor as any).logo;
         return {
             id: vendor.id,
             name: vendor.business_name ?? 'Unknown',
-            rating: this.roundToOneDecimal(this.toNumber(vendor.rating_average) ?? 0),
+            ...(vendor.slug ? { slug: vendor.slug } : {}),
+            ...(logo ? { logo: logo.thumbnail_url || logo.url || null } : {}),
+            // The vendor's line of business, for "from similar stores" (?vendorCategoryId=)
+            ...(vendor.category_id ? { category_id: vendor.category_id } : {}),
             verified: vendor.is_verified ?? false,
         };
     }

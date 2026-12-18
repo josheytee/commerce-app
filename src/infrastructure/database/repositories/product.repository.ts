@@ -15,6 +15,9 @@ import {
     ProductVariantAttributeValueModel,
     AttributeModel,
     AttributeValueModel,
+    AddressModel,
+    CityModel,
+    StateModel,
 } from 'src/infrastructure';
 import { BaseRepository } from './base.repository';
 import { sellingVendorIds } from '../selling-vendor';
@@ -39,6 +42,12 @@ const LIST_CARD_ATTRIBUTES: [any, string][] = [
     [Sequelize.literal(`(SELECT v."id" ${LIVE_VARIANTS} ORDER BY v."is_default" DESC, v."price" ASC, v."id" ASC LIMIT 1)`), 'default_variant_id'],
     [Sequelize.literal(`(SELECT m."url" FROM "media" m WHERE m."entity_type" = 'product' AND m."entity_id" = ${P}
       AND m."type" IN ('product_image', 'product_gallery') ORDER BY m."is_primary" DESC, m."sort_order" ASC, m."id" ASC LIMIT 1)`), 'card_image'],
+    // The previous price of the cheapest variant(s), for a card's sale price
+    [Sequelize.literal(`(SELECT MAX(v."compare_at_price") ${LIVE_VARIANTS} AND v."price" =
+      (SELECT MIN(v2."price") FROM "product_variants" v2 WHERE v2."product_id" = ${P} AND v2."deleted_at" IS NULL))`), 'card_compare_at'],
+    // The next image, which a card shows on hover
+    [Sequelize.literal(`(SELECT m."url" FROM "media" m WHERE m."entity_type" = 'product' AND m."entity_id" = ${P}
+      AND m."type" IN ('product_image', 'product_gallery') ORDER BY m."is_primary" DESC, m."sort_order" ASC, m."id" ASC LIMIT 1 OFFSET 1)`), 'card_image_2'],
 ];
 import {
     MediaEntityTypeEnum,
@@ -231,6 +240,11 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                 { short_description: { [Op.iLike]: `%${conditions.search}%` } },
                 { meta_keywords: { [Op.iLike]: `%${conditions.search}%` } },
             ];
+        }
+
+        // Exactly these products (a customer's wishlist)
+        if (conditions.ids) {
+            where[Op.and] = [...(where[Op.and] ?? []), { id: { [Op.in]: conditions.ids } }];
         }
 
         // Category
@@ -515,40 +529,33 @@ export class ProductRepository extends BaseRepository<ProductModel> {
         id: number,
         options?: { include?: string[] },
     ): Promise<ProductModel | null> {
-        const include = this.buildIncludeClause(
-            options?.include.length
-                ? options.include
-                : ['vendor', 'store', 'section', 'gallery', 'variants'],
-        );
-        return this.productModel.findOne({
-            where: {
-                id,
-                // status: ProductStatusEnum.PUBLISHED,
-                // is_active: true,
-                deletedAt: null,
-            },
-            include,
-        });
+        return this.findDetail({ id }, options?.include);
     }
 
     async findBySlug(
         slug: string,
         options?: { include?: string[] },
     ): Promise<ProductModel | null> {
-        const include = this.buildIncludeClause(
-            options?.include.length
-                ? options.include
-                : ['vendor', 'store', 'section', 'gallery', 'variants'],
-        );
+        return this.findDetail({ slug }, options?.include);
+    }
 
+    /**
+     * One product for its details page. Without an explicit `include` it loads
+     * what a shopper needs: photos in the vendor's order (primary first), the
+     * variants that can be sold or are temporarily out of stock, the vendor's
+     * public face, and where the store is (city and state only).
+     */
+    private findDetail(where: { id?: number; slug?: string }, include?: string[]): Promise<ProductModel | null> {
+        if (include?.length) {
+            return this.productModel.findOne({
+                where: { ...where, deletedAt: null },
+                include: this.buildIncludeClause(include),
+            });
+        }
         return this.productModel.findOne({
-            where: {
-                slug,
-                // status: ProductStatusEnum.PUBLISHED,
-                // is_active: true,
-                deletedAt: null,
-            },
-            include,
+            where: { ...where, deletedAt: null },
+            include: DETAIL_INCLUDES(),
+            order: DETAIL_ORDER,
         });
     }
 
@@ -1266,3 +1273,71 @@ export class ProductRepository extends BaseRepository<ProductModel> {
         });
     }
 }
+
+// ==================== DETAILS PAGE ====================
+
+const DETAIL_INCLUDES = () => [
+    {
+        model: VendorModel,
+        as: 'vendor',
+        attributes: ['id', 'business_name', 'slug', 'is_verified', 'category_id'],
+        include: [{ model: MediaModel, as: 'logo', required: false, attributes: ['id', 'url', 'thumbnail_url'] }],
+    },
+    {
+        model: StoreModel,
+        as: 'store',
+        attributes: ['id', 'name', 'slug'],
+        include: [
+            {
+                model: AddressModel.unscoped(),
+                as: 'address',
+                required: false,
+                attributes: ['id'],
+                include: [
+                    { model: CityModel, as: 'city', required: false, attributes: ['id', 'name'] },
+                    { model: StateModel, as: 'state', required: false, attributes: ['id', 'name'] },
+                ],
+            },
+        ],
+    },
+    { model: SectionModel, as: 'section', attributes: ['id', 'name', 'slug'] },
+    {
+        model: MediaModel,
+        as: 'gallery_images',
+        required: false,
+        where: {
+            entity_type: MediaEntityTypeEnum.PRODUCT,
+            type: [MediaTypeEnum.PRODUCT_IMAGE, MediaTypeEnum.PRODUCT_GALLERY],
+        },
+        attributes: ['id', 'url', 'thumbnail_url', 'caption', 'is_primary', 'sort_order'],
+    },
+    {
+        model: ProductVariantModel,
+        as: 'variants',
+        required: false,
+        // Inactive and discontinued options aren't for sale; out of stock ones
+        // are still shown, as unavailable.
+        where: { status: [VariantStatusEnum.ACTIVE, VariantStatusEnum.OUT_OF_STOCK] },
+        include: [
+            { model: InventoryModel, attributes: ['stock_quantity', 'reserved_quantity', 'stock_status'] },
+            {
+                model: ProductVariantAttributeValueModel,
+                as: 'attribute_values',
+                include: [
+                    { model: AttributeModel, as: 'attribute' },
+                    { model: AttributeValueModel, as: 'attribute_value' },
+                ],
+            },
+            { model: MediaModel, as: 'gallery' },
+        ],
+    },
+];
+
+const DETAIL_ORDER: any[] = [
+    [{ model: MediaModel, as: 'gallery_images' }, 'is_primary', 'DESC'],
+    [{ model: MediaModel, as: 'gallery_images' }, 'sort_order', 'ASC'],
+    [{ model: MediaModel, as: 'gallery_images' }, 'id', 'ASC'],
+    [{ model: ProductVariantModel, as: 'variants' }, 'id', 'ASC'],
+    [{ model: ProductVariantModel, as: 'variants' }, { model: ProductVariantAttributeValueModel, as: 'attribute_values' }, { model: AttributeModel, as: 'attribute' }, 'sort_order', 'ASC'],
+    [{ model: ProductVariantModel, as: 'variants' }, { model: ProductVariantAttributeValueModel, as: 'attribute_values' }, { model: AttributeValueModel, as: 'attribute_value' }, 'sort_order', 'ASC'],
+];

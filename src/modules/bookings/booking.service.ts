@@ -76,6 +76,12 @@ export class BookingService {
     return {
       store_id: storeId,
       cancel_cutoff_hours: store.booking_cancel_cutoff_hours,
+      // The rules slots follow, so a calendar shows only days that can have times
+      booking_window: {
+        max_days_ahead: maxDaysAhead(),
+        min_notice_minutes: minNoticeMinutes(),
+        hold_minutes: bookingHoldMinutes(),
+      },
       hours: hours.map((h) => ({ weekday: h.weekday, opens_at: h.opens_at.slice(0, 5), closes_at: h.closes_at.slice(0, 5) })),
       closures: closures.map((c) => ({ date: c.date, reason: c.reason })),
     };
@@ -167,7 +173,15 @@ export class BookingService {
    * serialised with an advisory lock, so two customers cannot both take the
    * last place.
    */
-  async hold(customerId: number, storeId: number, variantId: number, date: string, startTime: string, t: Transaction) {
+  async hold(
+    customerId: number,
+    storeId: number,
+    variantId: number,
+    date: string,
+    startTime: string,
+    t: Transaction,
+    note?: string,
+  ) {
     const { variant, duration, capacity } = await this.bookableService(storeId, variantId, t);
     await this.sequelize.query('SELECT pg_advisory_xact_lock(:a, :b)', {
       replacements: { a: variant.id, b: Number(date.replace(/-/g, '')) },
@@ -189,6 +203,8 @@ export class BookingService {
         end_time: toClock(slot[1]),
         status: BookingStatusEnum.HELD,
         held_until: new Date(Date.now() + bookingHoldMinutes() * 60_000),
+        // The customer's note for the provider
+        notes: note?.trim() || null,
       } as any,
       { transaction: t },
     );

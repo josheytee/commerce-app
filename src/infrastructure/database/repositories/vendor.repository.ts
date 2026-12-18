@@ -5,8 +5,12 @@ import { clientVendorScope } from 'src/shared/logging/request-context';
 import { InjectModel } from '@nestjs/sequelize';
 import { BaseRepository } from 'src/infrastructure/database/repositories/base.repository';
 import {
+    AddressModel,
     CategoryModel,
+    CityModel,
     MediaModel,
+    SectionModel,
+    StateModel,
     StoreModel,
     UserModel,
     VendorModel,
@@ -41,6 +45,20 @@ export const PUBLIC_VENDOR_ATTRIBUTES = [
     'category_id',
     'created_at',
 ];
+
+/**
+ * How many products a section shows on the storefront: the vendor's own,
+ * published, active and not deleted — what GET /products?vendorId=&categoryId=
+ * lists for a selling vendor.
+ */
+const PUBLISHED_IN_SECTION_SQL = `(
+    SELECT COUNT(*)::int FROM "products" AS "p"
+    WHERE "p"."section_id" = "stores->sections"."id"
+      AND "p"."vendor_id" = "stores"."vendor_id"
+      AND "p"."status" = 'published'
+      AND "p"."is_active" = true
+      AND "p"."deleted_at" IS NULL
+)`;
 
 @Injectable()
 export class VendorRepository extends BaseRepository<VendorModel> {
@@ -375,7 +393,45 @@ export class VendorRepository extends BaseRepository<VendorModel> {
                 { model: CategoryModel, as: 'category', attributes: ['id', 'name', 'icon'] },
                 { model: MediaModel, as: 'logo', required: false, attributes: ['id', 'url', 'thumbnail_url', 'alt_text'] },
                 { model: MediaModel, as: 'cover_image', required: false, attributes: ['id', 'url', 'thumbnail_url', 'alt_text'] },
-                { model: StoreModel, as: 'stores', required: false, attributes: ['id', 'name', 'slug', 'description', 'status', 'is_verified'] },
+                {
+                    model: StoreModel,
+                    as: 'stores',
+                    required: false,
+                    attributes: ['id', 'name', 'slug', 'description', 'status', 'is_verified'],
+                    include: [
+                        // Where the store is: its city and state, never the street address
+                        {
+                            model: AddressModel.unscoped(),
+                            as: 'address',
+                            required: false,
+                            attributes: ['id'],
+                            include: [
+                                { model: CityModel, as: 'city', required: false, attributes: ['id', 'name'] },
+                                { model: StateModel, as: 'state', required: false, attributes: ['id', 'name'] },
+                            ],
+                        },
+                        // What the store sells, so a storefront can filter by it (?categoryId=)
+                        {
+                            model: SectionModel,
+                            as: 'sections',
+                            required: false,
+                            where: { is_active: true },
+                            attributes: [
+                                'id',
+                                'name',
+                                'slug',
+                                'parent_id',
+                                'sort_order',
+                                [Sequelize.literal(PUBLISHED_IN_SECTION_SQL), 'product_count'],
+                            ],
+                        },
+                    ],
+                },
+            ],
+            order: [
+                [{ model: StoreModel, as: 'stores' }, 'id', 'ASC'],
+                [{ model: StoreModel, as: 'stores' }, { model: SectionModel, as: 'sections' }, 'sort_order', 'ASC'],
+                [{ model: StoreModel, as: 'stores' }, { model: SectionModel, as: 'sections' }, 'name', 'ASC'],
             ],
         });
         // A vendor-scoped client key sees only its own vendor.

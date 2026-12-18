@@ -67,7 +67,7 @@ export class OrderRepository extends BaseRepository<OrderModel> {
                     {
                         model: ServiceBookingModel,
                         as: 'service_booking',
-                        attributes: ['id', 'booking_date', 'start_time', 'end_time', 'status', 'checked_in_at', 'cancelled_at', 'cancel_reason'],
+                        attributes: ['id', 'booking_date', 'start_time', 'end_time', 'status', 'checked_in_at', 'cancelled_at', 'cancel_reason', 'notes'],
                     },
                 ],
             },
