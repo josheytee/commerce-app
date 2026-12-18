@@ -147,6 +147,15 @@ export class VendorService {
     return vendor;
   }
 
+  /** The business for its own members (any status, with contact details). */
+  async getMemberProfile(id: number): Promise<VendorModel> {
+    const vendor = await this.vendorRepository.findMemberProfile(id);
+    if (!vendor) {
+      throw new NotFoundException('Vendor not found');
+    }
+    return vendor;
+  }
+
   async getVendorBySlug(slug: string): Promise<VendorModel> {
     const vendor = await this.vendorRepository.findPublicProfileBySlug(slug);
     if (!vendor) {

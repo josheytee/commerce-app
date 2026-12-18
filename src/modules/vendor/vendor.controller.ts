@@ -81,6 +81,17 @@ export class VendorController {
     return this.vendorService.getVendorBySlug(slug);
   }
 
+  /**
+   * The business as its members see it, whatever its status. GET with no
+   * @Permissions: any member may read it; non-members get 404 (PermissionsGuard).
+   */
+  @Get(':id/profile')
+  @ApiOperation({ summary: "Your business's own profile, including while it awaits approval" })
+  @ApiSuccessResponse(VendorModel)
+  findOwnProfile(@Param('id') id: number): Promise<VendorModel> {
+    return this.vendorService.getMemberProfile(id);
+  }
+
   @Get(':id')
   @Public()
   @ApiSuccessResponse(VendorModel)

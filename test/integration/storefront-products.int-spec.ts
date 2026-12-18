@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import * as request from 'supertest';
 import { OrderService } from 'src/modules/vendor/orders/order.service';
 import { startTestApp, TestApp } from './app';
-import { login, makeCustomer, makeProduct, makeService } from './fixtures';
+import { login, makeCustomer, makeMember, makeProduct, makeService } from './fixtures';
 
 /**
  * What a storefront needs to sell from a product list or page: stock by the
@@ -154,5 +154,34 @@ describe('storefront products', () => {
 
     await shop.vendor.update({ status: 'suspended' }, { validate: false });
     expect((await http().get(`/api/v1/vendors/slug/${shop.vendor.slug}`)).status).toBe(404);
+  });
+
+  it("lets a business's members read its own profile while it awaits approval", async () => {
+    const shop = await makeProduct(t.sequelize);
+    await shop.vendor.update({ status: 'pending', business_email: 'hello@shop.example.test' }, { validate: false });
+    const own = `/api/v1/vendors/${shop.vendor.id}/profile`;
+
+    // The public profile hides a business that isn't selling
+    expect((await http().get(`/api/v1/vendors/${shop.vendor.id}`)).status).toBe(404);
+
+    // Its owner sees it, with the contact details the settings form edits
+    const owner = await http().get(own).set('Authorization', `Bearer ${await login(t.app, shop.owner.email)}`);
+    expect(owner.status).toBe(200);
+    expect(owner.body.data).toMatchObject({
+      id: shop.vendor.id,
+      status: 'pending',
+      business_phone: '+2348000000001',
+      business_email: 'hello@shop.example.test',
+    });
+    expect(owner.body.data.user_id).toBeUndefined();
+
+    // So does staff with no particular permission (reads need none)
+    const staff = await makeMember(t.sequelize, shop.vendor.id, []);
+    expect((await http().get(own).set('Authorization', `Bearer ${await login(t.app, staff.email)}`)).status).toBe(200);
+
+    // Anyone else gets 404, and signed-out callers 401
+    const stranger = await makeCustomer(t.sequelize);
+    expect((await http().get(own).set('Authorization', `Bearer ${await login(t.app, stranger.user.email)}`)).status).toBe(404);
+    expect((await http().get(own)).status).toBe(401);
   });
 });

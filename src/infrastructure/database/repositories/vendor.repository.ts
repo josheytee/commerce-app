@@ -383,6 +383,24 @@ export class VendorRepository extends BaseRepository<VendorModel> {
         return vendor;
     }
 
+    /**
+     * The business as its own members see it: any status (a new business is
+     * 'pending' until approved, and the public profile hides it), plus the
+     * contact details its settings form edits. Still no owner or staff
+     * accounts, orders, tax or KYC documents. Callers check membership.
+     */
+    async findMemberProfile(id: number): Promise<VendorModel | null> {
+        return this.vendorModel.findOne({
+            where: { id },
+            attributes: [...PUBLIC_VENDOR_ATTRIBUTES, 'business_phone', 'business_email'],
+            include: [
+                { model: CategoryModel, as: 'category', attributes: ['id', 'name', 'icon'] },
+                { model: MediaModel, as: 'logo', required: false, attributes: ['id', 'url', 'thumbnail_url', 'alt_text'] },
+                { model: MediaModel, as: 'cover_image', required: false, attributes: ['id', 'url', 'thumbnail_url', 'alt_text'] },
+            ],
+        });
+    }
+
     async addVendorLogo(vendorId: number, imageUrl: string): Promise<MediaModel> {
         return this.mediaRepository.createVendorImage(vendorId, imageUrl);
     }
