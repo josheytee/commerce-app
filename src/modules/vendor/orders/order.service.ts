@@ -1905,6 +1905,11 @@ export class OrderService {
         lock: t.LOCK.UPDATE,
       });
       if (!order) throw new NotFoundException(`Order ${orderId} not found`);
+      // "Ready for pickup" means the customer collects it. A delivery order
+      // would be stranded there (no rider, no way out for delivery).
+      if (order.fulfillment_mode === 'delivery') {
+        throw new BadRequestException('This order is delivered: mark it packed for the rider instead');
+      }
       assertTransition(order.status, OrderStatusEnum.READY_FOR_PICKUP, order.fulfillment_mode);
       await order.update(
         { status: OrderStatusEnum.READY_FOR_PICKUP },

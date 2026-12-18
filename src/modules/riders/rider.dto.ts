@@ -61,3 +61,10 @@ export class DeliveryQueueDto {
   @IsIn(['requested', 'unassigned', 'active'])
   state?: 'requested' | 'unassigned' | 'active';
 }
+
+export class VendorDeliveryQueueDto {
+  @ApiPropertyOptional({ enum: ['to_dispatch', 'awaiting_pickup', 'out_for_delivery'], default: 'to_dispatch' })
+  @IsOptional()
+  @IsIn(['to_dispatch', 'awaiting_pickup', 'out_for_delivery'])
+  state?: 'to_dispatch' | 'awaiting_pickup' | 'out_for_delivery';
+}

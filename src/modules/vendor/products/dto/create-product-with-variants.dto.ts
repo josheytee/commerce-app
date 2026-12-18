@@ -104,12 +104,13 @@ export class CreateProductWithVariantsDto {
   status?: ProductStatusEnum;
 
   @ApiPropertyOptional({
-    enum: ['service', 'digital'],
-    description: 'Set for bookable services or digital goods; otherwise simple/variable follows the variant count',
+    enum: ['physical', 'service', 'digital'],
+    description:
+      'service (bookable), digital, or physical goods. Physical goods are stored as simple/variable by their variant count (sending simple or variable means physical too).',
   })
   @IsOptional()
-  @IsIn([ProductTypeEnum.SERVICE, ProductTypeEnum.DIGITAL])
-  product_type?: ProductTypeEnum.SERVICE | ProductTypeEnum.DIGITAL;
+  @IsIn(['physical', ProductTypeEnum.SERVICE, ProductTypeEnum.DIGITAL, ProductTypeEnum.SIMPLE, ProductTypeEnum.VARIABLE])
+  product_type?: 'physical' | ProductTypeEnum;
 
   @ApiPropertyOptional()
   @IsOptional()

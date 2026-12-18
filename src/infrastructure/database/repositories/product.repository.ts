@@ -1158,6 +1158,12 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                     attributes: ['id', 'name', 'description', 'slug'],
                 },
                 {
+                    model: SectionModel,
+                    as: 'section',
+                    attributes: ['id', 'name'],
+                    required: false,
+                },
+                {
                     model: ProductVariantModel,
                     as: 'variants',
                     include: [

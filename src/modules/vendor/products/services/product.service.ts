@@ -137,14 +137,7 @@ export class ProductService extends ProductFormat {
         {
           ...productData,
           vendor_id: vendorId,
-          // Services and digital goods keep their type; otherwise the variant count decides.
-          product_type:
-            productData.product_type === ProductTypeEnum.SERVICE ||
-            productData.product_type === ProductTypeEnum.DIGITAL
-              ? productData.product_type
-              : variants?.length && variants.length > 1
-                ? ProductTypeEnum.VARIABLE
-                : ProductTypeEnum.SIMPLE,
+          product_type: resolveProductType(productData.product_type, variants?.length ?? 1),
           status: productData.status ?? ProductStatusEnum.DRAFT,
         },
         t,
@@ -178,7 +171,7 @@ export class ProductService extends ProductFormat {
 
       const created = await this.variantRepo.createWithTransaction(
         {
-          ...variantData,
+          ...serviceFieldsFor(product.product_type, variantData),
           product_id: product.id,
           store_id: product.store_id,
           vendor_id: product.vendor_id,
@@ -382,11 +375,17 @@ export class ProductService extends ProductFormat {
     const { variants, ...productData } = data;
     const product = await this.findOneByVendor(vendorId, id);
 
-    const patch = this.compact(productData);
+    const patch: Record<string, unknown> = this.compact(productData);
+    if (productData.product_type !== undefined) {
+      // Physical goods are simple or variable by how many variants they end up with
+      const count = variants?.length ?? (await this.variantRepo.findByProductId(product.id)).length;
+      patch.product_type = resolveProductType(productData.product_type, count);
+    }
 
     return this.sequelize.transaction(async (t) => {
       if (Object.keys(patch).length) {
         await this.productRepo.updateWithTransaction(product.id, patch, t);
+        if (patch.product_type) product.product_type = patch.product_type as ProductTypeEnum;
       }
       if (variants?.length) {
         await this.syncVariants(product, variants, vendorId, t);
@@ -431,7 +430,7 @@ export class ProductService extends ProductFormat {
       if (id && existingById.has(id)) {
         finalKeptIds.add(id);
 
-        const variantPatch = this.compact(variantData);
+        const variantPatch = this.compact(serviceFieldsFor(product.product_type, variantData));
         if (Object.keys(variantPatch).length) {
           await this.variantRepo.updateWithTransaction(id, variantPatch, t);
         }
@@ -453,7 +452,7 @@ export class ProductService extends ProductFormat {
       } else {
         const created = await this.variantRepo.createWithTransaction(
           {
-            ...variantData,
+            ...serviceFieldsFor(product.product_type, variantData),
             product_id: product.id,
             store_id: product.store_id,
             vendor_id: product.vendor_id,
@@ -786,4 +785,17 @@ export class ProductService extends ProductFormat {
     }
     return out;
   }
+}
+
+/** service and digital stay as sent; anything else is physical goods: variable with several variants, else simple. */
+export function resolveProductType(requested: string | undefined | null, variantCount: number): ProductTypeEnum {
+  if (requested === ProductTypeEnum.SERVICE || requested === ProductTypeEnum.DIGITAL) return requested;
+  return variantCount > 1 ? ProductTypeEnum.VARIABLE : ProductTypeEnum.SIMPLE;
+}
+
+/** Booking length and capacity belong to services; other products never store them. */
+export function serviceFieldsFor<T extends Record<string, unknown>>(type: string, data: T): T {
+  if (type === ProductTypeEnum.SERVICE) return data;
+  const { service_duration_minutes: _d, service_capacity: _c, ...rest } = data as any;
+  return rest as T;
 }

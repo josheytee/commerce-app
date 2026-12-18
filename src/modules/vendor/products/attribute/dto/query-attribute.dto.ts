@@ -23,4 +23,11 @@ export class QueryAttributeDto {
     @IsInt()
     @Min(1)
     limit?: number = 50;
+
+    /** Platform attributes plus this vendor's own (others' private ones are left out). */
+    @IsOptional()
+    @Type(() => Number)
+    @IsInt()
+    @Min(1)
+    vendor_id?: number;
 }
