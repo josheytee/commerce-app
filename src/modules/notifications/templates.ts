@@ -179,6 +179,19 @@ export const TEMPLATES: Record<string, Template> = {
       `Open your rider app for the pickup and delivery details.`,
     ]),
 
+  'rider.ready': (d) =>
+    email(`Ready for collection: ${d.order_reference}`, [
+      hello(d.name),
+      `Order ${d.order_reference} is packed and waiting for you at ${d.store_name || 'the store'}.`,
+      `The store gives you a pickup code at the counter; enter it in your rider screen when you collect.`,
+    ]),
+
+  'rider.unassigned': (d) =>
+    email(`Delivery removed: ${d.order_reference}`, [
+      hello(d.name),
+      `Order ${d.order_reference} from ${d.store_name || 'the store'} is no longer yours to deliver. You don't need to collect it.`,
+    ]),
+
   'auth.password_reset': (d) =>
     email(
       'Reset your password',

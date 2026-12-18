@@ -54,6 +54,7 @@ describe('vendor ledger', () => {
     process.env.PAYOUT_HOLD_DAYS = '0';
     try {
       const { shop, order, orders } = await paidOrder(t, { price: 5000 });
+      await order.update({ fulfillment_mode: 'pickup' }); // the customer collects it
       await orders.markReadyForPickup(order.id);
       await orders.completeOrder(order.id, { by: 'customer', actorId: null });
       await order.reload();

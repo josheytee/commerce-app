@@ -117,6 +117,8 @@ describe('handover codes', () => {
 
   it('pickup orders are completed with the code', async () => {
     const p = await paidOrder(t);
+    // The customer collects it (a delivery order goes to a rider instead)
+    await m().OrderModel.update({ fulfillment_mode: 'pickup' }, { where: { id: p.order.id } });
     await p.orders.markReadyForPickup(p.order.id);
     const code = await codeFor(p.buyer.user.email);
     const token = await login(t.app, p.shop.owner.email);

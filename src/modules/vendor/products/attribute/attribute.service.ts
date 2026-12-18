@@ -106,6 +106,9 @@ export class AttributeService {
     if (typeof query.is_active === 'boolean') {
       where.is_active = query.is_active;
     }
+    if (query.vendor_id) {
+      where[Op.and] = [{ [Op.or]: [{ vendor_id: null }, { vendor_id: query.vendor_id }] }];
+    }
 
     const page = query.page ?? 1;
     const limit = query.limit ?? 50;

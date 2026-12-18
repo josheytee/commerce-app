@@ -5,6 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { randomInt, timingSafeEqual } from 'crypto';
 import { Op, Transaction } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 import {
@@ -24,6 +25,13 @@ import { OrderStatusEnum, RiderStatusEnum } from 'src/shared';
 const ASSIGNABLE = [OrderStatusEnum.CONFIRMED, OrderStatusEnum.PROCESSING];
 /** Orders on a rider's list. */
 const ACTIVE = [...ASSIGNABLE, OrderStatusEnum.OUT_FOR_DELIVERY];
+/** Wrong pickup codes before the rider must ask the store to confirm instead. */
+const MAX_PICKUP_ATTEMPTS = 5;
+
+/** A vendor's delivery board, in the order the work happens. */
+export type VendorDeliveryState = 'to_dispatch' | 'awaiting_pickup' | 'out_for_delivery';
+
+const pickupCode = () => String(randomInt(0, 1_000_000)).padStart(6, '0');
 
 export interface NewRider {
   email: string;
@@ -119,10 +127,19 @@ export class RiderService {
         ('admin' in by ? rider.vendor_id === null || rider.vendor_id === order.vendor_id : rider.vendor_id === by.vendorId);
       if (!allowed) throw new NotFoundException('Rider not found');
 
+      const previous = shipment.rider_id;
       await shipment.update(
-        { rider_id: rider!.id, rider_assigned_at: new Date(), rider_requested_at: null },
+        {
+          rider_id: rider!.id,
+          rider_assigned_at: new Date(),
+          rider_requested_at: null,
+          // A new rider gets a new code; the old one stops working.
+          pickup_code: pickupCode(),
+          pickup_code_attempts: 0,
+        },
         { transaction: t },
       );
+      if (previous && previous !== rider!.id) await this.tellRiderRemoved(previous, order, t);
       await this.audit(by.userId, 'delivery.assign', rider!, t, { order_id: order.id });
       await this.notify.toUser(
         rider!.user_id,
@@ -146,7 +163,12 @@ export class RiderService {
         throw new BadRequestException('The rider already has the order');
       }
       if (!shipment.rider_id) return;
-      await shipment.update({ rider_id: null, rider_assigned_at: null }, { transaction: t });
+      const previous = shipment.rider_id;
+      await shipment.update(
+        { rider_id: null, rider_assigned_at: null, pickup_code: null, pickup_code_attempts: 0 },
+        { transaction: t },
+      );
+      await this.tellRiderRemoved(previous, order, t);
       await AuditLogModel.create(
         { user_id: by.userId, action: 'delivery.unassign', entity: 'order', entity_id: order.id } as any,
         { transaction: t },
@@ -166,6 +188,85 @@ export class RiderService {
       await shipment.update({ rider_requested_at: shipment.rider_requested_at ?? new Date() }, { transaction: t });
     });
     return this.deliveryView(orderId);
+  }
+
+  /**
+   * The vendor has packed the order: it waits at the counter for the rider.
+   * A confirmed order starts processing; the assigned rider (if any) is told.
+   */
+  async markReady(orderId: number, vendorId: number, userId: number) {
+    let riderUserId: number | null = null;
+    let reference = '';
+    let storeName: string | undefined;
+    let startProcessing = false;
+    await this.sequelize.transaction(async (t) => {
+      const { order, shipment } = await this.lockDelivery(orderId, { vendorId, userId }, t);
+      if (!ASSIGNABLE.includes(order.status as OrderStatusEnum)) {
+        throw new BadRequestException('This order has already left the store');
+      }
+      if (shipment.ready_at) return;
+      await shipment.update({ ready_at: new Date() }, { transaction: t });
+      await AuditLogModel.create(
+        { user_id: userId, action: 'delivery.ready', entity: 'order', entity_id: order.id } as any,
+        { transaction: t },
+      );
+      startProcessing = order.status === OrderStatusEnum.CONFIRMED;
+      reference = order.order_reference;
+      storeName = order.store_snapshot?.name;
+      if (shipment.rider_id) {
+        riderUserId = (await RiderModel.findByPk(shipment.rider_id, { transaction: t }))?.user_id ?? null;
+      }
+    });
+    if (startProcessing) await this.orders.fulfillOrder(orderId);
+    if (riderUserId) {
+      await this.notify.toUser(
+        riderUserId,
+        'rider.ready',
+        { order_reference: reference, store_name: storeName },
+        undefined,
+        `rider.ready:order:${orderId}:rider:${riderUserId}`,
+      );
+    }
+    return this.deliveryView(orderId);
+  }
+
+  /** The vendor handed the parcel to the assigned rider at the counter. */
+  async handedToRider(orderId: number, vendorId: number, userId: number) {
+    const shipment = await ShipmentModel.findOne({
+      where: { order_id: orderId },
+      include: [{ model: OrderModel, attributes: ['id', 'vendor_id', 'fulfillment_mode'] }],
+    });
+    const order: any = (shipment as any)?.order;
+    if (!shipment || !order || order.vendor_id !== vendorId || order.fulfillment_mode !== 'delivery') {
+      throw new NotFoundException('Order not found');
+    }
+    if (!shipment.rider_id) throw new BadRequestException('Assign a rider first');
+    const rider = await RiderModel.findByPk(shipment.rider_id);
+    await this.recordPickup(rider!, orderId, 'vendor');
+    await AuditLogModel.create({ user_id: userId, action: 'delivery.handed_over', entity: 'order', entity_id: orderId } as any);
+    return this.deliveryView(orderId);
+  }
+
+  /** The vendor's delivery board: orders to dispatch, waiting for the rider, or on the road. */
+  async vendorQueue(vendorId: number, state: VendorDeliveryState) {
+    const where: Record<string, unknown> = {};
+    let statuses: OrderStatusEnum[] = ASSIGNABLE;
+    if (state === 'to_dispatch') where.rider_id = null;
+    if (state === 'awaiting_pickup') where.rider_id = { [Op.ne]: null };
+    if (state === 'out_for_delivery') statuses = [OrderStatusEnum.OUT_FOR_DELIVERY];
+    const shipments = await ShipmentModel.findAll({
+      where,
+      include: [
+        {
+          model: OrderModel,
+          where: { vendor_id: vendorId, status: statuses, fulfillment_mode: 'delivery' },
+          attributes: ['id'],
+        },
+      ],
+      order: [['id', 'ASC']],
+      limit: 200,
+    });
+    return Promise.all(shipments.map((s) => this.deliveryView(s.order_id)));
   }
 
   /** Admin queue: delivery orders waiting for a platform rider, or in progress. */
@@ -225,10 +326,44 @@ export class RiderService {
     return Promise.all(shipments.map((s) => this.riderView(s.order_id)));
   }
 
-  /** The rider has the parcel: the order goes out for delivery and the customer gets the code. */
-  async pickup(userId: number, orderId: number) {
+  /**
+   * The rider has the parcel, proved by the code the store gave them at the
+   * counter. The order goes out for delivery and the customer gets their code.
+   */
+  async pickup(userId: number, orderId: number, code: string) {
     const rider = await this.me(userId);
+    await this.checkPickupCode(rider, orderId, code);
+    await this.recordPickup(rider, orderId, 'rider');
+    return this.riderView(orderId);
+  }
+
+  private async checkPickupCode(rider: RiderModel, orderId: number, code: string) {
+    // Count the attempt in its own transaction, so a wrong code still counts.
+    const ok = await this.sequelize.transaction(async (t) => {
+      const shipment = await ShipmentModel.findOne({
+        where: { order_id: orderId, rider_id: rider.id },
+        transaction: t,
+        lock: t.LOCK.UPDATE,
+      });
+      if (!shipment) throw new NotFoundException('Delivery not found');
+      if (shipment.picked_up_at) throw new BadRequestException('This order is already picked up');
+      if (!shipment.pickup_code) throw new BadRequestException('Ask the store for the pickup code');
+      if (shipment.pickup_code_attempts >= MAX_PICKUP_ATTEMPTS) {
+        throw new ForbiddenException('Too many wrong codes. Ask the store to confirm the handover in Shop Admin.');
+      }
+      const match =
+        code.length === shipment.pickup_code.length &&
+        timingSafeEqual(Buffer.from(code), Buffer.from(shipment.pickup_code));
+      if (!match) await shipment.increment('pickup_code_attempts', { transaction: t });
+      return match;
+    });
+    if (!ok) throw new BadRequestException('That pickup code is not right');
+  }
+
+  /** Out for delivery with this rider; recorded by the rider (code) or the vendor (handover). */
+  private async recordPickup(rider: RiderModel, orderId: number, by: 'rider' | 'vendor') {
     const shipment = await this.assignedShipment(rider, orderId);
+    if (shipment.picked_up_at) throw new BadRequestException('This order is already picked up');
     const order = await this.orders.findOrderById(orderId);
     if (order.status === OrderStatusEnum.CONFIRMED) await this.orders.fulfillOrder(orderId);
     else if (order.status !== OrderStatusEnum.PROCESSING) {
@@ -236,9 +371,20 @@ export class RiderService {
     }
     const carrier = rider.vendor_id === null ? 'Ojalanta rider' : `${order.store_snapshot?.name ?? 'Store'} rider`;
     await this.orders.shipOrder(orderId, `RIDER-${rider.id}-${orderId}`, carrier, rider.id);
-    await shipment.update({ picked_up_at: new Date() });
+    await shipment.update({ picked_up_at: new Date(), picked_up_by: by, pickup_code: null });
     await rider.update({ status: RiderStatusEnum.BUSY });
-    return this.riderView(orderId);
+  }
+
+  private async tellRiderRemoved(riderId: number, order: OrderModel, t: Transaction) {
+    const rider = await RiderModel.findByPk(riderId, { transaction: t });
+    if (!rider) return;
+    await this.notify.toUser(
+      rider.user_id,
+      'rider.unassigned',
+      { order_reference: order.order_reference, store_name: order.store_snapshot?.name },
+      t,
+      `rider.unassigned:order:${order.id}:rider:${rider.id}:${Date.now()}`,
+    );
   }
 
   /** Delivered, with the code the customer gives the rider. */
@@ -263,7 +409,7 @@ export class RiderService {
       include: [{ model: RiderModel }],
     });
     const order = await OrderModel.findByPk(orderId, {
-      attributes: ['id', 'order_reference', 'status', 'vendor_id', 'store_snapshot', 'shipping_address_snapshot'],
+      attributes: ['id', 'order_reference', 'status', 'vendor_id', 'store_snapshot', 'shipping_address_snapshot', 'created_at'],
     });
     return {
       order_id: orderId,
@@ -276,6 +422,11 @@ export class RiderService {
       rider_requested_at: shipment?.rider_requested_at ?? null,
       rider_assigned_at: shipment?.rider_assigned_at ?? null,
       picked_up_at: shipment?.picked_up_at ?? null,
+      picked_up_by: shipment?.picked_up_by ?? null,
+      ready_at: shipment?.ready_at ?? null,
+      /** Read to the rider at the counter. Vendors and admins only; never in the rider's view. */
+      pickup_code: shipment?.picked_up_at ? null : (shipment?.pickup_code ?? null),
+      placed_at: (order as any)?.created_at ?? null,
     };
   }
 
@@ -293,6 +444,7 @@ export class RiderService {
     if (!order) throw new NotFoundException('Order not found');
     const a = order.shipping_address_snapshot;
     const store: any = order.store;
+    const shipment = await ShipmentModel.findOne({ where: { order_id: orderId }, attributes: ['ready_at', 'picked_up_at'] });
     return {
       order_id: order.id,
       order_reference: order.order_reference,
@@ -311,7 +463,13 @@ export class RiderService {
         lat: a?.lat ?? null,
         lng: a?.lng ?? null,
       },
-      handover: order.status === OrderStatusEnum.OUT_FOR_DELIVERY ? "Ask the customer for their 6-digit code" : null,
+      /** Packed and waiting at the store */
+      ready: !!shipment?.ready_at,
+      picked_up_at: shipment?.picked_up_at ?? null,
+      handover:
+        order.status === OrderStatusEnum.OUT_FOR_DELIVERY
+          ? 'Ask the customer for their 6-digit code'
+          : 'At the store, ask for the pickup code and enter it here',
     };
   }
 

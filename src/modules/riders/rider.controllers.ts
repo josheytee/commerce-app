@@ -13,6 +13,7 @@ import {
   RiderActiveDto,
   RiderLocationDto,
   RiderStatusDto,
+  VendorDeliveryQueueDto,
 } from './rider.dto';
 import { RiderService } from './rider.service';
 
@@ -44,6 +45,29 @@ export class VendorRidersController {
     @Req() req: any,
   ) {
     return this.riders.setActive(riderId, vendorId, dto.is_active, req.user.id);
+  }
+
+  @Get('deliveries')
+  @Permissions('order:view')
+  @ApiOperation({ summary: 'Delivery board: to dispatch (no rider), awaiting pickup (rider assigned), out for delivery' })
+  board(@Param('vendorId', ParseIntPipe) vendorId: number, @Query() q: VendorDeliveryQueueDto) {
+    return this.riders.vendorQueue(vendorId, q.state ?? 'to_dispatch');
+  }
+
+  @Post('orders/:orderId/ready-for-rider')
+  @HttpCode(HttpStatus.OK)
+  @Permissions('order:update')
+  @ApiOperation({ summary: 'Packed: the order waits at the counter for the rider' })
+  ready(@Param('vendorId', ParseIntPipe) vendorId: number, @Param('orderId', ParseIntPipe) orderId: number, @Req() req: any) {
+    return this.riders.markReady(orderId, vendorId, req.user.id);
+  }
+
+  @Post('orders/:orderId/handed-to-rider')
+  @HttpCode(HttpStatus.OK)
+  @Permissions('order:update')
+  @ApiOperation({ summary: 'You handed the parcel to the assigned rider: it goes out for delivery' })
+  handedOver(@Param('vendorId', ParseIntPipe) vendorId: number, @Param('orderId', ParseIntPipe) orderId: number, @Req() req: any) {
+    return this.riders.handedToRider(orderId, vendorId, req.user.id);
   }
 
   @Get('orders/:orderId/delivery')
@@ -153,9 +177,9 @@ export class RiderAppController {
 
   @Post('deliveries/:orderId/pickup')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'You have the parcel: the order goes out for delivery and the customer gets their code' })
-  pickup(@Param('orderId', ParseIntPipe) orderId: number, @Req() req: any) {
-    return this.riders.pickup(req.user.id, orderId);
+  @ApiOperation({ summary: "You have the parcel: enter the store's pickup code. The order goes out for delivery and the customer gets their code" })
+  pickup(@Param('orderId', ParseIntPipe) orderId: number, @Body() dto: DeliveryCodeDto, @Req() req: any) {
+    return this.riders.pickup(req.user.id, orderId, dto.code);
   }
 
   @Post('deliveries/:orderId/deliver')

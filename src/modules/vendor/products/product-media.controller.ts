@@ -1,4 +1,6 @@
 import { VendorScope } from 'src/modules/user/permission/vendor-scope.decorator';
+import { Permissions } from 'src/modules/user/permission/permissions.decorator';
+import { MediaModel } from 'src/infrastructure';
 // product-media.controller.ts
 import {
     Controller,
@@ -11,6 +13,8 @@ import {
     Req,
     UploadedFiles,
     ParseIntPipe,
+    Delete,
+    NotFoundException,
 } from '@nestjs/common';
 import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
 import { imageUploadOptions } from '../media/image-upload';
@@ -168,5 +172,18 @@ export class ProductMediaController {
             data: media,
             message: `${media.length} images uploaded successfully`,
         };
+    }
+
+    @Delete(':id/gallery/:mediaId')
+    @Permissions('product:update')
+    @ApiOperation({ summary: "Remove one of the product's photos (the file is deleted too)" })
+    async removeGalleryImage(
+        @Param('id', ParseIntPipe) id: number,
+        @Param('mediaId', ParseIntPipe) mediaId: number,
+    ) {
+        const media = await MediaModel.findOne({ where: { id: mediaId, entity_type: 'product', entity_id: id } });
+        if (!media) throw new NotFoundException('Photo not found');
+        await this.mediaUploadService.remove(media);
+        return { removed: mediaId };
     }
 }

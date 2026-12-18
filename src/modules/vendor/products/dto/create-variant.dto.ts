@@ -5,10 +5,16 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  Max,
+  MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
+
+/** Blank text means "none": barcodes are unique per store, so '' must not be stored. */
+const blankToNull = ({ value }: { value: unknown }) =>
+  typeof value === 'string' && value.trim() === '' ? null : typeof value === 'string' ? value.trim() : value;
 import { VariantAttributeValueDto } from './variant-attribute-value.dto';
 import { CreateInventoryDto } from './inventory.dto';
 
@@ -67,6 +73,34 @@ export class CreateVariantDto {
   @IsOptional()
   @IsNumber()
   height?: number;
+
+  @ApiPropertyOptional({ example: '5901234123457', nullable: true, description: 'GTIN/EAN/UPC; unique per store' })
+  @IsOptional()
+  @Transform(blankToNull)
+  @IsString()
+  @MaxLength(64)
+  barcode?: string | null;
+
+  @ApiPropertyOptional({ example: 'MPN-12345', nullable: true, description: "Manufacturer's part number" })
+  @IsOptional()
+  @Transform(blankToNull)
+  @IsString()
+  @MaxLength(64)
+  mpn?: string | null;
+
+  @ApiPropertyOptional({ example: 60, description: 'Services only: minutes one booking takes' })
+  @IsOptional()
+  @IsInt()
+  @Min(5)
+  @Max(720)
+  service_duration_minutes?: number;
+
+  @ApiPropertyOptional({ example: 1, description: 'Services only: customers who can book the same time' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  service_capacity?: number;
 
   @ApiPropertyOptional({
     example: true,
