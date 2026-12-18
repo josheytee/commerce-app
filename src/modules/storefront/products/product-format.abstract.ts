@@ -15,6 +15,14 @@ import {
 
 const DEFAULT_CURRENCY = 'NGN';
 
+/** How long a product counts as new after it's published (NEW_PRODUCT_DAYS, default 14). */
+export function isNewProduct(publishedAt: Date | string | null | undefined, now = Date.now()): boolean {
+    if (!publishedAt) return false;
+    const days = Number(process.env.NEW_PRODUCT_DAYS ?? 14);
+    const at = new Date(publishedAt).getTime();
+    return Number.isFinite(at) && at <= now && now - at < (Number.isFinite(days) ? days : 14) * 86_400_000;
+}
+
 export abstract class ProductFormat {
     /**
      * Whether responses may include vendor-only fields (cost price, raw
@@ -43,13 +51,19 @@ export abstract class ProductFormat {
             this.toNumber(product.max_variant_price) ??
             (prices.length ? Math.max(...prices) : 0);
 
-        // Best compare-at across variants (highest MSRP for display)
+        // The previous price of what the shown price buys: the compare-at of
+        // the variant(s) priced at the minimum. (Another variant's compare-at
+        // against the cheapest price would overstate the saving.) List
+        // queries don't load variants and carry it as `card_compare_at`.
         const compareAtCandidates = variants
+            .filter((v) => this.toNumber(v.price) === minPrice)
             .map((v) => this.toNumber(v.compare_at_price))
             .filter((n): n is number => n !== undefined && n > 0);
         const bestCompareAt = compareAtCandidates.length
             ? Math.max(...compareAtCandidates)
-            : undefined;
+            : variants.length === 0
+                ? this.toNumber(product.get?.('card_compare_at'))
+                : undefined;
 
         const hasDiscount = !!bestCompareAt && bestCompareAt > minPrice;
         const discountPercentage = hasDiscount
@@ -65,6 +79,11 @@ export abstract class ProductFormat {
         const galleryImages = media
             .map((m) => m.url)
             .filter((url): url is string => !!url);
+        const secondaryImage =
+            galleryImages.find((url) => url !== featuredImage) ??
+            (product.get?.('card_image_2') as string | null | undefined) ??
+            null;
+        const publishedAt = product.published_at ?? null;
 
         // Ratings
         const averageRating =
@@ -115,6 +134,9 @@ export abstract class ProductFormat {
             // Media
             featured_image: featuredImage,
             gallery_images: galleryImages,
+            secondary_image: secondaryImage,
+            published_at: publishedAt,
+            is_new: isNewProduct(publishedAt),
             // published_at: product.published_at,
 
             // Relations

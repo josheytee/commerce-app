@@ -39,6 +39,12 @@ const LIST_CARD_ATTRIBUTES: [any, string][] = [
     [Sequelize.literal(`(SELECT v."id" ${LIVE_VARIANTS} ORDER BY v."is_default" DESC, v."price" ASC, v."id" ASC LIMIT 1)`), 'default_variant_id'],
     [Sequelize.literal(`(SELECT m."url" FROM "media" m WHERE m."entity_type" = 'product' AND m."entity_id" = ${P}
       AND m."type" IN ('product_image', 'product_gallery') ORDER BY m."is_primary" DESC, m."sort_order" ASC, m."id" ASC LIMIT 1)`), 'card_image'],
+    // The previous price of the cheapest variant(s), for a card's sale price
+    [Sequelize.literal(`(SELECT MAX(v."compare_at_price") ${LIVE_VARIANTS} AND v."price" =
+      (SELECT MIN(v2."price") FROM "product_variants" v2 WHERE v2."product_id" = ${P} AND v2."deleted_at" IS NULL))`), 'card_compare_at'],
+    // The next image, which a card shows on hover
+    [Sequelize.literal(`(SELECT m."url" FROM "media" m WHERE m."entity_type" = 'product' AND m."entity_id" = ${P}
+      AND m."type" IN ('product_image', 'product_gallery') ORDER BY m."is_primary" DESC, m."sort_order" ASC, m."id" ASC LIMIT 1 OFFSET 1)`), 'card_image_2'],
 ];
 import {
     MediaEntityTypeEnum,
@@ -231,6 +237,11 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                 { short_description: { [Op.iLike]: `%${conditions.search}%` } },
                 { meta_keywords: { [Op.iLike]: `%${conditions.search}%` } },
             ];
+        }
+
+        // Exactly these products (a customer's wishlist)
+        if (conditions.ids) {
+            where[Op.and] = [...(where[Op.and] ?? []), { id: { [Op.in]: conditions.ids } }];
         }
 
         // Category

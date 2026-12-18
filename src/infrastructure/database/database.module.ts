@@ -58,6 +58,7 @@ import {
     RiderModel,
     StoreHoursModel,
     StoreClosureModel,
+    WishlistItemModel,
 } from './models';
 
 const sqlLogger = new Logger('SQL');
@@ -141,6 +142,7 @@ export function databaseOptions(config: ConfigService): SequelizeModuleOptions {
             RiderModel,
             StoreHoursModel,
             StoreClosureModel,
+            WishlistItemModel,
         ],
     };
 }

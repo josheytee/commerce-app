@@ -145,6 +145,23 @@ export class ProductService extends ProductFormat {
         };
     }
 
+    /**
+     * The given products that the storefront may show (published, active,
+     * from a selling vendor), formatted like list items, in the order given.
+     */
+    async getVisibleByIds(ids: number[]): Promise<ProductResponseDto[]> {
+        if (ids.length === 0) return [];
+        const { rows } = await this.productRepository.findProductsWithFilters({
+            where: { ids },
+            sortBy: 'created_at',
+            sortOrder: 'DESC',
+            limit: ids.length,
+            offset: 0,
+        });
+        const byId = new Map(rows.map((p) => [p.id, this.formatProductResponse(p)]));
+        return ids.map((id) => byId.get(id)).filter((p): p is ProductResponseDto => !!p);
+    }
+
     // ==================== FILTER HELPER METHODS ====================
 
     private applyFilterConditions(where: any, filter?: ProductFilterType): void {

@@ -384,6 +384,19 @@ export class ProductResponseDto {
     })
     gallery_images: string[];
 
+    @ApiProperty({
+        example: 'https://cdn.example.com/products/123-2.jpg',
+        description: 'The second product image (a card shows it on hover), or null',
+        nullable: true,
+    })
+    secondary_image?: string | null;
+
+    @ApiProperty({ description: 'When the product was first published', nullable: true })
+    published_at?: Date | null;
+
+    @ApiProperty({ description: 'Published within the last NEW_PRODUCT_DAYS days (default 14)' })
+    is_new?: boolean;
+
     @ApiProperty({ example: 4.5, description: 'Average rating (0-5)' })
     rating: number;
 

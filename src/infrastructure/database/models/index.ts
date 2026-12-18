@@ -55,3 +55,4 @@ export * from './vendor-payout-account.model';
 export * from './vendor-payout.model';
 export * from './notification.model';
 export * from './store-hours.model';
+export * from './wishlist-item.model';
