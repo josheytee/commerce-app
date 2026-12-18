@@ -25,6 +25,7 @@ import {
 } from '@nestjs/swagger';
 
 import { OrderService } from '../order.service';
+import { customerOrderView } from '../order-views';
 import {
   CheckoutSessionModel,
   OrderItemModel,
@@ -113,7 +114,7 @@ export class CustomerOrderController {
     @Req() req: AuthenticatedRequest,
     @Query() query: PaginationQueryDto,
   ): Promise<{
-    orders: OrderModel[];
+    orders: unknown[];
     total: number;
     page: number;
     limit: number;
@@ -131,7 +132,7 @@ export class CustomerOrderController {
     );
 
     return {
-      orders: result.rows,
+      orders: result.rows.map(customerOrderView),
       total: result.count,
       page,
       limit,
@@ -145,12 +146,13 @@ export class CustomerOrderController {
   async search(
     @Req() req: AuthenticatedRequest,
     @Query() query: SearchOrdersQueryDto,
-  ): Promise<OrderModel[]> {
+  ): Promise<unknown[]> {
     const customerId = requireCustomerId(req);
-    return this.orderService.searchCustomerOrders(customerId, {
+    const rows = await this.orderService.searchCustomerOrders(customerId, {
       status: query.status,
       orderReference: query.order_reference,
     });
+    return rows.map(customerOrderView);
   }
 
   @Get('summary')
@@ -171,10 +173,23 @@ export class CustomerOrderController {
   async findOne(
     @Req() req: AuthenticatedRequest,
     @Param('id', ParseIntPipe) id: number,
-  ): Promise<OrderModel> {
+  ): Promise<unknown> {
     const customerId = requireCustomerId(req);
     // findOneByCustomerId enforces ownership — no extra check needed
-    return this.orderService.findOneByCustomerId(customerId, id);
+    return customerOrderView(await this.orderService.findOneByCustomerId(customerId, id));
+  }
+
+  @Get(':id/invoice')
+  @ApiOperation({
+    summary: 'Invoice for a paid order',
+    description: 'Issued by the vendor to the customer. 409 until the order is paid.',
+  })
+  @ApiResponse({ status: 409, description: 'The order is not paid yet' })
+  async getInvoice(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    return this.orderService.getInvoice(id, { customerId: requireCustomerId(req) });
   }
 
   @Get(':id/tracking')

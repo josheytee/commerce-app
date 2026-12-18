@@ -5,5 +5,7 @@
 export function orderItemName(snapshot: any, fallback = 'Item'): string {
   const snap = snapshot ?? {};
   const product = snap.product?.name ?? snap.product_name;
-  return [product, snap.variant_name].filter(Boolean).join(' – ') || fallback;
+  // "Default" is the placeholder name of a product's only variant, not a choice the buyer made
+  const variant = /^default$/i.test(String(snap.variant_name ?? '').trim()) ? null : snap.variant_name;
+  return [product, variant].filter(Boolean).join(' – ') || fallback;
 }

@@ -139,6 +139,17 @@ export class VendorOrderController {
     return order;
   }
 
+  @Get(':orderId/invoice')
+  @Permissions('order:view')
+  @ApiOperation({ summary: 'Invoice for a paid order (409 until it is paid)' })
+  @ApiResponse({ status: 409, description: 'The order is not paid yet' })
+  async getInvoice(
+    @Param('vendorId', ParseIntPipe) vendorId: number,
+    @Param('orderId', ParseIntPipe) orderId: number,
+  ) {
+    return this.orderService.getInvoice(orderId, { vendorId });
+  }
+
   // ============================================================
   // STATUS TRANSITIONS
   // ============================================================
