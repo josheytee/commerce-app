@@ -1,3 +1,6 @@
+import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
+import { PermissionsGuard } from 'src/modules/user/permission/permissions.guard';
+import { VendorScope } from 'src/modules/user/permission/vendor-scope.decorator';
 import {
     Controller,
     Get,
@@ -11,6 +14,7 @@ import {
     DefaultValuePipe,
     HttpStatus,
     HttpCode,
+  UseGuards,
 } from '@nestjs/common';
 import {
     ApiTags,
@@ -28,6 +32,8 @@ import { AddressableTypeEnum } from 'src/shared/enums';
 @ApiTags('Store Address')
 @Controller('stores/:storeId/addresses')
 @ApiBearerAuth()
+@UseGuards(TokenAuthGuard, PermissionsGuard)
+@VendorScope('store', 'storeId')
 export class StoreAddressController {
     constructor(private readonly addressService: AddressService) { }
 
@@ -77,19 +83,15 @@ export class StoreAddressController {
         description: 'Returns store address',
         type: [AddressResponseDto],
     })
-    async getStoreAddresses(
-        @Param('storeId', ParseIntPipe) storeId: number,
-        // @Query('onlyPrimary') onlyPrimary?: boolean,
-        // @Query('includeInactive') includeInactive?: boolean,
-    ) {
+    async getStoreAddresses(@Param('storeId', ParseIntPipe) storeId: number) {
         const addresses = await this.addressService.getAddressesByEntity(
             AddressableTypeEnum.STORE,
             storeId,
-            // { onlyPrimary, includeInactive },
         );
+
         return {
             data: addresses,
-            meta: { count: addresses.length },
+            // meta: { count: addresses.length },
         };
     }
 
@@ -150,5 +152,4 @@ export class StoreAddressController {
 
         return this.addressService.deleteAddress(addressId);
     }
-
 }

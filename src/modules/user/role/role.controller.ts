@@ -1,3 +1,5 @@
+import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
+import { PlatformAdminGuard } from 'src/shared/guards/platform-admin.guard';
 // src/controllers/role.controller.ts
 import {
   Controller,
@@ -16,12 +18,13 @@ import { Permissions } from '../permission/permissions.decorator';
 import { PermissionsGuard } from '../permission/permissions.guard';
 import { RoleModel } from 'src/infrastructure';
 
-
 @Controller('roles')
+// Platform-admin only until a proper admin module exists.
+@UseGuards(TokenAuthGuard, PlatformAdminGuard)
 export class RoleController {
   constructor(private readonly roleService: RoleService) { }
 
-  @Get()
+  // @Get()
   async findAll(): Promise<RoleModel[]> {
     return this.roleService.findAll();
   }
@@ -36,7 +39,7 @@ export class RoleController {
     return this.roleService.create(role);
   }
 
-  @Post()
+  // @Post()
   @Permissions('create-role')
   @UseGuards(PermissionsGuard)
   async createRoleWithPermissions(

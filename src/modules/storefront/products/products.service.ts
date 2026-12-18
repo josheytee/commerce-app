@@ -1,6 +1,7 @@
 // services/product.service.ts
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { ProductRepository } from 'src/infrastructure/database/repositories';
+import { vendorCanSell } from 'src/infrastructure/database/selling-vendor';
 import {
     CreateProductDto,
     ProductResponseDto,
@@ -10,9 +11,9 @@ import {
     UpdateProductDto,
     SortOrder,
 } from './dto';
-import { ProductFormat } from './product-format.abstract';
 
 import { PaginationService } from 'src/shared';
+import { ProductFormat } from './product-format.abstract';
 
 @Injectable()
 export class ProductService extends ProductFormat {
@@ -42,6 +43,7 @@ export class ProductService extends ProductFormat {
             minRating,
             inStock,
             include,
+            vendorCategoryId,
         } = query;
 
         // Build filter conditions
@@ -68,6 +70,11 @@ export class ProductService extends ProductFormat {
             where.vendor_id = vendorId;
         }
 
+        // Vendors in a business category
+        if (vendorCategoryId) {
+            where.vendorCategoryId = vendorCategoryId;
+        }
+
         // Apply store filter
         if (storeId) {
             where.store_id = storeId;
@@ -83,10 +90,10 @@ export class ProductService extends ProductFormat {
             where.minRating = minRating;
         }
 
-        // Apply stock filter
-        // if (inStock !== undefined) {
-        //     where.inStock = inStock;
-        // }
+        // Apply stock filter (services and digital items are always available)
+        if (inStock !== undefined) {
+            where.inStock = inStock;
+        }
 
         // Parse fields selection
         const selectedFields = fields?.split(',').map((f) => f.trim()) || [];
@@ -180,7 +187,7 @@ export class ProductService extends ProductFormat {
             include: includeRelations,
         });
 
-        if (!product) {
+        if (!product || !(await isPubliclyVisible(product))) {
             throw new NotFoundException(`Product with ID ${id} not found`);
         }
 
@@ -198,7 +205,7 @@ export class ProductService extends ProductFormat {
             include: includeRelations,
         });
 
-        if (!product) {
+        if (!product || !(await isPubliclyVisible(product))) {
             throw new NotFoundException(`Product with slug "${slug}" not found`);
         }
 
@@ -237,4 +244,17 @@ export class ProductService extends ProductFormat {
             throw new NotFoundException(`Product with ID ${id} not found`);
         }
     }
+}
+
+/** Only published, active products of a selling (verified, not suspended) vendor are shown. */
+async function isPubliclyVisible(product: {
+    status?: string;
+    is_active?: boolean;
+    vendor_id?: number;
+}): Promise<boolean> {
+    return (
+        product.status === 'published' &&
+        product.is_active !== false &&
+        (await vendorCanSell(product.vendor_id))
+    );
 }

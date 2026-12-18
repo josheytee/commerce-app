@@ -58,7 +58,7 @@ export class UserModel extends Model<UserModel> implements IUser {
   @Column({
     type: DataType.ENUM,
     values: ['male', 'female'],
-    allowNull: false,
+    allowNull: true,
   })
   gender?: string;
 
@@ -102,5 +102,8 @@ export class UserModel extends Model<UserModel> implements IUser {
     const values = { ...this.get() };
     delete values.password_hash;
     return values;
+  }
+  get fullName(): string {
+    return `${this.first_name || ''} ${this.last_name || ''}`.trim();
   }
 }

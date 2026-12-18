@@ -28,25 +28,28 @@ export class AuditLogModel extends Model<AuditLogModel> {
   user_id!: number;
 
   @AllowNull(false)
-  @Column(DataType.STRING)
+  @Column(DataType.STRING(255))
   action!: string;
 
-  @AllowNull(true)
-  @Column(DataType.JSONB)
-  old_value?: string;
+  /** The kind of record acted on, e.g. 'vendor'. */
+  @Column(DataType.STRING(100))
+  entity?: string;
 
-  @AllowNull(true)
-  @Column(DataType.JSONB)
-  new_value?: string;
+  @Column(DataType.INTEGER)
+  entity_id?: number;
 
-  @AllowNull(true)
-  @Column(DataType.STRING)
-  record_id?: string;
-
-  @AllowNull(true)
-  @Column(DataType.STRING)
-  table_name?: string;
-
-  @Column(DataType.STRING)
+  @Column(DataType.STRING(45))
   ip_address?: string;
+
+  @Column(DataType.TEXT)
+  user_agent?: string;
+
+  @Column(DataType.JSONB)
+  old_values?: Record<string, unknown> | null;
+
+  @Column(DataType.JSONB)
+  new_values?: Record<string, unknown> | null;
+
+  @Column({ type: DataType.DATE, defaultValue: DataType.NOW })
+  created_at?: Date;
 }

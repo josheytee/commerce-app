@@ -4,13 +4,15 @@ import { InjectModel } from '@nestjs/sequelize';
 // import { MediaModel } from './models/media.model';
 // import { MediaTypeEnum } from './models/media-type.enum';
 import { v4 as uuidv4 } from 'uuid';
-import * as fs from 'fs/promises';
-import * as path from 'path';
+import { assertImage } from '../image-upload';
+import { MediaStorage, mediaStorageFromEnv } from '../media-storage';
 import { MediaTypeEnum } from 'src/shared';
 import { MediaModel } from 'src/infrastructure';
 
 @Injectable()
 export class MediaUploadService {
+    private readonly storage: MediaStorage = mediaStorageFromEnv();
+
     constructor(
         @InjectModel(MediaModel)
         private mediaModel: typeof MediaModel,
@@ -27,82 +29,48 @@ export class MediaUploadService {
             throw new BadRequestException('No file provided');
         }
 
-        // Validate file
-        this.validateFile(file);
-
-        // Save file to disk/cloud
-        const fileInfo = await this.saveFile(file, entityId, entityType);
+        // The real type from the file's bytes; never the client's claims.
+        const image = assertImage(file);
+        const key = `${safeSegment(entityType)}/${Number(entityId)}/${uuidv4()}.${image.ext}`;
+        const stored = await this.storage.put(key, file.buffer, image.mime);
 
         // Create media record in database
         const media = await this.mediaModel.create({
-            url: fileInfo.url,
-            key: fileInfo.key,
-            thumbnail_url: fileInfo.thumbnailUrl,
-            medium_url: fileInfo.mediumUrl,
-            alt_text: file.originalname,
-            title: file.originalname,
+            url: stored.url,
+            key: stored.key,
+            // No resized copies are made yet; point at the original rather
+            // than at files that don't exist.
+            thumbnail_url: stored.url,
+            medium_url: stored.url,
+            alt_text: displayName(file.originalname),
+            title: displayName(file.originalname),
             type: mediaType,
             entity_type: entityType,
             entity_id: entityId,
             file_size: file.size,
-            mime_type: file.mimetype,
+            mime_type: image.mime,
             uploaded_by: userId,
-            metadata: {
-                originalName: file.originalname,
-                encoding: file.encoding,
-            },
+            metadata: { originalName: displayName(file.originalname) },
         });
 
         return media;
     }
 
-    private validateFile(file: Express.Multer.File) {
-        const allowedTypes = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
-        const maxSize = 5 * 1024 * 1024; // 5MB
-
-        if (!allowedTypes.includes(file.mimetype)) {
-            throw new BadRequestException(
-                `Invalid file type. Allowed types: ${allowedTypes.join(', ')}`,
-            );
+    /** Delete a media record and its stored file. */
+    async remove(media: MediaModel): Promise<void> {
+        if (media.key) {
+            await this.storage.delete(media.key).catch(() => undefined);
         }
-
-        if (file.size > maxSize) {
-            throw new BadRequestException(
-                `File too large. Max size is ${maxSize / (1024 * 1024)}MB`,
-            );
-        }
+        await media.destroy();
     }
+}
 
-    private async saveFile(
-        file: Express.Multer.File,
-        entityId: number,
-        entityType: string,
-    ): Promise<any> {
-        // Generate unique filename
-        const extension = file.originalname.split('.').pop();
-        const filename = `${uuidv4()}.${extension}`;
-        const uploadDir = path.join(
-            process.cwd(),
-            'uploads',
-            entityType,
-            String(entityId),
-        );
-        const filePath = path.join(uploadDir, filename);
+/** A path segment from a trusted-ish name: letters, digits, - and _ only. */
+function safeSegment(value: string): string {
+    return String(value).replace(/[^a-zA-Z0-9_-]/g, '') || 'media';
+}
 
-        // Ensure directory exists
-        await fs.mkdir(uploadDir, { recursive: true });
-
-        // Save file
-        await fs.writeFile(filePath, file.buffer);
-
-        // Generate URLs (you might want to use a CDN in production)
-        const baseUrl = process.env.BASE_URL || 'http://localhost:3000';
-
-        return {
-            url: `${baseUrl}/uploads/${entityType}/${filename}`,
-            key: filename,
-            thumbnailUrl: `${baseUrl}/uploads/${entityType}/thumb_${filename}`,
-            mediumUrl: `${baseUrl}/uploads/${entityType}/med_${filename}`,
-        };
-    }
+/** The client's file name, trimmed for display (never used as a path). */
+function displayName(name: string | undefined): string {
+    return String(name ?? '').replace(/[\u0000-\u001f]/g, '').slice(0, 200);
 }

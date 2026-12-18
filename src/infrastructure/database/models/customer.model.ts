@@ -37,6 +37,14 @@ export class CustomerModel extends Model<CustomerModel> {
   @BelongsTo(() => UserModel)
   user: UserModel;
 
+  @ForeignKey(() => UserModel)
+  // Null until the customer saves an address (sign-up has none).
+  @Column({
+    type: DataType.INTEGER,
+    allowNull: true,
+  })
+  default_address_id: number | null;
+
   // JSON or another format to store user preferences (e.g., preferred payment methods, saved items).
   // @Column({ type: DataType.JSONB })
   // preferences: Record<string, any>;

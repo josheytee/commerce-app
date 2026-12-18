@@ -1,4 +1,8 @@
-import { ApiHideProperty, ApiProperty } from '@nestjs/swagger';
+import {
+  ApiHideProperty,
+  ApiProperty,
+  ApiPropertyOptional,
+} from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   IsArray,
@@ -9,6 +13,7 @@ import {
   IsInt,
   IsPositive,
   Min,
+  Matches,
 } from 'class-validator';
 import { CartItemDto } from './cart-item.dto';
 export class CreateCartDto {
@@ -45,14 +50,57 @@ export class CreateCartDto {
 }
 
 export class AddToCartDto {
-  @ApiProperty()
-  product_variant_id: number;
+  @ApiProperty({
+    description: 'Product ID',
+    example: 123,
+  })
+  @IsInt()
+  @IsPositive()
+  product_id: number;
 
-  @ApiProperty()
-  store_id: number;
+  @ApiPropertyOptional({
+    description: 'Product variant ID (optional for simple products)',
+    example: 456,
+  })
+  @IsOptional()
+  @IsInt()
+  @IsPositive()
+  // @ValidateIf(
+  //   (o) => o.product_variant_id !== undefined && o.product_variant_id !== null,
+  // )
+  product_variant_id?: number;
 
-  @ApiProperty({ example: 2 })
+  @ApiProperty({
+    description: 'Quantity',
+    example: 2,
+    minimum: 1,
+  })
+  @IsInt()
+  @IsPositive()
+  @Min(1)
   quantity: number;
+
+  @ApiPropertyOptional({
+    description: 'Store ID',
+    example: 789,
+  })
+  @IsOptional()
+  @IsInt()
+  @IsPositive()
+  store_id?: number;
+
+  @ApiPropertyOptional({
+    description: 'Services: the day to book (YYYY-MM-DD, Lagos time). Pick from the slots endpoint.',
+    example: '2027-01-15',
+  })
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  booking_date?: string;
+
+  @ApiPropertyOptional({ description: 'Services: the slot start (HH:MM)', example: '10:30' })
+  @IsOptional()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
+  start_time?: string;
 }
 
 export class UpdateCartQuantityDto {
@@ -75,3 +123,4 @@ export class UpdateCartQuantityDto {
   @Min(0)
   quantity: number;
 }
+

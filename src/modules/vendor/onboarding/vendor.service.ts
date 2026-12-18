@@ -1,21 +1,30 @@
+import { OWNER_ROLE_ID } from 'src/modules/user/permission/permissions.guard';
 import {
   BadRequestException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { MediaRepository } from 'src/modules/vendor/media/media.repository';
-import { VendorRepository } from './vendor.repository';
+import { VendorRepository } from '../../../infrastructure/database/repositories/vendor.repository';
 import {
   VendorModel,
   MediaModel,
   UserModel,
   CategoryModel,
+  ProductModel,
+  StoreModel,
 } from 'src/infrastructure';
 import { Sequelize } from 'sequelize-typescript';
 import { RoleRepository } from '../../user/role/role.repository';
 import { UserVendorRoleRepository } from '../../user/user-vendor-role/user-vendor-role.repository';
-import { CreateVendorDto } from './dto';
+import {
+  CreateVendorDto,
+  stripVendorProtectedFields,
+  VendorFilterDto,
+  VendorListResponseDto,
+} from './dto';
+import { VendorStatusEnum } from 'src/shared';
+import { MediaRepository } from 'src/infrastructure/database/repositories';
 
 @Injectable()
 export class VendorService {
@@ -41,6 +50,7 @@ export class VendorService {
       //   throw new Error('User already has a vendor account');
       // }
       const vendorData = {
+        // Protected fields are stripped below, then set to safe defaults.
         //   business_name: createVendorDto.business_name,
         //   business_phone: createVendorDto.business_phone,
         //   business_email: createVendorDto.business_email,
@@ -66,7 +76,10 @@ export class VendorService {
         //   metadata: createVendorDto.metadata || {},
         //   user_id: createVendorDto.user_id,
         //   category_id: createVendorDto.category_id,
-        ...createVendorDto,
+        ...stripVendorProtectedFields(createVendorDto),
+        user_id: createVendorDto.user_id,
+        status: VendorStatusEnum.PENDING,
+        is_verified: false,
       };
 
       // Remove undefined values
@@ -76,7 +89,6 @@ export class VendorService {
         }
       });
 
-      console.log('Creating vendor with data:', vendorData);
 
       const vendor = await this.vendorRepository.createWithTransaction(
         vendorData,
@@ -84,7 +96,10 @@ export class VendorService {
       );
 
       // 3. 🔑 ATTACH OWNER ROLE - This is where it belongs!
-      const ownerRole = await this.roleRepository.findById(1);
+      const ownerRole = await this.roleRepository.findOne({
+        where: { id: OWNER_ROLE_ID },
+        transaction,
+      });
 
       if (!ownerRole) {
         throw new BadRequestException(
@@ -118,10 +133,33 @@ export class VendorService {
     }
   }
 
+  async findVendorsWithFilters(
+    options: VendorFilterDto,
+  ): Promise<VendorListResponseDto> {
+    return this.vendorRepository.findVendorsWithFilters(options);
+  }
+
   async getVendor(id: number): Promise<VendorModel> {
-    const vendor = await this.vendorRepository.findWithFullDetails(id);
+    const vendor = await this.vendorRepository.findPublicProfile(id);
     if (!vendor) {
-      throw new NotFoundException('VendorModel not found');
+      throw new NotFoundException('Vendor not found');
+    }
+    return vendor;
+  }
+
+  /** The business for its own members (any status, with contact details). */
+  async getMemberProfile(id: number): Promise<VendorModel> {
+    const vendor = await this.vendorRepository.findMemberProfile(id);
+    if (!vendor) {
+      throw new NotFoundException('Vendor not found');
+    }
+    return vendor;
+  }
+
+  async getVendorBySlug(slug: string): Promise<VendorModel> {
+    const vendor = await this.vendorRepository.findPublicProfileBySlug(slug);
+    if (!vendor) {
+      throw new NotFoundException('Vendor not found');
     }
     return vendor;
   }
@@ -188,7 +226,7 @@ export class VendorService {
   async update(id: number, data: Partial<VendorModel>): Promise<VendorModel> {
     const [affectedCount, [updatedVendor]] = await this.vendorRepository.update(
       id,
-      data,
+      stripVendorProtectedFields(data) as Partial<VendorModel>,
     );
     if (affectedCount === 0) {
       throw new NotFoundException('VendorModel not found');
@@ -196,11 +234,19 @@ export class VendorService {
     return updatedVendor;
   }
 
+  /**
+   * Closes a vendor: its products leave the storefront and it and its
+   * stores are soft-deleted. Nothing is erased, so orders, payouts and
+   * the audit trail keep their vendor.
+   */
   async delete(id: number): Promise<void> {
-    const affectedCount = await this.vendorRepository.deleteById(id);
-    if (affectedCount === 0) {
-      throw new NotFoundException('VendorModel not found');
-    }
+    await this._sequelize.transaction(async (transaction) => {
+      const vendor = await VendorModel.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!vendor) throw new NotFoundException('Vendor not found');
+      await ProductModel.update({ is_active: false }, { where: { vendor_id: id }, transaction });
+      await StoreModel.destroy({ where: { vendor_id: id }, transaction });
+      await vendor.destroy({ transaction });
+    });
   }
 
   // Transaction example

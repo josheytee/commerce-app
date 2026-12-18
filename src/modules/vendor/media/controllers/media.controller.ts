@@ -1,3 +1,5 @@
+import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
+import { PlatformAdminGuard } from 'src/shared/guards/platform-admin.guard';
 import {
   Controller,
   Get,
@@ -6,11 +8,14 @@ import {
   Patch,
   Param,
   Delete,
+  UseGuards,
 } from '@nestjs/common';
 import { MediaService } from '../media.service';
 import { CreateMediaDto, UpdateMediaDto } from '../dto';
 
 @Controller('media')
+// Platform-admin only until a proper admin module exists.
+@UseGuards(TokenAuthGuard, PlatformAdminGuard)
 export class MediaController {
   constructor(private readonly mediaService: MediaService) { }
 

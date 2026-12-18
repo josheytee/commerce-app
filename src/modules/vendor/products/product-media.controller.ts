@@ -1,3 +1,4 @@
+import { VendorScope } from 'src/modules/user/permission/vendor-scope.decorator';
 // product-media.controller.ts
 import {
     Controller,
@@ -12,6 +13,7 @@ import {
     ParseIntPipe,
 } from '@nestjs/common';
 import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
+import { imageUploadOptions } from '../media/image-upload';
 import {
     ApiBearerAuth,
     ApiTags,
@@ -30,6 +32,7 @@ import { MediaUploadService } from '../media/services';
 @ApiTags('Vendor - Products Media')
 @Controller('/products')
 @UseGuards(TokenAuthGuard, PermissionsGuard)
+@VendorScope('product', 'id')
 export class ProductMediaController {
     constructor(
         private productService: ProductService,
@@ -52,7 +55,7 @@ export class ProductMediaController {
     //         },
     //     },
     // })
-    // @UseInterceptors(FileInterceptor('gallery'))
+    // @UseInterceptors(FileInterceptor('gallery', imageUploadOptions()))
     // async uploadLogo(
     //     @Param('id') id: number,
     //     @UploadedFile() file: Express.Multer.File,
@@ -94,7 +97,7 @@ export class ProductMediaController {
             },
         },
     })
-    @UseInterceptors(FileInterceptor('featured'))
+    @UseInterceptors(FileInterceptor('featured', imageUploadOptions()))
     async uploadCover(
         @Param('id', ParseIntPipe) id: string,
         // @Param('vendorId', ParseIntPipe) vendorId: number,
@@ -138,7 +141,7 @@ export class ProductMediaController {
             },
         },
     })
-    @UseInterceptors(FilesInterceptor('images', 10))
+    @UseInterceptors(FilesInterceptor('images', 10, imageUploadOptions(10)))
     async uploadGallery(
         @Param('id') id: string,
         @UploadedFiles() files: Express.Multer.File[],
@@ -153,7 +156,7 @@ export class ProductMediaController {
                 file,
                 'product',
                 +id,
-                MediaTypeEnum.PRODUCT_GALLERY,
+                MediaTypeEnum.PRODUCT_IMAGE,
                 req.user.id,
             ),
         );

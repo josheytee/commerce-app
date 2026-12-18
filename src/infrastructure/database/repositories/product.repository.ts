@@ -1,7 +1,7 @@
 // repositories/product.repository.ts
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/sequelize';
-import { Op } from 'sequelize';
+import { Op, Transaction } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 import {
     ProductModel,
@@ -17,10 +17,34 @@ import {
     AttributeValueModel,
 } from 'src/infrastructure';
 import { BaseRepository } from './base.repository';
+import { sellingVendorIds } from '../selling-vendor';
+
+// ---- What a product card needs, as subqueries (one query, no row fan-out) ----
+const P = '"ProductModel"."id"';
+const LIVE_VARIANTS = `FROM "product_variants" v WHERE v."product_id" = ${P} AND v."deleted_at" IS NULL`;
+/**
+ * Units that can be bought now, summed over the product's variants: stock
+ * minus what checkouts have reserved (the rule InventoryReservationService
+ * applies). NULL for services and digital products, which aren't limited
+ * by stock.
+ */
+const AVAILABLE_SQL = `(CASE WHEN "ProductModel"."product_type" IN ('service', 'digital') THEN NULL ELSE (
+  SELECT COALESCE(SUM(GREATEST(i."stock_quantity" - i."reserved_quantity", 0)), 0)
+  FROM "product_variants" v JOIN "inventories" i ON i."variant_id" = v."id"
+  WHERE v."product_id" = ${P} AND v."deleted_at" IS NULL) END)`;
+const LIST_CARD_ATTRIBUTES: [any, string][] = [
+    [Sequelize.literal(AVAILABLE_SQL), 'available_quantity'],
+    [Sequelize.literal(`(SELECT COUNT(*) ${LIVE_VARIANTS})`), 'variant_count'],
+    // The variant a card's "Add to cart" uses: the default one, else the cheapest.
+    [Sequelize.literal(`(SELECT v."id" ${LIVE_VARIANTS} ORDER BY v."is_default" DESC, v."price" ASC, v."id" ASC LIMIT 1)`), 'default_variant_id'],
+    [Sequelize.literal(`(SELECT m."url" FROM "media" m WHERE m."entity_type" = 'product' AND m."entity_id" = ${P}
+      AND m."type" IN ('product_image', 'product_gallery') ORDER BY m."is_primary" DESC, m."sort_order" ASC, m."id" ASC LIMIT 1)`), 'card_image'],
+];
 import {
     MediaEntityTypeEnum,
     MediaTypeEnum,
     ProductStatusEnum,
+    VariantStatusEnum,
 } from 'src/shared/enums';
 
 interface ProductFilterOptions {
@@ -33,15 +57,128 @@ interface ProductFilterOptions {
     include?: string[];
 }
 
+export interface AttributeSearchCriteria {
+    attribute_id: number;
+    attribute_value_id: number;
+}
+
 @Injectable()
 export class ProductRepository extends BaseRepository<ProductModel> {
     constructor(
         @InjectModel(ProductModel)
         private productModel: typeof ProductModel,
-        @InjectModel(ProductVariantModel)
-        private productVariantModel: typeof ProductVariantModel,
+        // @InjectModel(ProductVariantModel)
+        // private productVariantModel: typeof ProductVariantModel,
     ) {
         super(productModel);
+    }
+
+    // likely somewhere in product.repository.ts
+    async findByIdWithVariants(id: number, t?: Transaction) {
+        return this.model.findByPk(id, {
+            include: [
+                {
+                    model: ProductVariantModel,
+                    as: 'variants',
+                    include: [
+                        {
+                            model: ProductVariantAttributeValueModel,
+                            as: 'attribute_values',
+                            include: [
+                                { model: AttributeModel, as: 'attribute' },
+                                { model: AttributeValueModel, as: 'attribute_value' },
+                            ],
+                        },
+                        { model: InventoryModel, as: 'inventory' },
+                    ],
+                },
+            ],
+            transaction: t,
+        });
+    }
+
+    async findWithVariantsAndInventory(id: number) {
+        return this.productModel.findByPk(id, {
+            include: [
+                { association: 'variants', include: [{ association: 'inventory' }] },
+                { association: 'featured_image' },
+            ],
+        });
+    }
+
+    async findForPublish(id: number, t?: Transaction) {
+        return this.model.findByPk(id, {
+            include: [
+                {
+                    association: 'variants',
+                    include: [{ association: 'inventory' }],
+                },
+                { association: 'featured_image' },
+            ],
+            transaction: t,
+        });
+    }
+
+    /**
+     * Find products that have variants matching ALL given attribute/value pairs.
+     *
+     * Strategy: use a subquery on the junction table, so a product with variants
+     * matching all criteria is returned exactly once, regardless of how many
+     * variants satisfy it.
+     */
+    async searchByAttributes(
+        criteria: AttributeSearchCriteria[],
+        options: {
+            limit?: number;
+            offset?: number;
+            storeId?: number;
+            t?: Transaction;
+        } = {},
+    ): Promise<{ rows: ProductModel[]; count: number }> {
+        if (!criteria.length) {
+            const { rows, count } = await this.model.findAndCountAll({
+                limit: options.limit,
+                offset: options.offset,
+                where: options.storeId ? { store_id: options.storeId } : undefined,
+                transaction: options.t,
+            });
+            return { rows, count };
+        }
+
+        // Build a WHERE clause for the junction table using Op.and to enforce
+        // "all criteria" (not "any criteria").
+        const variantMatch = {
+            [Op.and]: criteria.map((c) => ({
+                attribute_id: c.attribute_id,
+                attribute_value_id: c.attribute_value_id,
+            })),
+        };
+
+        // Sequelize's include with required: true + where on nested association
+        // builds the appropriate INNER JOIN + WHERE for us.
+        const { rows, count } = await this.model.findAndCountAll({
+            distinct: true, // count products, not joined rows
+            limit: options.limit,
+            offset: options.offset,
+            where: options.storeId ? { store_id: options.storeId } : undefined,
+            include: [
+                {
+                    model: ProductVariantModel,
+                    as: 'variants',
+                    required: true,
+                    include: [
+                        {
+                            association: 'attribute_values',
+                            required: true,
+                            where: variantMatch,
+                        },
+                    ],
+                },
+            ],
+            transaction: options.t,
+        });
+
+        return { rows, count };
     }
 
     // ==================== ADVANCED PRODUCT QUERY ====================
@@ -80,9 +217,10 @@ export class ProductRepository extends BaseRepository<ProductModel> {
 
     private buildWhereClause(conditions: any): any {
         const where: any = {
-            deleted_at: null,
+            deletedAt: null,
             status: ProductStatusEnum.PUBLISHED,
             is_active: true,
+            vendor_id: sellingVendorIds(),
         };
 
         // Search
@@ -102,7 +240,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
 
         // Vendor
         if (conditions.vendor_id) {
-            where.vendor_id = conditions.vendor_id;
+            where.vendor_id = { ...sellingVendorIds(), [Op.eq]: conditions.vendor_id };
         }
 
         // Store
@@ -117,12 +255,12 @@ export class ProductRepository extends BaseRepository<ProductModel> {
 
         // Flash Deals
         if (conditions.flashDeals) {
-            where[Op.and] = [
-                { compare_at_price: { [Op.ne]: null } },
-                Sequelize.literal(
-                    '"ProductModel"."base_price" < "ProductModel"."compare_at_price"',
+            // Prices live on variants: a deal is a variant priced below its compare-at price.
+            where.id = {
+                [Op.in]: Sequelize.literal(
+                    '(SELECT "product_id" FROM "product_variants" WHERE "compare_at_price" > "price" AND "deleted_at" IS NULL)',
                 ),
-            ];
+            };
         }
 
         // Best Sellers
@@ -142,31 +280,47 @@ export class ProductRepository extends BaseRepository<ProductModel> {
 
         // New Arrivals
         if (conditions.newArrivals) {
-            where.created_at = { [Op.gte]: conditions.newArrivals.since };
+            where.createdAt = { [Op.gte]: conditions.newArrivals.since };
         }
 
         // Price Range
         if (conditions.priceRange) {
             const { min, max } = conditions.priceRange;
             if (min !== undefined && max !== undefined) {
-                where.base_price = { [Op.between]: [min, max] };
+                where.min_variant_price = { [Op.between]: [min, max] };
             } else if (min !== undefined) {
-                where.base_price = { [Op.gte]: min };
+                where.min_variant_price = { [Op.gte]: min };
             } else if (max !== undefined) {
-                where.base_price = { [Op.lte]: max };
+                where.min_variant_price = { [Op.lte]: max };
             }
         }
 
         // Min Rating
         if (conditions.minRating) {
-            where.total_ratings = { [Op.gte]: conditions.minRating };
+            where.average_rating = { [Op.gte]: conditions.minRating };
         }
 
-        // In Stock
-        // if (conditions.inStock !== undefined) {
-        //     // This requires a subquery or join with inventory
-        //     where.inStock = conditions.inStock;
-        // }
+        // Vendors in a business category (validated as a positive integer)
+        if (conditions.vendorCategoryId) {
+            where[Op.and] = [
+                ...(where[Op.and] ?? []),
+                Sequelize.literal(
+                    `"ProductModel"."vendor_id" IN (SELECT "id" FROM "vendors" WHERE "category_id" = ${Number(conditions.vendorCategoryId)})`,
+                ),
+            ];
+        }
+
+        // In stock: the same rule checkout applies (see AVAILABLE_SQL).
+        if (conditions.inStock !== undefined) {
+            where[Op.and] = [
+                ...(where[Op.and] ?? []),
+                Sequelize.literal(
+                    conditions.inStock
+                        ? `(${AVAILABLE_SQL} IS NULL OR ${AVAILABLE_SQL} > 0)`
+                        : `(${AVAILABLE_SQL} = 0)`,
+                ),
+            ];
+        }
 
         return where;
     }
@@ -179,11 +333,12 @@ export class ProductRepository extends BaseRepository<ProductModel> {
         // Map sort field to database column
         const sortFieldMap = {
             name: 'name',
-            base_price: 'base_price',
+            price: 'min_variant_price',
+            base_price: 'min_variant_price',
             created_at: 'created_at',
             sales_count: 'sales_count',
             views: 'views',
-            rating: 'total_ratings',
+            rating: 'average_rating',
             total_ratings: 'total_ratings',
         };
 
@@ -191,13 +346,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
         const direction = sortOrder?.toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
 
         // Special handling for certain sorts
-        if (sortBy === 'rating') {
-            // For rating, we might want to order by average rating
-            order.push([
-                Sequelize.literal(`total_ratings / NULLIF(total_reviews, 0)`),
-                direction,
-            ]);
-        } else if (sortBy === 'mostPopular') {
+        if (sortBy === 'mostPopular') {
             order.push(['views', 'DESC']);
             order.push(['sales_count', 'DESC']);
         } else {
@@ -216,9 +365,10 @@ export class ProductRepository extends BaseRepository<ProductModel> {
 
     private buildSelectClause(fields?: string[]): any {
         if (!fields || fields.length === 0) {
-            // Exclude heavy fields by default
+            // Exclude heavy fields by default; add what a product card needs.
             return {
-                exclude: ['deleted_at', 'search_keywords', 'description_full'],
+                exclude: ['deletedAt', 'search_keywords', 'description_full'],
+                include: LIST_CARD_ATTRIBUTES,
             };
         }
 
@@ -229,8 +379,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
             slug: 'slug',
             description: 'description',
             shortDescription: 'short_description',
-            basePrice: 'base_price',
-            compareAtPrice: 'compare_at_price',
+            basePrice: 'min_variant_price',
             minVariantPrice: 'min_variant_price',
             maxVariantPrice: 'max_variant_price',
             productType: 'product_type',
@@ -241,16 +390,16 @@ export class ProductRepository extends BaseRepository<ProductModel> {
             views: 'views',
             salesCount: 'sales_count',
             totalRatings: 'total_ratings',
-            totalReviews: 'total_reviews',
-            thumbnailUrl: 'thumbnail_url',
+            averageRating: 'average_rating',
             metaTitle: 'meta_title',
             metaDescription: 'meta_description',
-            metaKeywords: 'meta_keywords',
             createdAt: 'created_at',
             updatedAt: 'updated_at',
         };
 
-        const selected = fields.map((f) => fieldMap[f] || f).filter(Boolean);
+        // Only known fields: anything else would be an unknown column (500).
+        const selected = fields.map((f) => fieldMap[f]).filter(Boolean);
+        if (selected.length > 0 && !selected.includes('id')) selected.unshift('id');
 
         return selected.length > 0 ? selected : undefined;
     }
@@ -322,7 +471,6 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                         model: InventoryModel,
                         attributes: [
                             'stock_quantity',
-                            'quantity',
                             'reserved_quantity',
                             'stock_status',
                         ],
@@ -334,6 +482,10 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                             { model: AttributeModel, as: 'attribute' },
                             { model: AttributeValueModel, as: 'attribute_value' },
                         ],
+                    },
+                    {
+                        model: MediaModel,
+                        as: 'gallery',
                     },
                 ],
             },
@@ -371,9 +523,9 @@ export class ProductRepository extends BaseRepository<ProductModel> {
         return this.productModel.findOne({
             where: {
                 id,
-                status: ProductStatusEnum.PUBLISHED,
-                is_active: true,
-                deleted_at: null,
+                // status: ProductStatusEnum.PUBLISHED,
+                // is_active: true,
+                deletedAt: null,
             },
             include,
         });
@@ -384,15 +536,17 @@ export class ProductRepository extends BaseRepository<ProductModel> {
         options?: { include?: string[] },
     ): Promise<ProductModel | null> {
         const include = this.buildIncludeClause(
-            options?.include || ['vendor', 'store', 'section', 'gallery', 'variants'],
+            options?.include.length
+                ? options.include
+                : ['vendor', 'store', 'section', 'gallery', 'variants'],
         );
 
         return this.productModel.findOne({
             where: {
                 slug,
-                status: ProductStatusEnum.PUBLISHED,
-                is_active: true,
-                deleted_at: null,
+                // status: ProductStatusEnum.PUBLISHED,
+                // is_active: true,
+                deletedAt: null,
             },
             include,
         });
@@ -428,7 +582,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
         const { where, include, order, limit, offset } = options || {};
 
         return this.productModel.findAndCountAll({
-            where: { ...where, deleted_at: null },
+            where: { ...where, deletedAt: null },
             include: include || [
                 {
                     model: SectionModel,
@@ -487,24 +641,37 @@ export class ProductRepository extends BaseRepository<ProductModel> {
             ],
         });
     }
-
+    /**
+     * Flash deals = published products where at least one variant has
+     * `compare_at_price > price`. Ordered by the deepest discount % across
+     * the product's variants.
+     *
+     * Returns products with their variants eagerly loaded so the caller can
+     * render the "from $X (was $Y)" badge without a second query.
+     */
     async findFlashDeals(limit: number = 10): Promise<ProductModel[]> {
-        return this.productModel.findAll({
+        const products = await this.productModel.findAll({
             where: {
                 status: ProductStatusEnum.PUBLISHED,
                 is_active: true,
-                [Op.or]: [
-                    { compare_at_price: { [Op.ne]: null } },
-                    { is_featured: true },
-                ],
-                [Op.and]: Sequelize.where(
-                    Sequelize.literal(
-                        `(base_price < compare_at_price OR compare_at_price IS NOT NULL)`,
-                    ),
-                    true,
-                ),
+                vendor_id: sellingVendorIds(),
             },
             include: [
+                {
+                    model: ProductVariantModel,
+                    as: 'variants',
+                    required: true, // INNER JOIN — only products that have a discounted variant
+                    where: {
+                        status: VariantStatusEnum.ACTIVE,
+                        price: { [Op.gt]: 0 },
+                        compare_at_price: { [Op.ne]: null },
+                        [Op.and]: Sequelize.where(
+                            Sequelize.col('variants.compare_at_price'),
+                            Op.gt,
+                            Sequelize.col('variants.price'),
+                        ),
+                    },
+                },
                 {
                     model: SectionModel,
                     as: 'section',
@@ -519,13 +686,27 @@ export class ProductRepository extends BaseRepository<ProductModel> {
             order: [
                 [
                     Sequelize.literal(
-                        `((compare_at_price - base_price) / compare_at_price * 100)`,
+                        `(
+                            SELECT MAX(
+                            (v.compare_at_price - v.price) / v.compare_at_price * 100
+                            )
+                            FROM product_variants v
+                            WHERE v.product_id = "ProductModel"."id"
+                            AND v.compare_at_price IS NOT NULL
+                            AND v.compare_at_price > v.price
+                            AND v.deletedAt IS NULL
+                        )`,
                     ),
                     'DESC',
                 ],
+                ['is_featured', 'DESC'],
+                ['created_at', 'DESC'],
             ],
             limit,
+            subQuery: false, // we intentionally want variants joined in the outer query
         });
+
+        return products;
     }
 
     async findBestSellers(limit: number = 8): Promise<ProductModel[]> {
@@ -533,6 +714,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
             where: {
                 status: ProductStatusEnum.PUBLISHED,
                 is_active: true,
+                vendor_id: sellingVendorIds(),
             },
             include: [
                 {
@@ -556,6 +738,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
             where: {
                 status: ProductStatusEnum.PUBLISHED,
                 is_active: true,
+                vendor_id: sellingVendorIds(),
             },
             include: [
                 {
@@ -582,6 +765,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
             where: {
                 status: ProductStatusEnum.PUBLISHED,
                 is_active: true,
+                vendor_id: sellingVendorIds(),
             },
             include: [
                 {
@@ -614,7 +798,8 @@ export class ProductRepository extends BaseRepository<ProductModel> {
             where: {
                 status: ProductStatusEnum.PUBLISHED,
                 is_active: true,
-                created_at: { [Op.gte]: thirtyDaysAgo },
+                vendor_id: sellingVendorIds(),
+                createdAt: { [Op.gte]: thirtyDaysAgo },
             },
             include: [
                 {
@@ -628,7 +813,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                     attributes: ['id', 'business_name', 'total_ratings', 'is_verified'],
                 },
             ],
-            order: [['created_at', 'DESC']],
+            order: [['createdAt', 'DESC']],
             limit,
         });
     }
@@ -638,6 +823,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
             where: {
                 status: ProductStatusEnum.PUBLISHED,
                 is_active: true,
+                vendor_id: sellingVendorIds(),
                 is_featured: true,
             },
             include: [
@@ -652,7 +838,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                     attributes: ['id', 'business_name', 'total_ratings', 'is_verified'],
                 },
             ],
-            order: [['created_at', 'ASC']],
+            order: [['createdAt', 'ASC']],
             limit,
         });
     }
@@ -670,22 +856,22 @@ export class ProductRepository extends BaseRepository<ProductModel> {
         let order = [];
         switch (sort) {
             case 'price_asc':
-                order = [['base_price', 'ASC']];
+                order = [['min_variant_price', 'ASC']];
                 break;
             case 'price_desc':
-                order = [['base_price', 'DESC']];
+                order = [['min_variant_price', 'DESC']];
                 break;
             case 'rating':
-                order = [['rating', 'DESC']];
+                order = [['average_rating', 'DESC']];
                 break;
             case 'newest':
-                order = [['created_at', 'DESC']];
+                order = [['createdAt', 'DESC']];
                 break;
             case 'popular':
                 order = [['sales_count', 'DESC']];
                 break;
             default:
-                order = [['created_at', 'DESC']];
+                order = [['createdAt', 'DESC']];
         }
 
         return this.productModel.findAndCountAll({
@@ -693,6 +879,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                 section_id: categoryId,
                 status: ProductStatusEnum.PUBLISHED,
                 is_active: true,
+                vendor_id: sellingVendorIds(),
             },
             include: [
                 {
@@ -723,10 +910,10 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                     { name: { [Op.iLike]: `%${query}%` } },
                     { description: { [Op.iLike]: `%${query}%` } },
                     { short_description: { [Op.iLike]: `%${query}%` } },
-                    { meta_keywords: { [Op.iLike]: `%${query}%` } },
                 ],
                 status: ProductStatusEnum.PUBLISHED,
                 is_active: true,
+                vendor_id: sellingVendorIds(),
             },
             include: [
                 {
@@ -771,11 +958,9 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                 'id',
                 'name',
                 'slug',
-                'base_price',
                 'min_variant_price',
                 'max_variant_price',
                 'product_type',
-                'thumbnail_url',
             ],
             include: [
                 {
@@ -829,7 +1014,6 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                     model: InventoryModel,
                     attributes: [
                         'stock_quantity',
-                        'quantity',
                         'reserved_quantity',
                         'stock_status',
                         'allow_backorders',
@@ -852,11 +1036,50 @@ export class ProductRepository extends BaseRepository<ProductModel> {
         });
     }
 
-    async findByVendorId(vendorId: number) {
+    /** One page of a vendor's products (admin list). */
+    async findByVendorId(
+        vendorId: number,
+        q: {
+            page?: number;
+            limit?: number;
+            status?: string;
+            product_type?: string;
+            store_id?: number;
+            search?: string;
+            sortBy?: string;
+            sortOrder?: 'ASC' | 'DESC';
+        } = {},
+    ) {
+        const page = q.page ?? 1;
+        const limit = q.limit ?? 20;
+        const where: any = { vendor_id: vendorId };
+        if (q.status) where.status = q.status;
+        if (q.product_type) where.product_type = q.product_type;
+        if (q.store_id) where.store_id = q.store_id;
+        const search = q.search?.trim();
+        if (search) {
+            const like = this.model.sequelize!.escape(`%${search}%`);
+            where[Op.or] = [
+                { name: { [Op.iLike]: `%${search}%` } },
+                {
+                    id: {
+                        [Op.in]: Sequelize.literal(
+                            `(SELECT product_id FROM product_variants WHERE sku ILIKE ${like} AND deleted_at IS NULL)`,
+                        ),
+                    },
+                },
+            ];
+        }
+        const sortable = ['created_at', 'name', 'min_variant_price', 'status'];
+        const sortBy = sortable.includes(q.sortBy ?? '') ? q.sortBy! : 'created_at';
+        const sortOrder = q.sortOrder === 'ASC' ? 'ASC' : 'DESC';
         return this.model.findAndCountAll({
-            where: {
-                vendor_id: vendorId,
-            },
+            where,
+            limit,
+            offset: (page - 1) * limit,
+            order: [[sortBy, sortOrder], ['id', 'DESC']],
+            // Variants are one-to-many: count products, not joined rows.
+            distinct: true,
             include: [
                 {
                     model: VendorModel,
@@ -872,6 +1095,11 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                     attributes: ['id', 'name', 'description', 'slug'],
                 },
                 {
+                    model: SectionModel,
+                    as: 'section',
+                    attributes: ['id', 'name', 'slug'],
+                },
+                {
                     model: ProductVariantModel,
                     as: 'variants',
                     include: [
@@ -883,15 +1111,15 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                                 { model: AttributeValueModel, as: 'attribute_value' },
                             ],
                         },
+                        { model: InventoryModel },
                     ],
                 },
-                { model: InventoryModel },
-                {
-                    model: MediaModel,
-                    as: 'gallery_images',
-                    where: { entity_type: MediaEntityTypeEnum.PRODUCT },
-                    required: false,
-                },
+                // {
+                //     model: MediaModel,
+                //     as: 'gallery_images',
+                //     where: { entity_type: MediaEntityTypeEnum.PRODUCT },
+                //     required: false,
+                // },
                 {
                     model: MediaModel,
                     as: 'featured_image',
@@ -934,9 +1162,9 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                                 { model: AttributeValueModel, as: 'attribute_value' },
                             ],
                         },
+                        { model: InventoryModel },
                     ],
                 },
-                { model: InventoryModel },
                 {
                     model: MediaModel,
                     as: 'gallery_images',

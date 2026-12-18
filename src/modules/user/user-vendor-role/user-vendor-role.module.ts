@@ -1,6 +1,5 @@
 import { Module } from '@nestjs/common';
 import { SequelizeModule } from '@nestjs/sequelize';
-import { UserVendorRoleController } from './user-vendor-role.controller';
 import { UserVendorRoleService } from './user-vendor-role.service';
 import { UserVendorRoleRepository } from './user-vendor-role.repository';
 import {
@@ -14,7 +13,8 @@ import {
     SequelizeModule.forFeature([UserModel, VendorModel, UserVendorRoleModel]),
   ],
   providers: [UserVendorRoleRepository, UserVendorRoleService],
-  controllers: [UserVendorRoleController],
+  // UserVendorRoleController deliberately not mounted: anyone could grant themselves any role on any vendor; owner roles are assigned inside VendorService.create.
+  controllers: [],
   exports: [UserVendorRoleRepository, UserVendorRoleService],
 })
 export class UserVendorRoleModule { }

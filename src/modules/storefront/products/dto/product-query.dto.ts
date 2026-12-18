@@ -1,7 +1,7 @@
 
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsString, IsNumber, Min, Max, IsIn, IsArray, IsEnum } from 'class-validator';
-import { Type } from 'class-transformer';
+import { IsOptional, IsString, IsNumber, IsInt, Min, Max, IsIn, IsArray, IsEnum, IsBoolean } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
 
 export enum ProductSortField {
     NAME = 'name',
@@ -38,6 +38,16 @@ export class ProductQueryDto {
     @Type(() => Number)
     @IsNumber()
     categoryId?: number;
+
+    @ApiPropertyOptional({
+        description: "Vendor business category: products of vendors in it (the storefront's category pages)",
+        example: 1,
+    })
+    @IsOptional()
+    @Type(() => Number)
+    @IsInt()
+    @Min(1)
+    vendorCategoryId?: number;
 
     @ApiPropertyOptional({ description: 'Vendor ID', example: 10 })
     @IsOptional()
@@ -146,7 +156,9 @@ export class ProductQueryDto {
         example: true
     })
     @IsOptional()
-    @Type(() => Boolean)
+    // "false" must stay false (Boolean("false") is true).
+    @Transform(({ value }) => (value === true || value === 'true' ? true : value === false || value === 'false' ? false : value))
+    @IsBoolean()
     inStock?: boolean;
 
     @ApiPropertyOptional({

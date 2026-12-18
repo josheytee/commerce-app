@@ -1,22 +1,41 @@
+// src/infrastructure/database/models/attribute.model.ts
 import {
   Table,
   Column,
   Model,
   PrimaryKey,
   AutoIncrement,
-  DataType,
   AllowNull,
-  Unique,
+  DataType,
   HasMany,
+  Default,
+  CreatedAt,
+  UpdatedAt,
+  Unique,
   Index,
+  BelongsTo,
+  ForeignKey,
 } from 'sequelize-typescript';
 import { AttributeValueModel } from './attribute-value.model';
-import { AttributeTypeEnum } from 'src/shared';
+import { ProductVariantAttributeValueModel } from './product-variant-attribute-values.model';
+import { VendorModel } from './vendor.model';
+
+export enum AttributeTypeEnum {
+  TEXT = 'text',        // free-form text input
+  SELECT = 'select',    // single choice from a list
+  COLOR = 'color',      // color swatch (requires color_code on values)
+  NUMBER = 'number',    // numeric input
+  BOOLEAN = 'boolean',  // yes/no
+}
 
 @Table({
-  tableName: 'attributes',
   timestamps: true,
   underscored: true,
+  tableName: 'attributes',
+  indexes: [
+    { fields: ['slug'], name: 'attributes_slug_idx' },
+    { fields: ['name'], name: 'attributes_name_idx' },
+  ],
 })
 export class AttributeModel extends Model<AttributeModel> {
   @PrimaryKey
@@ -24,41 +43,61 @@ export class AttributeModel extends Model<AttributeModel> {
   @Column
   id: number;
 
-  @AllowNull(false)
-  @Column({ type: DataType.STRING(100) })
-  name: string; // "Color"
+  // ============ OWNERSHIP ============
+  // NULL = platform attribute (admin-managed, global)
+  // set  = vendor-owned attribute
+  @ForeignKey(() => VendorModel)
+  @AllowNull(true)
+  @Column
+  vendor_id: number | null;
 
+  @BelongsTo(() => VendorModel, {
+    foreignKey: 'vendor_id',
+    as: 'vendor',
+  })
+  vendor: VendorModel;
+
+  @AllowNull(false)
   @Unique
-  @AllowNull(false)
   @Column({ type: DataType.STRING(100) })
-  code: string; // "color" (URL-friendly)
+  name: string;
 
-  @Column({ type: DataType.TEXT })
-  description: string;
+  @AllowNull(false)
+  @Unique
+  @Column({ type: DataType.STRING(120) })
+  slug: string;
 
+  @Default(AttributeTypeEnum.SELECT)
   @AllowNull(false)
   @Column({
     type: DataType.ENUM(...Object.values(AttributeTypeEnum)),
-    defaultValue: AttributeTypeEnum.SELECT,
   })
   type: AttributeTypeEnum;
 
-  @Column({ type: DataType.INTEGER, defaultValue: 0 })
-  sort_order: number; // Display order in filters
+  @AllowNull(true)
+  @Column({ type: DataType.TEXT })
+  description: string | null;
 
-  @Column({ type: DataType.BOOLEAN, defaultValue: true })
-  is_filterable: boolean; // Show in sidebar filters?
+  @Default(0)
+  @AllowNull(false)
+  @Column({ type: DataType.INTEGER })
+  sort_order: number;
 
-  @Column({ type: DataType.BOOLEAN, defaultValue: true })
-  is_visible: boolean; // Show on product page?
+  @Default(true)
+  @AllowNull(false)
+  @Column({ type: DataType.BOOLEAN })
+  is_active: boolean;
 
-  @Column({ type: DataType.BOOLEAN, defaultValue: false })
-  is_variant_attribute: boolean; // Can be used for variants?
-
-  @Column({ type: DataType.BOOLEAN, defaultValue: false })
-  is_required: boolean;
-
-  // Predefined values for SELECT/MULTI_SELECT types
-  @HasMany(() => AttributeValueModel)
+  @HasMany(() => AttributeValueModel, {
+    foreignKey: 'attribute_id',
+    as: 'values',
+    onDelete: 'CASCADE',
+  })
   values: AttributeValueModel[];
+
+  @HasMany(() => ProductVariantAttributeValueModel, {
+    foreignKey: 'attribute_id',
+    as: 'variant_assignments',
+  })
+  variant_assignments: ProductVariantAttributeValueModel[];
 }

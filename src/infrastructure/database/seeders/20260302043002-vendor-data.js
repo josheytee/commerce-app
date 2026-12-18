@@ -214,26 +214,33 @@ const generateVendors = (
   const categories =
     existingCategories.length > 0 ? existingCategories : BUSINESS_CATEGORIES;
 
+  const usedSlugs = new Set();
   for (let i = 1; i <= count; i++) {
     const category = categories[Math.floor(Math.random() * categories.length)];
     const businessName = generateBusinessName(category);
-    const isVerified = Math.random() > 0.3; // 70% verified
-    const status = statuses[Math.floor(Math.random() * statuses.length)];
+    // Vendor 1 belongs to the test login (vendor@ojalanta.com): active.
+    const isVerified = i === 1 || Math.random() > 0.3; // 70% verified
+    const status =
+      i === 1 ? 'active' : statuses[Math.floor(Math.random() * statuses.length)];
     const ratingAverage = parseFloat((Math.random() * 2 + 3).toFixed(1)); // 3.0 - 5.0
     const totalRatings = Math.floor(Math.random() * 500) + 10;
     const totalReviews = Math.floor(Math.random() * 200) + 5;
 
-    // Assign user_id from existing users if provided, otherwise use a range
+    // Vendor-owner users take vendors in turn (some own two).
     const userId =
       existingUsers.length > 0
-        ? existingUsers[Math.floor(Math.random() * existingUsers.length)]
+        ? existingUsers[(i - 1) % existingUsers.length]
         : Math.floor(Math.random() * 50) + 1;
+
+    let slug = faker.helpers.slugify(businessName.toLowerCase());
+    if (usedSlugs.has(slug)) slug = `${slug}-${i}`;
+    usedSlugs.add(slug);
 
     vendors.push({
       id: i,
-      slug: faker.helpers.slugify(businessName.toLowerCase()),
+      slug,
       business_name: businessName,
-      business_phone: faker.phone.number('+234 80########'),
+      business_phone: `+234803${faker.string.numeric(7)}`,
       business_email: faker.internet.email({
         firstName: businessName.toLowerCase().replace(/\s/g, ''),
       }),
@@ -269,19 +276,15 @@ const generateVendors = (
   return vendors;
 };
 
-// Generate featured vendor data
-const generateFeaturedVendors = (baseVendors) => {
-  // Select top-rated vendors as featured
-  const sortedVendors = [...baseVendors].sort(
-    (a, b) => b.rating_average - a.rating_average,
-  );
-  const featuredVendors = sortedVendors.slice(0, 10);
-
-  // Update featured vendors
-  return baseVendors.map((vendor) => ({
-    ...vendor,
-    is_default: featuredVendors.some((fv) => fv.id === vendor.id),
-  }));
+// vendors.is_default is the owner's default business (the one the admin opens
+// first), so each owner gets exactly one: their first vendor.
+const markDefaultVendors = (baseVendors) => {
+  const seen = new Set();
+  return baseVendors.map((vendor) => {
+    const isDefault = !seen.has(vendor.user_id);
+    seen.add(vendor.user_id);
+    return { ...vendor, is_default: isDefault };
+  });
 };
 
 // Create media entries for vendors
@@ -348,9 +351,14 @@ const generateVendorMedia = (vendors) => {
 module.exports = {
   async up(queryInterface, Sequelize) {
     // First, get existing users and categories if needed
-    const users = await queryInterface.sequelize.query(`SELECT id FROM users`, {
-      type: queryInterface.sequelize.QueryTypes.SELECT,
-    });
+    // Vendor owners: the user seeder's 'Vendor@123' block, test login first.
+    const users = await queryInterface.sequelize.query(
+      `SELECT id FROM users
+        WHERE email = 'vendor@ojalanta.com'
+           OR id BETWEEN 10 AND 54
+        ORDER BY (email = 'vendor@ojalanta.com') DESC, id`,
+      { type: queryInterface.sequelize.QueryTypes.SELECT },
+    );
 
     const categories = await queryInterface.sequelize.query(
       `SELECT id, name FROM categories LIMIT 20;`,
@@ -364,8 +372,18 @@ module.exports = {
     // Generate 50 vendors
     let vendors = generateVendors(50, userIds, categoryData);
 
-    // Mark some vendors as featured
-    vendors = generateFeaturedVendors(vendors);
+    vendors = markDefaultVendors(vendors);
+
+    // Staff come from customers who own nothing (not the test customer), so
+    // the test vendor login belongs to vendor 1 only.
+    const staffPool = (
+      await queryInterface.sequelize.query(
+        `SELECT id FROM users
+          WHERE id > 54 AND email <> 'customer@ojalanta.com'
+          ORDER BY id`,
+        { type: queryInterface.sequelize.QueryTypes.SELECT },
+      )
+    ).map((u) => u.id);
 
     // Insert vendors
     await queryInterface.bulkInsert('vendors', vendors, {});
@@ -406,9 +424,8 @@ module.exports = {
       }
 
       // Occasionally add additional staff (store managers, etc.)
-      if (Math.random() > 0.7 && vendor.user_id) {
-        // Find another user to be staff (in production, you'd have more users)
-        const otherUser = userIds.find((id) => id !== vendor.user_id);
+      if (Math.random() > 0.7 && vendor.user_id && staffPool.length) {
+        const otherUser = faker.helpers.arrayElement(staffPool);
         if (otherUser) {
           userVendorRoles.push({
             id: mappingId++,

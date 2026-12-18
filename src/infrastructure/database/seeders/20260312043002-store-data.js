@@ -2,41 +2,6 @@
 
 const { faker } = require('@faker-js/faker');
 
-// Nigerian states and cities data
-const NIGERIAN_STATES = [
-  { id: 1, name: 'Lagos', capital: 'Ikeja' },
-  { id: 2, name: 'Abuja FCT', capital: 'Abuja' },
-  { id: 3, name: 'Rivers', capital: 'Port Harcourt' },
-  { id: 4, name: 'Kano', capital: 'Kano' },
-  { id: 5, name: 'Oyo', capital: 'Ibadan' },
-  { id: 6, name: 'Edo', capital: 'Benin City' },
-  { id: 7, name: 'Enugu', capital: 'Enugu' },
-  { id: 8, name: 'Ogun', capital: 'Abeokuta' },
-  { id: 9, name: 'Delta', capital: 'Asaba' },
-  { id: 10, name: 'Anambra', capital: 'Awka' },
-];
-
-const NIGERIAN_CITIES = {
-  1: [
-    'Ikeja',
-    'Victoria Island',
-    'Lekki',
-    'Surulere',
-    'Yaba',
-    'Ikorodu',
-    'Badagry',
-  ],
-  2: ['Garki', 'Wuse', 'Maitama', 'Jabi', 'Kubwa', 'Gwagwalada'],
-  3: ['Port Harcourt', 'Rumuokoro', 'Eleme', 'Trans Amadi', 'GRA'],
-  4: ['Kano', 'Ungogo', 'Gwale', 'Fagge', 'Dala'],
-  5: ['Ibadan', 'Oyo', 'Ogbomosho', 'Oyo Town', 'Saki'],
-  6: ['Benin City', 'Uromi', 'Ekpoma', 'Auchi', 'Irrua'],
-  7: ['Enugu', 'Nsukka', 'Awgu', 'Udi', 'Oji River'],
-  8: ['Abeokuta', 'Ijebu Ode', 'Sagamu', 'Ifo', 'Ota'],
-  9: ['Asaba', 'Warri', 'Sapele', 'Ughelli', 'Agbor'],
-  10: ['Awka', 'Onitsha', 'Nnewi', 'Ekwulobia', 'Ihiala'],
-};
-
 // Store name prefixes and suffixes
 const STORE_PREFIXES = [
   'Super',
@@ -216,11 +181,9 @@ const generateTags = (vendorCategory) => {
 };
 
 // Generate address for store
-const generateStoreAddress = (storeId, vendorId, storeIndex) => {
-  const stateId = Math.floor(Math.random() * NIGERIAN_STATES.length) + 1;
-  const state = NIGERIAN_STATES.find((s) => s.id === stateId);
-  const cities = NIGERIAN_CITIES[stateId] || NIGERIAN_CITIES[1];
-  const city = cities[Math.floor(Math.random() * cities.length)];
+// `places` are seeded city rows ({ city_id, state_id, country_id }).
+const generateStoreAddress = (storeId, vendorId, storeIndex, places) => {
+  const place = places[Math.floor(Math.random() * places.length)];
 
   const streetNames = [
     'Main Road',
@@ -242,7 +205,7 @@ const generateStoreAddress = (storeId, vendorId, storeIndex) => {
       Math.floor(Math.random() * 5)
     ],
     contact_name: `Store Manager - ${storeIndex}`,
-    contact_phone: faker.phone.number('+234 80########'),
+    contact_phone: `+234803${faker.string.numeric(7)}`,
     address_line1: `${buildingNumber} ${streetName}`,
     address_line2:
       Math.random() > 0.5
@@ -254,11 +217,10 @@ const generateStoreAddress = (storeId, vendorId, storeIndex) => {
       'Beside Police Station',
       'Next to Hospital',
     ][Math.floor(Math.random() * 4)],
-    city_id: stateId,
-    city: city,
-    state_id: stateId,
-    country_id: 1, // Nigeria
-    postal_code: faker.location.zipCode(),
+    city_id: place.city_id,
+    state_id: place.state_id,
+    country_id: place.country_id,
+    postal_code: faker.string.numeric(6),
     po_box:
       Math.random() > 0.7
         ? `PO Box ${Math.floor(Math.random() * 10000)}`
@@ -266,15 +228,16 @@ const generateStoreAddress = (storeId, vendorId, storeIndex) => {
     is_default: false,
     is_verified: Math.random() > 0.2,
     delivery_instructions: Math.random() > 0.5 ? 'Call before delivery' : null,
-    latitude: faker.location.latitude(),
-    longitude: faker.location.longitude(),
+    // Around Lagos.
+    latitude: 6.45 + Math.random() * 0.2,
+    longitude: 3.3 + Math.random() * 0.3,
     created_at: new Date(),
     updated_at: new Date(),
   };
 };
 
 // Generate addresses for stores
-const generateAddresses = (stores) => {
+const generateAddresses = (stores, places) => {
   const addresses = [];
   let addressId = 1;
 
@@ -283,7 +246,7 @@ const generateAddresses = (stores) => {
     const numAddresses = Math.floor(Math.random() * 2) + 1;
 
     for (let i = 0; i < numAddresses; i++) {
-      const address = generateStoreAddress(store.id, store.vendor_id, i + 1);
+      const address = generateStoreAddress(store.id, store.vendor_id, i + 1, places);
       address.id = addressId++;
 
       // Set first address as default
@@ -305,7 +268,8 @@ const generateStores = async (queryInterface, limit = 30) => {
     `SELECT v.id, v.business_name, c.name as category_name 
      FROM vendors v
      LEFT JOIN categories c ON v.category_id = c.id
-     WHERE v.status = 'active' 
+     WHERE v.status = 'active'
+     ORDER BY v.id
      LIMIT ${limit};`,
     { type: queryInterface.sequelize.QueryTypes.SELECT },
   );
@@ -326,7 +290,11 @@ const generateStores = async (queryInterface, limit = 30) => {
     for (let i = 0; i < numStores; i++) {
       const storeName = generateStoreName(vendor, i);
       const slug = generateSlug(storeName, vendor.id, i);
-      const status = statuses[Math.floor(Math.random() * statuses.length)];
+      // The test vendor's (vendor 1) first store is always open.
+      const status =
+        vendor.id === 1 && i === 0
+          ? 'active'
+          : statuses[Math.floor(Math.random() * statuses.length)];
       const isVerified = status === 'active' && Math.random() > 0.3;
       const isFeatured = isVerified && Math.random() > 0.8;
 
@@ -372,8 +340,19 @@ module.exports = {
       `SELECT setval('stores_id_seq', (SELECT MAX(id) FROM stores));`,
     );
 
+    // Store addresses use seeded Nigerian cities (location seeder).
+    const places = await queryInterface.sequelize.query(
+      `SELECT c.id AS city_id, s.id AS state_id, s.country_id
+         FROM cities c
+         JOIN states s ON s.id = c.state_id
+         JOIN countries co ON co.id = s.country_id
+        WHERE co.name = 'Nigeria'`,
+      { type: queryInterface.sequelize.QueryTypes.SELECT },
+    );
+    if (!places.length) throw new Error('Run the location seeder first: no Nigerian cities');
+
     // Generate addresses for stores
-    const addresses = generateAddresses(stores);
+    const addresses = generateAddresses(stores, places);
 
     if (addresses.length > 0) {
       await queryInterface.bulkInsert('addresses', addresses, {});

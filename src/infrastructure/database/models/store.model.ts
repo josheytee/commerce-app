@@ -23,6 +23,8 @@ import { StoreStatusEnum } from 'src/shared';
 @Table({
   timestamps: true,
   underscored: true,
+  // Soft delete: orders keep pointing at the stores they were placed with.
+  paranoid: true,
   tableName: 'stores',
 })
 export class StoreModel extends Model<StoreModel> {
@@ -96,9 +98,14 @@ export class StoreModel extends Model<StoreModel> {
   @HasMany(() => SectionModel)
   sections: SectionModel[];
 
-  @HasMany(() => InventoryModel)
-  inventories: InventoryModel[];
+  // @HasMany(() => InventoryModel)
+  // inventories: InventoryModel[];
 
   @BelongsToMany(() => RoleModel, () => UserStoreRoleModel)
   roles: RoleModel[];
+  fulfillment_types: any;
+
+  /** Customers may cancel a booking for free until this many hours before it starts. */
+  @Column({ type: DataType.INTEGER, allowNull: false, defaultValue: 24 })
+  booking_cancel_cutoff_hours: number;
 }

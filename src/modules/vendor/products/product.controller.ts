@@ -1,3 +1,4 @@
+import { OwnedChildren } from 'src/modules/user/permission/vendor-scope.decorator';
 import {
   Controller,
   Get,
@@ -23,16 +24,16 @@ import {
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
-import { PermissionsGuard } from 'src/modules/user/permission/permissions.guard';
 import { Permissions } from 'src/modules/user/permission/permissions.decorator';
-import { CreateProductWithVariantsDto, UpdateProductDto } from './dto';
+import { CreateProductWithVariantsDto, UpdateProductDto, VendorProductQueryDto } from './dto';
+import { PermissionsGuard } from 'src/modules/user/permission/permissions.guard';
 import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
-import { Public } from 'src/modules/auth/decorators/public.decorator';
 
 @ApiTags('Vendor - Products')
 @Controller('vendors/:vendorId/products')
 @ApiBearerAuth()
 @UseGuards(TokenAuthGuard, PermissionsGuard)
+@OwnedChildren({ from: 'product', param: 'id' })
 export class ProductController {
   constructor(private readonly productService: ProductService) { }
 
@@ -136,12 +137,11 @@ export class ProductController {
     @Param('vendorId', ParseIntPipe) vendorId: number,
     @Body() data: CreateProductWithVariantsDto,
   ): Promise<ProductModel> {
-    return this.productService.create({ ...data, vendor_id: vendorId });
+    return this.productService.create({ ...data }, vendorId);
   }
 
   @Get('search')
   @ApiSuccessResponse(ProductModel)
-  @Public()
   async searchByAttributes(
     @Query('attributes') attributes: { attributeId: number; value: string }[],
   ) {
@@ -151,22 +151,15 @@ export class ProductController {
   @Get()
   @ApiSuccessResponse(ProductModel)
   @Permissions('product:view')
-  @Public()
-  async findAll(@Param('vendorId', ParseIntPipe) vendorId: number) {
-    const data = await this.productService.findAllByVendor(vendorId);
-
-    return {
-      items: data.rows,
-
-      meta: {
-        count: data.rows.length,
-      },
-    };
+  findAll(
+    @Param('vendorId', ParseIntPipe) vendorId: number,
+    @Query() query: VendorProductQueryDto,
+  ) {
+    return this.productService.findAllByVendor(vendorId, query);
   }
 
   @Get(':id')
   @Permissions('product:view')
-  @Public()
   @ApiSuccessResponse(ProductModel)
   findOne(
     @Param('id') id: number,
@@ -189,7 +182,10 @@ export class ProductController {
   @Delete(':id')
   @ApiSuccessResponse(ProductModel)
   @Permissions('product:delete')
-  remove(@Param('id') id: number): Promise<void> {
-    return this.productService.remove(id);
+  async remove(
+    @Param('vendorId', ParseIntPipe) vendorId: number,
+    @Param('id') id: number,
+  ): Promise<void> {
+    await this.productService.deleteProduct(vendorId, id);
   }
 }

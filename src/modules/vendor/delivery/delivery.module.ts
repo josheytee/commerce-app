@@ -13,13 +13,12 @@ import {
   FulfillmentRepository,
   InventoryRepository,
   OrderRepository,
-  RiderRepository,
   VariantRepository,
 } from 'src/infrastructure/database/repositories';
 import { DeliveryBatchModel } from 'src/infrastructure/database/models/delivery-batches.model';
-import { MapsService, RiderAssignmentService, RiderService } from './services';
+import { MapsService } from './services';
 import { TrackingService } from '../tracking/tracking.service';
-import { DeliveryController, RiderController } from './controllers';
+import { DeliveryController } from './controllers';
 import { BatchService } from './services/batch.service';
 import { FulfillmentService } from './services/fulfillment.service';
 
@@ -40,18 +39,14 @@ import { FulfillmentService } from './services/fulfillment.service';
     InventoryRepository,
     OrderRepository,
     VariantRepository,
-    RiderService,
     FulfillmentRepository,
     FulfillmentService,
-    RiderAssignmentService,
     TrackingService,
     BatchService,
-    RiderRepository,
     MapsService,
   ],
   controllers: [
     DeliveryController,
-    RiderController,
     // FulfillmentController,
   ],
   exports: [DeliveryService],

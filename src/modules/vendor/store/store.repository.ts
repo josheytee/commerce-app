@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/sequelize';
 import { BaseRepository } from 'src/infrastructure/database/repositories/base.repository';
-import { UserModel, StoreModel, VendorModel } from 'src/infrastructure';
+import { UserModel, StoreModel, VendorModel, AddressModel } from 'src/infrastructure';
 
 @Injectable()
 export class StoreRepository extends BaseRepository<StoreModel> {
@@ -54,6 +54,11 @@ export class StoreRepository extends BaseRepository<StoreModel> {
                         },
                     ],
                 },
+                {
+                    model: AddressModel,
+                    as: 'address'
+
+                }
             ],
         });
 
@@ -65,25 +70,12 @@ export class StoreRepository extends BaseRepository<StoreModel> {
         storeId: number,
     ): Promise<StoreModel> {
         // Direct query through associations
-        const store = await StoreModel.findOne({
-            where: { id: storeId }, // Filter by store ID
-            include: [
-                {
-                    model: VendorModel,
-                    as: 'vendor',
-                    required: true,
-                    where: { id: vendorId }, // Filter by vendor ID
-                    include: [
-                        {
-                            model: UserModel,
-                            as: 'user',
-                            required: true,
-                            attributes: [], // Don't need to return user data
-                        },
-                    ],
-                },
-            ],
+
+        // Returns the model instance (not a plain object): callers update
+        // and destroy it.
+        return StoreModel.findOne({
+            where: { id: storeId, vendor_id: vendorId },
+            include: [{ model: AddressModel, as: 'address' }],
         });
-        return store;
     }
 }

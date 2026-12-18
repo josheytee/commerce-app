@@ -1,69 +1,87 @@
 import {
+  Body,
   Controller,
   Get,
-  Post,
-  Body,
+  HttpCode,
+  HttpStatus,
   Param,
   Patch,
-  Delete,
-  UseGuards,
+  ParseIntPipe,
+  Post,
+  Query,
   Req,
+  UseGuards,
 } from '@nestjs/common';
-import { VendorService } from '../../vendor/onboarding/vendor.service';
-import { VendorModel } from 'src/infrastructure/database/models/vendor.model';
-import { TokenAuthGuard } from '../../../modules/auth/token-auth.guard';
-import { AuthenticatedRequest } from '../../../modules/auth/interfaces/authenticated-request.interface';
-import { CreateVendorDto } from '../../vendor/onboarding/dto';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { ApiSuccessResponse } from 'src/shared/dto/common/api.response';
-import { PermissionsGuard } from 'src/modules/user/permission/permissions.guard';
-import { Permissions } from 'src/modules/user/permission/permissions.decorator';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Request } from 'express';
+import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
+import { PlatformAdminGuard } from 'src/shared/guards/platform-admin.guard';
+import { AdminActor, AdminVendorService } from './admin-vendor.service';
+import { AdminVendorQueryDto, VendorCommissionDto, VendorDecisionDto, VendorReasonDto } from './admin-vendor.dto';
 
+function actor(req: Request): AdminActor {
+  return {
+    userId: (req as any).user.id,
+    ip: req.ip,
+    userAgent: req.headers['user-agent'],
+  };
+}
+
+@ApiTags('Admin - Vendor verification')
 @ApiBearerAuth()
-@ApiTags('Admin - Vendors')
+@UseGuards(TokenAuthGuard, PlatformAdminGuard)
 @Controller('admin/vendors')
-@UseGuards(TokenAuthGuard, PermissionsGuard)
 export class AdminVendorController {
-  constructor(private readonly vendorService: VendorService) { }
-  // # Should be sequential:
-  // POST /api/vendors/onboarding/start
-  // POST /api/vendors/onboarding/verify-document
-  // POST /api/vendors/onboarding/complete
-  @Post()
-  @ApiSuccessResponse(VendorModel)
-  create(
-    @Body() data: CreateVendorDto,
-    @Req() req: AuthenticatedRequest,
-  ): Promise<VendorModel> {
-    return this.vendorService.create({ ...data, ...{ user_id: req.user.id } });
-  }
+  constructor(private readonly vendors: AdminVendorService) {}
 
   @Get()
-  @Permissions('vendor:view')
-  @ApiSuccessResponse(VendorModel)
-  findAll(@Req() req: AuthenticatedRequest): Promise<VendorModel[]> {
-    const user_id = req.user.id; // Extract the user ID from the request
-    return this.vendorService.findVendorsByUserId(user_id);
+  @ApiOperation({ summary: 'Vendors by status (default: waiting for verification)' })
+  list(@Query() q: AdminVendorQueryDto) {
+    return this.vendors.list(q.status, q.page ?? 1, q.limit ?? 20);
   }
 
   @Get(':id')
-  @ApiSuccessResponse(VendorModel)
-  findOne(@Param('id') id: number): Promise<VendorModel> {
-    return this.vendorService.findById(id);
+  get(@Param('id', ParseIntPipe) id: number) {
+    return this.vendors.get(id);
   }
 
-  @Patch(':id')
-  @ApiSuccessResponse(VendorModel)
-  update(
-    @Param('id') id: number,
-    @Body() data: Partial<VendorModel>,
-  ): Promise<VendorModel> {
-    return this.vendorService.update(id, data);
+  @Get(':id/history')
+  @ApiOperation({ summary: 'Verification decisions for this vendor' })
+  history(@Param('id', ParseIntPipe) id: number) {
+    return this.vendors.history(id);
   }
 
-  @Delete(':id')
-  @ApiSuccessResponse(VendorModel)
-  remove(@Param('id') id: number): Promise<void> {
-    return this.vendorService.delete(id);
+  @Post(':id/verify')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Verify: the vendor can sell' })
+  verify(@Req() req: Request, @Param('id', ParseIntPipe) id: number, @Body() body: VendorDecisionDto) {
+    return this.vendors.decide(id, 'verify', actor(req), body.reason);
+  }
+
+  @Post(':id/reject')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Reject a pending vendor' })
+  reject(@Req() req: Request, @Param('id', ParseIntPipe) id: number, @Body() body: VendorReasonDto) {
+    return this.vendors.decide(id, 'reject', actor(req), body.reason);
+  }
+
+  @Post(':id/suspend')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Suspend an active vendor: its products leave the storefront' })
+  suspend(@Req() req: Request, @Param('id', ParseIntPipe) id: number, @Body() body: VendorReasonDto) {
+    return this.vendors.decide(id, 'suspend', actor(req), body.reason);
+  }
+
+  @Post(':id/reinstate')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Lift a suspension' })
+  reinstate(@Req() req: Request, @Param('id', ParseIntPipe) id: number, @Body() body: VendorDecisionDto) {
+    return this.vendors.decide(id, 'reinstate', actor(req), body.reason);
+  }
+
+  @Patch(':id/commission')
+  @ApiOperation({ summary: "Set the vendor's commission rate (null: platform default). Applies to new orders." })
+  commission(@Req() req: Request, @Param('id', ParseIntPipe) id: number, @Body() body: VendorCommissionDto) {
+    return this.vendors.setCommission(id, body.rate, actor(req), body.reason);
   }
 }

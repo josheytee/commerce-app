@@ -65,7 +65,7 @@ export class ProductStoreDto {
 
 export class VariantInventorySummaryDto {
     @ApiProperty({ example: 150, description: 'Total physical stock quantity' })
-    stock_quantity: number;
+    quantity: number;
 
     @ApiProperty({
         example: 145,
@@ -186,6 +186,12 @@ export class ProductVariantResponseDto {
     })
     discount_percentage: number;
 
+    @ApiPropertyOptional({ example: 7, description: 'Units that can be bought now (stock minus reserved)' })
+    available_quantity?: number;
+
+    @ApiPropertyOptional({ example: true })
+    is_in_stock?: boolean;
+
     @ApiPropertyOptional({
         example: 'https://cdn.example.com/variants/1024.jpg',
         description: 'Primary variant image URL',
@@ -263,6 +269,22 @@ export class ProductVariantResponseDto {
 export class ProductResponseDto {
     @ApiProperty({ example: 266, description: 'Unique product identifier' })
     id: number;
+
+    @ApiProperty({ example: true, description: 'Whether any variant can be bought now' })
+    in_stock: boolean;
+
+    @ApiProperty({
+        example: 12,
+        nullable: true,
+        description: 'Units available across variants (stock minus reserved); null for services and digital products',
+    })
+    available_quantity: number | null;
+
+    @ApiProperty({ example: 2, nullable: true, description: 'The variant to add to cart from a product card' })
+    default_variant_id: number | null;
+
+    @ApiProperty({ example: 3, description: 'Number of live variants; more than 1 means the buyer must choose' })
+    variant_count: number;
 
     @ApiProperty({
         example: 'Premium Wireless Headphones',
@@ -402,11 +424,11 @@ export class ProductResponseDto {
         example: '2024-01-10T08:00:00Z',
         description: 'Creation timestamp',
     })
-    created_at: Date;
+    created_at?: Date;
 
     @ApiProperty({
         example: '2024-01-15T14:30:00Z',
         description: 'Last update timestamp',
     })
-    updated_at: Date;
+    updated_at?: Date;
 }

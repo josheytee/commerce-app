@@ -1,44 +1,26 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { WinstonModule } from 'nest-winston';
-import { instance } from './config/winston-logger.config';
-import { VersioningType } from '@nestjs/common';
-import { join } from 'path';
+import { createAppLogger } from './config/winston-logger.config';
+import { Logger } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
-import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
+import { setupOpenApi } from './openapi';
+import { corsOrigins } from './shared/http-security';
+import { configureApp } from './app.setup';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
-    logger: WinstonModule.createLogger({
-      instance: instance,
-    }),
+    // Created here, after AppModule's ConfigModule has loaded .env.
+    logger: WinstonModule.createLogger({ instance: createAppLogger() }),
   });
 
-  // Serve static files
-  app.useStaticAssets(join(__dirname, '..', 'uploads'), {
-    prefix: '/uploads/',
-  });
-
-  // Enable CORS
-  app.enableCors({
-    origin: true, // Allow all origins (development only)
-    // OR specify allowed origins:
-    // origin: ['http://localhost:3000', 'https://yourdomain.com'],
-    methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
-    credentials: true, // Allow cookies and authorization headers
-    allowedHeaders: 'Content-Type, Accept, Authorization',
-    exposedHeaders: 'Content-Range, X-Content-Range',
-    preflightContinue: false,
-    optionsSuccessStatus: 204,
-  });
-
-  // Set the global prefix
-  app.setGlobalPrefix('api');
-
-  // Enable API versioning
-  app.enableVersioning({
-    type: VersioningType.URI, // Versioning via URI (/v1, /v2, etc.)
-  });
+  configureApp(app);
+  if (!corsOrigins()) {
+    Logger.warn(
+      'CORS_ORIGINS is not set: browsers on other origins cannot call this API',
+      'Bootstrap',
+    );
+  }
 
   // Ignore HMR and SSE routes
   app.use((req, res, next) => {
@@ -48,22 +30,7 @@ async function bootstrap() {
     next();
   });
 
-  const config = new DocumentBuilder()
-    .setTitle('Ojalanta API')
-    .setDescription('Multi-vendor marketplace API')
-    .setVersion('1.0')
-    .addBearerAuth() // 🔐 for JWT
-    // .addServer('http://localhost:3000')
-    // .addServer('https://commerce-app-mv98.onrender.com') // change later
-    .build();
-
-  const document = SwaggerModule.createDocument(app, config);
-
-  SwaggerModule.setup('api/docs', app, document, {
-    swaggerOptions: {
-      persistAuthorization: true, // keeps token after refresh
-    },
-  });
+  setupOpenApi(app);
 
   const port = process.env.PORT || 3000;
 

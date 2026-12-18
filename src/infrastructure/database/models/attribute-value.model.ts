@@ -1,26 +1,32 @@
+// src/infrastructure/database/models/attribute-value.model.ts
 import {
   Table,
   Column,
   Model,
   PrimaryKey,
   AutoIncrement,
+  AllowNull,
+  DataType,
   ForeignKey,
   BelongsTo,
-  DataType,
-  AllowNull,
-  HasMany,
-  Index,
+  Default,
+  CreatedAt,
+  UpdatedAt,
 } from 'sequelize-typescript';
 import { AttributeModel } from './attribute.model';
-import { ProductVariantAttributeValueModel } from './product-variant-attribute-values.model';
 
 @Table({
-  tableName: 'attribute_values',
   timestamps: true,
   underscored: true,
+  tableName: 'attribute_values',
   indexes: [
-    { fields: ['attribute_id', 'sort_order'] },
-    { fields: ['value'], name: 'attr_value_idx' }, // For search
+    { fields: ['attribute_id'], name: 'attr_values_attribute_idx' },
+    {
+      unique: true,
+      fields: ['attribute_id', 'value'],
+      name: 'attr_values_attr_value_unique',
+    },
+    { fields: ['attribute_id', 'sort_order'], name: 'attr_values_sort_idx' },
   ],
 })
 export class AttributeValueModel extends Model<AttributeValueModel> {
@@ -31,34 +37,43 @@ export class AttributeValueModel extends Model<AttributeValueModel> {
 
   @ForeignKey(() => AttributeModel)
   @AllowNull(false)
-  @Column
+  @Column({ onDelete: 'CASCADE', onUpdate: 'CASCADE' })
   attribute_id: number;
 
   @BelongsTo(() => AttributeModel, {
-    foreignKey: 'attribute_id',
-    as: 'attribute'
+    onDelete: 'CASCADE',
+    onUpdate: 'CASCADE',
   })
   attribute: AttributeModel;
 
+  // Internal value used for filtering / lookups (e.g. "red", "xl")
   @AllowNull(false)
   @Column({ type: DataType.STRING(100) })
-  value: string; // "Red"
+  value: string;
 
-  @Column({ type: DataType.STRING(100) })
-  display_value: string; // "Crimson Red" (pretty name)
+  // What the user sees ("Red", "Extra Large")
+  @AllowNull(false)
+  @Column({ type: DataType.STRING(150) })
+  display_value: string;
 
-  @Column({ type: DataType.STRING(7) }) // Hex color
-  color_code: string; // "#FF0000" for color attributes
+  // Optional hex color (only for color-type attributes)
+  @AllowNull(true)
+  @Column({ type: DataType.STRING(20) })
+  code: string | null;
 
-  @Column({ type: DataType.INTEGER, defaultValue: 0 })
+  //Optional swatch image (patterns, product photos as swatches)
+  @AllowNull(true)
+  @Column({ type: DataType.STRING(500) })
+  image_url: string | null;
+
+  @Default(0)
+  @AllowNull(false)
+  @Column({ type: DataType.INTEGER })
   sort_order: number;
 
-  @Column({ type: DataType.STRING(255) })
-  image_url: string; // Swatch image
+  @Default(true)
+  @AllowNull(false)
+  @Column({ type: DataType.BOOLEAN })
+  is_active: boolean;
 
-  @HasMany(() => ProductVariantAttributeValueModel, {
-    foreignKey: 'attribute_value_id',
-    as: 'variantAttributeValues', // Explicit alias
-  })
-  variantAttributeValues: ProductVariantAttributeValueModel[]; // For eager loading
 }

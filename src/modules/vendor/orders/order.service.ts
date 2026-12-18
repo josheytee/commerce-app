@@ -1,420 +1,2633 @@
+import { createHash, randomInt, timingSafeEqual } from 'crypto';
+// src/modules/order/order.service.ts
 import {
   BadRequestException,
-  Inject,
+  ConflictException,
+  ForbiddenException,
   Injectable,
-  InternalServerErrorException,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { InjectModel } from '@nestjs/sequelize';
-
-import { OrderSearchCriteria } from './order-search-criteria.interface';
-import { PaymentService } from 'src/infrastructure/payment/payment.service';
-import { CustomerService } from 'src/modules/user/customer/customer.service';
-import { CartItemModel, OrderItemModel, OrderModel } from 'src/infrastructure';
-import { CreateOrderDto } from './dto';
+import { Transaction, Op, WhereOptions } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
+import { nanoid } from 'nanoid';
+
+import { FlutterwavePaymentProvider } from 'src/infrastructure/payment/providers/flutterwave.provider';
+import { toTxRef } from './payments/tx-ref';
+import { assertTransition } from './order-transitions';
+import { orderItemName } from './order-item-name';
+import { orderInvoice, orderTrackingView } from './order-views';
+import { lagosInstant, toClock, toMinutes } from 'src/modules/bookings/booking-time';
+import { LedgerService } from 'src/modules/money/ledger.service';
+import { NotificationService } from 'src/modules/notifications/notification.service';
+import { RefundModel } from 'src/infrastructure/database/models/refund.model';
+import { CustomerService } from 'src/modules/user/customer/customer.service';
+import { AddressService } from 'src/modules/user/addresses/address.service';
+
 import {
-  FulfillmentRepository,
-  OrderItemRepository,
+  CartModel,
+  CartItemModel,
+  CheckoutSessionModel,
+  OrderModel,
+  OrderItemModel,
+  ProductVariantModel,
+  ProductModel,
+  StoreModel,
+  VendorModel,
+  ServiceBookingModel,
+  ShipmentModel,
+  ShipmentEventModel,
+  OrderStatusHistoryModel,
+  CustomerModel,
+  UserModel,
+  InventoryReservationModel,
+  RiderModel,
+  AddressModel,
+  CityModel,
+  StateModel,
+  CountryModel,
+  SELLING_VENDOR_STATUS,
+  commissionRateFor,
+} from 'src/infrastructure';
+
+import {
   OrderRepository,
+  OrderItemRepository,
+  CheckoutSessionRepository,
+  CartRepository,
+  ServiceBookingRepository,
+  ShipmentRepository,
+  ShipmentEventRepository,
+  OrderStatusHistoryRepository,
+  DigitalDeliveryRepository,
   VariantRepository,
+  InventoryRepository,
+  InventoryReservationRepository,
+  VendorRepository,
+  StoreRepository,
 } from 'src/infrastructure/database/repositories';
-import { InventoryService } from '../inventory/inventory.service';
-import { FulfillmentStatusEnum, OrderStatusEnum } from 'src/shared';
-import { CartRepository } from 'src/infrastructure/database/repositories/cart.repository';
-// import { PaymentService } from 'src/payment/payment.service';
+
+import { clientVendorScope } from 'src/shared/logging/request-context';
+
+/** Orders limited to the vendor of the calling API client, if any. */
+const clientVendorWhere = () => {
+  const scope = clientVendorScope();
+  return scope === undefined ? {} : { vendor_id: scope };
+};
+
+import {
+  OrderStatusEnum,
+  OrderItemStatusEnum,
+  PaymentStatusEnum,
+  PaymentProviderEnum,
+  FulfillmentTypeEnum,
+  InventoryReservationStatusEnum as ReservationStatusEnum,
+  BookingStatusEnum,
+  CartStatusEnum,
+  ProductStatusEnum,
+} from 'src/shared';
+
+import { CreateOrderDto, OrderItemDto } from './dto/create-order.dto';
+import { AddressSnapshot } from './dto/address-snapshot.dto';
+import { InventoryReservationService } from '../inventory/inventory-reservation.service';
+
+// ============================================================
+// ORDER SERVICE
+// ============================================================
+// Invariants:
+//   - CheckoutSession = payment shell (1 per attempt, 1 payment)
+//   - Order           = fulfillment unit (1 per vendor+store)
+//   - OrderItem       = belongs to Order only
+//   - Inventory       = one row per variant; stock + reserved counters
+//   - Reservations    = HELD → COMMITTED | RELEASED
+//   - Money is DECIMAL in DB. Sequelize returns strings. We only convert
+//     via toMoney() at the boundary and store strings back.
+//   - Snapshots are immutable after creation
+// ============================================================
+
+const CHECKOUT_TTL_MS = 30 * 60 * 1000;
+/**
+ * How long after a checkout's expires_at a payment already started may
+ * still land before the checkout (and its stock) is released.
+ */
+export const CHECKOUT_PAYMENT_GRACE_MS = 15 * 60 * 1000;
+const TAX_RATE = 0.075;
+const CURRENCY = 'NGN';
+
+function envAmount(name: string, fallback: number): number {
+  const value = Number(process.env[name]);
+  return Number.isFinite(value) && value >= 0 ? value : fallback;
+}
+
+// ------------------------------------------------------------
+// Money helpers
+// ------------------------------------------------------------
+const toMoney = (v: string | number | null | undefined): number => {
+  if (v === null || v === undefined) return 0;
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const round2 = (n: number): number => Math.round(n * 100) / 100;
+const moneyStr = (n: number): string => round2(n).toFixed(2);
+
+/**
+ * Who hands an order over, for delivery and pickup. Vendors and riders must
+ * enter the customer's handover code; the customer, a platform admin
+ * (audited) and the auto-confirm sweep do not.
+ */
+export type HandoverActor =
+  | { by: 'vendor' | 'rider'; code: string; actorId: number | null }
+  | { by: 'customer' | 'admin' | 'system'; actorId: number | null; reason?: string };
+
+/** Wrong handover codes allowed before the code must be re-sent. */
+export const HANDOVER_MAX_ATTEMPTS = 5;
+const HANDOVER_RESEND_SECONDS = 60;
+
+export const handoverHash = (orderId: number, code: string) =>
+  createHash('sha256').update(`${orderId}:${code}`).digest('hex');
 
 @Injectable()
 export class OrderService {
+  private readonly logger = new Logger(OrderService.name);
+
   constructor(
-    private readonly _paymentService: PaymentService,
-    private readonly _customerService: CustomerService,
-    private readonly _variantRepository: VariantRepository,
-    private readonly _cartRepository: CartRepository,
-    private readonly _inventoryService: InventoryService,
-    private readonly _orderRepository: OrderRepository,
-    private readonly _orderItemRepository: OrderItemRepository,
-    private readonly _fulfillmentRepository: FulfillmentRepository,
-    private readonly _sequelize: Sequelize,
+    private readonly ledger: LedgerService,
+    private readonly notify: NotificationService,
+    private readonly flutterwave: FlutterwavePaymentProvider,
+    private readonly customerService: CustomerService,
+    private readonly addressService: AddressService,
+    private readonly reservationService: InventoryReservationService,
+    private readonly sequelize: Sequelize,
+
+    private readonly checkoutSessionRepo: CheckoutSessionRepository,
+    private readonly orderRepo: OrderRepository,
+    private readonly orderItemRepo: OrderItemRepository,
+    private readonly cartRepo: CartRepository,
+    private readonly inventoryRepo: InventoryRepository,
+    private readonly inventoryReservationRepo: InventoryReservationRepository,
+    private readonly serviceBookingRepo: ServiceBookingRepository,
+    private readonly shipmentRepo: ShipmentRepository,
+    private readonly shipmentEventRepo: ShipmentEventRepository,
+    private readonly orderStatusHistoryRepo: OrderStatusHistoryRepository,
+    private readonly digitalDeliveryRepo: DigitalDeliveryRepository,
+    private readonly vendorRepo: VendorRepository,
+    private readonly storeRepo: StoreRepository,
+    private readonly variantRepo: VariantRepository,
   ) { }
 
-  //   OrderService
-  // - createFromCart()
-  // - confirmOrder()
-  // - cancelOrder()
+  // ============================================================
+  // CHECKOUT CREATION
+  // ============================================================
 
-  async create(
+  async createCheckoutFromCart(
     customerId: number,
-    items: any[],
-    addressId: number,
-    // paymentDetails: any,
-  ): Promise<any> {
-    const orderReference = this.generateOrderReference(customerId);
-    let totalAmount = 0;
-    // console.log('order_reference', orderReference);
-
-    const order = await this._orderRepository.create({
-      order_reference: orderReference,
-      customer_id: customerId,
-      address_id: addressId,
-      status: OrderStatusEnum.PENDING,
-      total_amount: totalAmount,
-    });
-
-    const orderItems = items.map((item) => {
-      totalAmount += item.price * item.quantity;
-      return {
-        order_id: order.id,
-        product_id: item.product_id,
-        quantity: item.quantity,
-        price: item.price,
-      };
-    });
-
-    await this._orderItemRepository.bulkCreate(orderItems);
-
-    order.total_amount = totalAmount;
-
-    // Process payment
-    // const paymentResponse = await this._paymentService.initializePayment(
-    //   totalAmount,
-    //   paymentDetails.currency,
-    //   paymentDetails.customerDetails,
-    // );
-
-    // if (paymentResponse.status !== 'success') {
-    //   order.status = 'failed';
-    // } else {
-    //   order.status = 'completed';
-    // }
-
-    await order.save();
-    const customer = await this._customerService.findOne(customerId);
-    const paymentUrl = await this._paymentService.initializePayment(
-      order.total_amount,
-      'NGN',
-      {
-        refrence: order.order_reference,
-        redirectUrl: '/orders/callback',
-        customer: {
-          id: customerId,
-          email: customer.user.email,
-          phonenumber: customer.user.phone_number,
-          name: customer.user.first_name + ' ' + customer.user.last_name,
+    shippingAddressId: number,
+    idempotencyKey: string,
+  ): Promise<{
+    checkout_session: CheckoutSessionModel;
+    orders: OrderModel[];
+    payment_url: string | null;
+  }> {
+    const existing = await this.checkoutSessionRepo.findOne({
+      where: { idempotency_key: idempotencyKey },
+      include: [
+        {
+          model: OrderModel,
+          as: 'orders',
+          include: [{ model: OrderItemModel, as: 'items' }],
         },
+      ],
+    });
+    if (existing) {
+      this.logger.warn(`Idempotency key ${idempotencyKey} reused`);
+      return {
+        checkout_session: existing,
+        orders: existing.orders ?? [],
+        payment_url: null,
+      };
+    }
+
+    const shippingAddress = await this.addressService.getCustomerSnapshotOrThrow(
+      shippingAddressId,
+      customerId,
+    );
+    const billingAddress = shippingAddress;
+
+    const { sessionId } = await this.sequelize.transaction(
+      { isolationLevel: Transaction.ISOLATION_LEVELS.REPEATABLE_READ },
+      async (t) => {
+        const cart = await this.loadActiveCartForCheckout(customerId, t);
+        this.validateCartReservations(cart.items);
+
+        const session = await this.checkoutSessionRepo.createWithTransaction(
+          {
+            idempotency_key: idempotencyKey,
+            checkout_reference: this.generateCheckoutReference(),
+            customer_id: customerId,
+            cart_id: cart.id,
+            subtotal: '0.00',
+            tax_amount: '0.00',
+            shipping_amount: '0.00',
+            discount_amount: '0.00',
+            total_amount: '0.00',
+            refunded_amount: '0.00',
+            currency: CURRENCY,
+            payment_status: PaymentStatusEnum.PENDING,
+            expires_at: new Date(Date.now() + CHECKOUT_TTL_MS),
+          } as any,
+          t,
+        );
+
+        // Booked times stay held while the customer pays.
+        const bookingIds = cart.items.map((i) => i.service_booking_id).filter(Boolean);
+        if (bookingIds.length) {
+          await ServiceBookingModel.update(
+            { held_until: new Date(session.expires_at!.getTime() + CHECKOUT_PAYMENT_GRACE_MS) } as any,
+            { where: { id: bookingIds, status: BookingStatusEnum.HELD }, transaction: t },
+          );
+        }
+
+        const groups = this.groupCartItemsByVendorAndStore(cart.items);
+        const totals = { subtotal: 0, tax: 0, shipping: 0 };
+        for (const group of groups) {
+          const order = await this.createFulfillmentOrder(
+            session.id,
+            customerId,
+            group,
+            shippingAddress,
+            billingAddress,
+            t,
+          );
+          totals.subtotal += toMoney(order.subtotal);
+          totals.tax += toMoney(order.tax_amount);
+          totals.shipping += toMoney(order.shipping_amount);
+        }
+
+        await session.update(
+          {
+            subtotal: moneyStr(totals.subtotal),
+            tax_amount: moneyStr(totals.tax),
+            shipping_amount: moneyStr(totals.shipping),
+            total_amount: moneyStr(
+              totals.subtotal + totals.tax + totals.shipping,
+            ),
+          },
+          { transaction: t },
+        );
+
+        await cart.update(
+          { status: CartStatusEnum.CONVERTED },
+          { transaction: t },
+        );
+
+        return { sessionId: session.id };
       },
     );
-    // return { order };
-    return { order, paymentUrl };
-  }
 
-  async createOrderFromCart(cartId: number, addressId: number): Promise<any> {
-    const cart = await this._cartRepository.findOne({ where: { id: cartId } });
-    if (!cart) {
-      throw new NotFoundException('Cart not found');
+    const session = await this.checkoutSessionRepo.findById(sessionId);
+    if (!session) throw new NotFoundException('Checkout session vanished');
+
+    // If payment init fails, release reservations so inventory is not stuck.
+    let paymentUrl: string;
+    try {
+      paymentUrl = await this.initializePayment(session, shippingAddress);
+    } catch (err) {
+      this.logger.error(
+        `Payment init failed for session ${session.id}: ${(err as Error).message}`,
+      );
+      await this.failCheckoutSafely(
+        session.id,
+        `Payment initialization failed: ${(err as Error).message}`,
+      );
+      throw err;
     }
 
-    return this._sequelize.transaction(async (t) => {
-      let total = 0;
-
-      const cartItems = cart.items as CartItemModel[];
-      const orderItems = [];
-
-      for (const item of cartItems) {
-        const variant = await this._variantRepository.findById(
-          item.product_variant_id,
-        );
-
-        // 🔥 reserve stock
-        await this._inventoryService.reserve(
-          item.product_variant_id,
-          item.store_id,
-          item.quantity,
-        );
-
-        total += variant.price * item.quantity;
-
-        orderItems.push({
-          product_variant_id: item.product_variant_id,
-          quantity: item.quantity,
-          price: variant.price,
-          store_id: item.store_id,
-        });
-      }
-
-      const order = await this._orderRepository.createWithTransaction(
-        {
-          order_reference: this.generateOrderReference(cart.customer_id),
-          customer_id: cart.customer_id,
-          address_id: addressId,
-          total_amount: total,
-          status: OrderStatusEnum.PENDING,
-        },
-        t,
-      );
-
-      await this._orderRepository.bulkCreateWithTransaction(
-        orderItems.map((i) => ({ ...i, order_id: order.id })),
-        t,
-      );
-
-      const paymentUrl =
-        await this._paymentService.initializeOrderPayment(order);
-
-      return { order, paymentUrl };
+    const orders = await this.orderRepo.findAll({
+      where: { checkout_session_id: sessionId },
+      order: [['id', 'ASC']],
     });
+
+    return { checkout_session: session, orders, payment_url: paymentUrl };
   }
 
-  async createOrder(dto: CreateOrderDto) {
-    return this._sequelize.transaction(async (t) => {
-      let total = 0;
+  async createCheckoutFromItems(dto: CreateOrderDto): Promise<{
+    checkout_session: CheckoutSessionModel;
+    orders: OrderModel[];
+    payment_url: string | null;
+  }> {
+    if (!dto.items?.length) {
+      throw new BadRequestException('Order must contain at least one item');
+    }
 
-      const items = [];
+    const existing = await this.checkoutSessionRepo.findOne({
+      where: { idempotency_key: dto.idempotency_key },
+      include: [{ model: OrderModel, as: 'orders' }],
+    });
+    if (existing) {
+      return {
+        checkout_session: existing,
+        orders: existing.orders ?? [],
+        payment_url: null,
+      };
+    }
 
-      for (const item of dto.items) {
-        const variant = await this._variantRepository.findById(item.variant_id);
+    const shippingAddress = await this.addressService.getCustomerSnapshotOrThrow(
+      dto.address_id,
+      dto.customer_id,
+    );
+    const billingAddress = shippingAddress;
 
-        // 🔥 reserve stock
-        await this._inventoryService.reserve(item.variant_id, item.store_id, item.quantity);
+    const { sessionId } = await this.sequelize.transaction(
+      { isolationLevel: Transaction.ISOLATION_LEVELS.REPEATABLE_READ },
+      async (t) => {
+        const reservationByVariantId = await this.reservationService.reserveItems(
+          dto.items.map((i) => ({
+            variant_id: i.variant_id,
+            quantity: i.quantity,
+          })),
+          t,
+        );
 
-        total += variant.price * item.quantity;
+        const session = await this.checkoutSessionRepo.createWithTransaction(
+          {
+            idempotency_key: dto.idempotency_key,
+            checkout_reference: this.generateCheckoutReference(),
+            customer_id: dto.customer_id,
+            cart_id: (dto as any).cart_id ?? null,
+            subtotal: '0.00',
+            tax_amount: '0.00',
+            shipping_amount: '0.00',
+            discount_amount: '0.00',
+            total_amount: '0.00',
+            refunded_amount: '0.00',
+            currency: CURRENCY,
+            payment_status: PaymentStatusEnum.PENDING,
+            expires_at: new Date(Date.now() + CHECKOUT_TTL_MS),
+          } as any,
+          t,
+        );
 
-        items.push({
-          product_variant_id: item.variant_id,
-          quantity: item.quantity,
-          price: variant.price,
-          store_id: item.store_id,
-        });
-      }
+        const groups = this.groupItemsByVendorAndStore(dto.items);
+        const totals = { subtotal: 0, tax: 0, shipping: 0 };
 
-      const order = await this._orderRepository.createWithTransaction(
-        {
-          order_reference: this.generateOrderReference(dto.customer_id),
-          customer_id: dto.customer_id,
-          total_amount: total,
-          status: OrderStatusEnum.PENDING,
-        },
-        t,
-      );
+        for (const group of groups) {
+          const order = await this.createFulfillmentOrder(
+            session.id,
+            dto.customer_id,
+            group,
+            shippingAddress,
+            billingAddress,
+            t,
+          );
+          totals.subtotal += toMoney(order.subtotal);
+          totals.tax += toMoney(order.tax_amount);
+          totals.shipping += toMoney(order.shipping_amount);
 
-      await this._orderRepository.bulkCreateWithTransaction(
-        items.map((i) => ({ ...i, order_id: order.id })),
-        t,
-      );
+          await this.linkReservationsToOrderItems(
+            order.id,
+            reservationByVariantId,
+            t,
+          );
+        }
 
-      //payment
-      const customer = await this._customerService.findOne(dto.customer_id);
-      const paymentUrl = await this._paymentService.initializePayment(
-        order.total_amount,
-        'NGN',
-        {
-          refrence: order.order_reference,
-          redirectUrl: '/orders/callback',
-          customer: {
-            id: dto.customer_id,
-            email: customer.user.email,
-            phonenumber: customer.user.phone_number,
-            name: customer.user.first_name + ' ' + customer.user.last_name,
+        await this.checkoutSessionRepo.updateWithTransaction(
+          session.id,
+          {
+            subtotal: moneyStr(totals.subtotal),
+            tax_amount: moneyStr(totals.tax),
+            shipping_amount: moneyStr(totals.shipping),
+            total_amount: moneyStr(
+              totals.subtotal + totals.tax + totals.shipping,
+            ),
           },
+          t,
+        );
+
+        return { sessionId: session.id };
+      },
+    );
+
+    const session = await this.checkoutSessionRepo.findById(sessionId);
+    if (!session) throw new NotFoundException('Checkout session vanished');
+
+    let paymentUrl: string;
+    try {
+      paymentUrl = await this.initializePayment(session, shippingAddress);
+    } catch (err) {
+      this.logger.error(
+        `Payment init failed for session ${session.id}: ${(err as Error).message}`,
+      );
+      await this.failCheckoutSafely(
+        session.id,
+        `Payment initialization failed: ${(err as Error).message}`,
+      );
+      throw err;
+    }
+
+    const orders = await this.orderRepo.findAll({
+      where: { checkout_session_id: sessionId },
+      order: [['id', 'ASC']],
+    });
+
+    return { checkout_session: session, orders, payment_url: paymentUrl };
+  }
+
+  // ============================================================
+  // PAYMENT CONFIRMATION / FAILURE
+  // ============================================================
+
+  async confirmCheckoutPayment(
+    checkoutSessionId: number,
+    paymentReference: string,
+    provider: PaymentProviderEnum,
+    providerPayload?: Record<string, unknown>,
+  ): Promise<void> {
+    await this.sequelize.transaction(
+      { isolationLevel: Transaction.ISOLATION_LEVELS.REPEATABLE_READ },
+      async (t) => {
+        const session = await this.checkoutSessionRepo.findById(
+          checkoutSessionId,
+          {
+            // Lock only the checkoutsession row: Postgres rejects FOR UPDATE
+            // on the nullable side of the outer joins the includes add.
+            lock: { level: t.LOCK.UPDATE, of: CheckoutSessionModel },
+            transaction: t,
+            include: [
+              {
+                model: OrderModel,
+                as: 'orders',
+                include: [
+                  {
+                    model: OrderItemModel,
+                    as: 'items',
+                  },
+                  { model: VendorModel, as: 'vendor' },
+                  { model: StoreModel, as: 'store' },
+                ],
+              },
+            ],
+          },
+        );
+
+        if (!session) throw new NotFoundException('Checkout session not found');
+
+        if (session.payment_status === PaymentStatusEnum.PAID) {
+          this.logger.warn(`Session ${checkoutSessionId} already paid`);
+          return;
+        }
+        if (
+          session.payment_status === PaymentStatusEnum.FAILED ||
+          session.payment_status === PaymentStatusEnum.CANCELLED ||
+          session.payment_status === PaymentStatusEnum.REFUNDED ||
+          session.payment_status === PaymentStatusEnum.PARTIALLY_REFUNDED ||
+          session.payment_status === PaymentStatusEnum.EXPIRED
+        ) {
+          throw new BadRequestException(
+            `Cannot confirm payment for session in state ${session.payment_status}`,
+          );
+        }
+
+        // ---- Sanity: sum of orders must equal session total ----
+        const ordersTotal = (session.orders ?? []).reduce(
+          (sum, o) => sum + toMoney(o.total_amount),
+          0,
+        );
+        const sessionTotal = toMoney(session.total_amount);
+        if (Math.abs(ordersTotal - sessionTotal) > 0.01) {
+          this.logger.error(
+            `Session ${session.id} total mismatch: session=${sessionTotal} orders=${ordersTotal}`,
+          );
+          throw new Error(
+            `Session ${session.id} total mismatch: session=${sessionTotal} orders=${ordersTotal}`,
+          );
+        }
+
+        const now = new Date();
+        await session.update(
+          {
+            payment_status: PaymentStatusEnum.PAID,
+            payment_reference: paymentReference,
+            payment_provider: provider,
+            paid_at: now,
+            payment_metadata: providerPayload ?? null,
+          },
+          { transaction: t },
+        );
+
+        for (const order of session.orders ?? []) {
+          for (const item of order.items ?? []) {
+            await this.applyFulfillmentOnPaid(item, t);
+          }
+
+          await order.update(
+            {
+              status: OrderStatusEnum.CONFIRMED,
+              paid_at: now,
+              amount_paid: order.total_amount,
+            },
+            { transaction: t },
+          );
+
+          if (
+            order.fulfillment_mode === 'delivery' ||
+            order.fulfillment_mode === 'pickup'
+          ) {
+            await this.shipmentRepo.createWithTransaction(
+              { order_id: order.id, status: 'pending' } as any,
+              t,
+            );
+          }
+
+          await this.logStatusHistory(
+            order.id,
+            OrderStatusEnum.CONFIRMED,
+            'Payment confirmed',
+            'system',
+            null,
+            t,
+          );
+          await this.notify.orderPaid(order, t);
+          if (order.fulfillment_mode === 'appointment') {
+            await this.sendAppointmentCode(order, t);
+          }
+        }
+      },
+    );
+
+    this.logger.log(`Checkout ${checkoutSessionId} confirmed`);
+  }
+
+  async handlePaymentFailure(
+    checkoutSessionId: number,
+    reason: string,
+    failureCode?: string,
+  ): Promise<void> {
+    await this.sequelize.transaction(async (t) => {
+      const session = await this.checkoutSessionRepo.findById(
+        checkoutSessionId,
+        {
+          // Lock only the checkoutsession row: Postgres rejects FOR UPDATE
+          // on the nullable side of the outer joins the includes add.
+          lock: { level: t.LOCK.UPDATE, of: CheckoutSessionModel },
+          transaction: t,
+          include: [
+            {
+              model: OrderModel,
+              as: 'orders',
+              include: [
+                {
+                  model: OrderItemModel,
+                  as: 'items',
+                  include: [
+                    {
+                      model: InventoryReservationModel,
+                      as: 'inventory_reservation',
+                    },
+                    { model: ServiceBookingModel, as: 'service_booking' },
+                  ],
+                },
+              ],
+            },
+          ],
         },
       );
 
-      return { order, paymentUrl };
+      if (!session) return;
+
+      if (
+        session.payment_status === PaymentStatusEnum.PAID ||
+        session.payment_status === PaymentStatusEnum.REFUNDED ||
+        session.payment_status === PaymentStatusEnum.PARTIALLY_REFUNDED ||
+        session.payment_status === PaymentStatusEnum.EXPIRED
+      ) {
+        this.logger.warn(
+          `Ignoring payment failure for session ${checkoutSessionId} in state ${session.payment_status}`,
+        );
+        return;
+      }
+
+      const now = new Date();
+      await session.update(
+        {
+          payment_status: PaymentStatusEnum.FAILED,
+          failed_at: now,
+          failure_code: failureCode ?? null,
+          failure_message: reason,
+        },
+        { transaction: t },
+      );
+
+      for (const order of session.orders ?? []) {
+        await this.releaseOrderHolds(order, t);
+
+        await order.update(
+          { status: OrderStatusEnum.PAYMENT_FAILED },
+          { transaction: t },
+        );
+
+        await this.logStatusHistory(
+          order.id,
+          OrderStatusEnum.PAYMENT_FAILED,
+          `Payment failed: ${reason}`,
+          'system',
+          null,
+          t,
+        );
+      }
     });
   }
 
-  async handlePaymentCallback(data: any): Promise<void> {
-    await this._paymentService.handleCallback('order', data);
-  }
-
-  // async processPayment(orderId: number, paymentMethod: string): Promise<any> {
-  //   // Process payment
-  //   const order = await this.orderModel.findByPk(orderId);
-  //   if (!order) {
-  //     throw new Error('OrderModel not found');
-  //   }
-  //   const paymentResponse = await this._paymentService.processPayment(
-  //     orderId,
-  //     paymentMethod,
-  //   );
-  //   return paymentResponse;
-  // }
-
-  async updateOrderStatus(
-    orderId: number,
-    status: OrderStatusEnum,
-  ): Promise<OrderModel> {
-    const order = await this._orderRepository.findById(orderId);
-    if (!order) {
-      throw new Error('Order not found');
+  async retryPayment(
+    checkoutSessionId: number,
+  ): Promise<{ payment_url: string }> {
+    const session = await this.checkoutSessionRepo.findById(checkoutSessionId, {
+      include: [{ model: CustomerModel, as: 'customer' }],
+    });
+    if (!session) throw new NotFoundException('Checkout session not found');
+    if (session.payment_status === PaymentStatusEnum.PAID) {
+      throw new BadRequestException('Already paid');
+    }
+    // Failed/cancelled/expired checkouts have released their stock: the
+    // customer must check out again rather than pay for them.
+    if (
+      session.payment_status !== PaymentStatusEnum.PENDING &&
+      session.payment_status !== PaymentStatusEnum.PROCESSING
+    ) {
+      throw new BadRequestException(
+        `Checkout is ${session.payment_status}; please check out again`,
+      );
+    }
+    if (session.expires_at && session.expires_at < new Date()) {
+      throw new BadRequestException('Checkout session expired');
     }
 
-    order.status = status;
-    await order.save();
+    const firstOrder = await this.orderRepo.findOne({
+      where: { checkout_session_id: checkoutSessionId },
+      order: [['id', 'ASC']],
+    });
+
+    const address =
+      (firstOrder?.shipping_address_snapshot as AddressSnapshot) ?? null;
+
+    const paymentUrl = await this.initializePayment(session, address);
+    return { payment_url: paymentUrl };
+  }
+
+  // ============================================================
+  // REFUNDS
+  // ============================================================
+
+  /**
+   * Record money that has gone back to the customer (a completed refund).
+   * Partial refunds keep the order's lifecycle status; a full refund marks
+   * it refunded (a cancelled order stays cancelled). The vendor's ledger is
+   * debited if the sale was already credited. Call inside the transaction
+   * that completes the refund.
+   */
+  async recordRefund(
+    orderId: number,
+    refundId: number,
+    amount: number,
+    note: string,
+    actorId: number | null,
+    t: Transaction,
+  ): Promise<OrderModel> {
+    if (!(amount > 0)) throw new BadRequestException('Refund amount must be > 0');
+    const order = await this.orderRepo.findById(orderId, {
+      transaction: t,
+      lock: t.LOCK.UPDATE,
+    });
+    if (!order) throw new NotFoundException(`Order ${orderId} not found`);
+
+    const already = toMoney(order.amount_refunded);
+    const paid = toMoney(order.amount_paid);
+    const newRefunded = round2(already + amount);
+    if (newRefunded > paid + 0.005) {
+      throw new BadRequestException(
+        `Refund exceeds what was paid (${moneyStr(already)} + ${moneyStr(amount)} > ${moneyStr(paid)})`,
+      );
+    }
+    const fullyRefunded = newRefunded >= paid - 0.005;
+    const status =
+      fullyRefunded && order.status !== OrderStatusEnum.CANCELLED
+        ? OrderStatusEnum.REFUNDED
+        : order.status;
+
+    await order.update({ amount_refunded: moneyStr(newRefunded), status }, { transaction: t });
+    await this.logStatusHistory(
+      orderId,
+      status,
+      `Refund of ${moneyStr(amount)} completed${note ? `: ${note}` : ''}`,
+      'admin',
+      actorId,
+      t,
+    );
+    await this.recomputeSessionRefundedAmount(order.checkout_session_id, t);
+    await this.ledger.debitRefund(order, refundId, amount, t);
     return order;
   }
 
-  async cancelOrder(orderId: number) {
-    const order = await this._orderRepository.findById(orderId, {
-      include: ['orderItems'],
+  private async recomputeSessionRefundedAmount(
+    checkoutSessionId: number,
+    t: Transaction,
+  ): Promise<void> {
+    const orders = await this.orderRepo.findAll({
+      where: { checkout_session_id: checkoutSessionId },
+      transaction: t,
     });
 
-    for (const item of order.orderItems) {
-      await this._inventoryService.release(
-        item.product_variant_id,
-        item.store_id,
-        item.quantity,
-      );
-    }
+    const refunded = orders.reduce(
+      (sum, o) => sum + toMoney(o.amount_refunded),
+      0,
+    );
+    const total = orders.reduce((sum, o) => sum + toMoney(o.total_amount), 0);
 
-    await order.update({ status: OrderStatusEnum.CANCELLED });
-  }
-
-  async confirmOrder(orderId: number) {
-    const order = await this._orderRepository.findById(orderId, {
-      include: ['orderItems'],
+    const session = await this.checkoutSessionRepo.findById(checkoutSessionId, {
+      transaction: t,
+      lock: t.LOCK.UPDATE,
     });
+    if (!session) return;
 
-    for (const item of order.orderItems) {
-      await this._inventoryService.confirm(
-        item.product_variant_id,
-        item.quantity,
-      );
+    let payment_status = session.payment_status;
+    if (refunded >= total && total > 0) {
+      payment_status = PaymentStatusEnum.REFUNDED;
+    } else if (refunded > 0) {
+      payment_status = PaymentStatusEnum.PARTIALLY_REFUNDED;
     }
 
-    await order.update({ status: OrderStatusEnum.PAID });
-
-    await this.createFulfillments(order);
+    await session.update(
+      {
+        refunded_amount: moneyStr(refunded),
+        payment_status,
+        refunded_at:
+          refunded > 0
+            ? (session.refunded_at ?? new Date())
+            : session.refunded_at,
+      },
+      { transaction: t },
+    );
   }
 
-  async createFulfillments(order: OrderModel) {
-    const grouped = {};
+  // ============================================================
+  // ORDER LIFECYCLE
+  // ============================================================
 
-    for (const item of order.orderItems) {
-      if (!grouped[item.store_id]) {
-        grouped[item.store_id] = [];
-      }
-      grouped[item.store_id].push(item);
-    }
-
-    for (const storeId of Object.keys(grouped)) {
-      const fulfillment = await this._fulfillmentRepository.create({
-        order_id: order.id,
-        store_id: Number(storeId),
-        status: FulfillmentStatusEnum.PENDING,
+  async fulfillOrder(orderId: number): Promise<OrderModel> {
+    await this.sequelize.transaction(async (t) => {
+      const order = await this.orderRepo.findById(orderId, {
+        transaction: t,
+        lock: t.LOCK.UPDATE,
       });
-
-      const items = grouped[storeId];
-
-      await this._fulfillmentRepository.bulkCreate(
-        items.map((item) => ({
-          fulfillment_id: fulfillment.id,
-          order_item_id: item.id,
-          quantity: item.quantity,
-        })),
-      );
-    }
-  }
-
-  generateOrderReference(customerId: number | string): string {
-    // Step 1: Define a static prefix
-    const prefix = 'ORD';
-
-    // Step 2: Get the current date in YYYYMMDD format
-    const date = new Date();
-    const year = date.getFullYear();
-    const month = ('0' + (date.getMonth() + 1)).slice(-2); // Ensure two digits
-    const day = ('0' + date.getDate()).slice(-2); // Ensure two digits
-    const dateString = `${year}${month}${day}`;
-
-    // Step 3: Generate a random alphanumeric string
-    const randomString = Math.random().toString(36).substr(2, 6).toUpperCase();
-
-    // Step 4: Concatenate all parts to form the order reference
-    const orderReference = `${prefix}|${customerId}|${dateString}|${randomString}`;
-
-    return orderReference;
-  }
-
-  async findAllByVendorId(id: number): Promise<OrderModel[]> {
-    try {
-      // Validate input
-      if (!id || id <= 0) {
-        throw new BadRequestException('Invalid vendor ID');
+      if (!order) throw new NotFoundException(`Order ${orderId} not found`);
+      if (order.fulfillment_mode === 'appointment') {
+        throw new BadRequestException('An appointment starts when the customer checks in with their code');
       }
+      assertTransition(order.status, OrderStatusEnum.PROCESSING, order.fulfillment_mode);
 
-      // Direct query through associations
-      const stores = await this._orderRepository.findAllByVendorId(id);
-      console.log('stores', stores);
-      console.log(`Found ${stores.orders.length} stores for vendor ID: ${id}`);
-
-      return stores.orders;
-    } catch (error) {
-      console.error(`Error finding stores for vendor ${id}:`, error.message);
-      throw new InternalServerErrorException('Failed to retrieve stores');
-    }
-  }
-
-  async findOneByVendorId(vendorId: number, id: number): Promise<OrderModel> {
-    try {
-      // Validate input
-      if (!id || id <= 0) {
-        throw new BadRequestException('Invalid vendor ID');
-      }
-
-      // Direct query through associations
-      const stores = await this._orderRepository.findOneByVendorId(
-        vendorId,
-        id,
+      await order.update(
+        { status: OrderStatusEnum.PROCESSING },
+        { transaction: t },
       );
 
-      return stores;
-    } catch (error) {
-      console.error(`Error finding stores for vendor ${id}:`, error.message);
-      throw new InternalServerErrorException('Failed to retrieve stores');
+      await this.logStatusHistory(
+        orderId,
+        OrderStatusEnum.PROCESSING,
+        'Order processing started',
+        'vendor',
+        order.vendor_id,
+        t,
+      );
+    });
+
+    return (await this.orderRepo.findById(orderId))!;
+  }
+
+  async shipOrder(
+    orderId: number,
+    trackingNumber: string,
+    carrier: string,
+    /** The assigned rider collecting it themselves (RiderService.pickup). */
+    riderId?: number,
+  ): Promise<OrderModel> {
+    await this.sequelize.transaction(async (t) => {
+      const order = await this.orderRepo.findById(orderId, {
+        transaction: t,
+        lock: t.LOCK.UPDATE,
+      });
+      if (!order) throw new NotFoundException(`Order ${orderId} not found`);
+      assertTransition(order.status, OrderStatusEnum.OUT_FOR_DELIVERY, order.fulfillment_mode);
+
+      // Payment confirmation already opened a shipment for this order.
+      const shipment = await this.shipmentRepo.findOne({
+        where: { order_id: orderId },
+        transaction: t,
+        lock: t.LOCK.UPDATE,
+      });
+      // A rider on the order collects it themselves (POST rider/deliveries/:id/pickup).
+      // Sending it with a courier as well would leave two people delivering it.
+      if (shipment?.rider_id && shipment.rider_id !== riderId) {
+        throw new ConflictException(
+          'A rider is assigned to this order. Remove the rider first, or let them collect it.',
+        );
+      }
+
+      await order.update(
+        { status: OrderStatusEnum.OUT_FOR_DELIVERY, shipped_at: new Date() },
+        { transaction: t },
+      );
+      if (shipment) {
+        await shipment.update(
+          {
+            carrier,
+            tracking_number: trackingNumber,
+            status: 'out_for_delivery',
+          } as any,
+          { transaction: t },
+        );
+      } else {
+        await this.shipmentRepo.createWithTransaction(
+          {
+            order_id: orderId,
+            carrier,
+            tracking_number: trackingNumber,
+            status: 'out_for_delivery',
+          } as any,
+          t,
+        );
+      }
+
+      await this.orderItemRepo.updateByOrderId(
+        orderId,
+        { status: OrderItemStatusEnum.SHIPPED },
+        t,
+      );
+
+      await this.logStatusHistory(
+        orderId,
+        OrderStatusEnum.OUT_FOR_DELIVERY,
+        `Shipped via ${carrier}. Tracking: ${trackingNumber}`,
+        'vendor',
+        order.vendor_id,
+        t,
+      );
+      const code = await this.issueHandoverCode(order, t);
+      await this.notify.toCustomer(
+        order,
+        'order.shipped',
+        { carrier, tracking_number: trackingNumber, code, __secret: ['code'] },
+        t,
+      );
+    });
+
+    return (await this.orderRepo.findById(orderId))!;
+  }
+
+  async deliverOrder(orderId: number, actor: HandoverActor): Promise<OrderModel> {
+    if (actor.by === 'vendor' || actor.by === 'rider') {
+      await this.checkHandoverCode(orderId, actor.code, OrderStatusEnum.OUT_FOR_DELIVERY);
+    }
+    await this.sequelize.transaction(async (t) => {
+      const order = await this.orderRepo.findById(orderId, {
+        transaction: t,
+        lock: t.LOCK.UPDATE,
+      });
+      if (!order) throw new NotFoundException(`Order ${orderId} not found`);
+      assertTransition(order.status, OrderStatusEnum.DELIVERED, order.fulfillment_mode);
+
+      await order.update(
+        { status: OrderStatusEnum.DELIVERED, delivered_at: new Date() },
+        { transaction: t },
+      );
+      // The vendor's share is owed from now (paid out after the hold period).
+      await this.ledger.creditSale(order, t);
+
+      await this.orderItemRepo.updateByOrderId(
+        orderId,
+        { status: OrderItemStatusEnum.DELIVERED },
+        t,
+      );
+
+      await this.shipmentRepo.updateByOrderId(
+        orderId,
+        { status: 'delivered', actual_delivery: new Date() } as any,
+        t,
+      );
+
+      await this.logStatusHistory(
+        orderId,
+        OrderStatusEnum.DELIVERED,
+        handoverNote('Delivered', actor),
+        actor.by,
+        actor.actorId,
+        t,
+      );
+      await order.update({ handover_code_hash: null }, { transaction: t });
+      await this.notify.toCustomer(order, 'order.delivered', {}, t);
+    });
+
+    return (await this.orderRepo.findById(orderId))!;
+  }
+
+  async completeOrder(orderId: number, actor: HandoverActor): Promise<OrderModel> {
+    const current = await this.orderRepo.findById(orderId);
+    if (!current) throw new NotFoundException(`Order ${orderId} not found`);
+    if (current.fulfillment_mode === 'appointment') {
+      throw new BadRequestException('Appointments are completed from the booking (check-in, complete or no-show)');
+    }
+    // Collecting a pickup order is the handover; completing a delivered one is not.
+    if (
+      current.status === OrderStatusEnum.READY_FOR_PICKUP &&
+      (actor.by === 'vendor' || actor.by === 'rider')
+    ) {
+      await this.checkHandoverCode(orderId, actor.code, OrderStatusEnum.READY_FOR_PICKUP);
+    }
+    await this.sequelize.transaction(async (t) => {
+      const order = await this.orderRepo.findById(orderId, {
+        transaction: t,
+        lock: t.LOCK.UPDATE,
+      });
+      if (!order) throw new NotFoundException(`Order ${orderId} not found`);
+      assertTransition(order.status, OrderStatusEnum.COMPLETED, order.fulfillment_mode);
+
+      await order.update(
+        { status: OrderStatusEnum.COMPLETED, completed_at: new Date() },
+        { transaction: t },
+      );
+      // Pickup orders complete without a delivery step; idempotent otherwise.
+      await this.ledger.creditSale(order, t);
+
+      await this.orderItemRepo.updateByOrderId(
+        orderId,
+        { status: OrderItemStatusEnum.COMPLETED },
+        t,
+      );
+
+      await this.logStatusHistory(
+        orderId,
+        OrderStatusEnum.COMPLETED,
+        handoverNote('Completed', actor),
+        actor.by,
+        actor.actorId,
+        t,
+      );
+      await order.update({ handover_code_hash: null }, { transaction: t });
+    });
+
+    return (await this.orderRepo.findById(orderId))!;
+  }
+
+  /**
+   * Cancel one order.
+   *
+   * - Unpaid: an order is part of a checkout the customer pays for in one
+   *   go, so the customer cancels the whole checkout; vendors cannot (the
+   *   checkout expires if unpaid).
+   * - Paid and not yet shipped: stock goes back, service bookings are
+   *   cancelled, and a pending refund for what was paid is recorded for
+   *   the refund flow to pay out.
+   * - Shipped or later: not cancellable (that is a return).
+   */
+  async cancelOrder(
+    orderId: number,
+    reason?: string,
+    actorType: string = 'system',
+    actorId: number | null = null,
+  ): Promise<OrderModel> {
+    const current = await this.orderRepo.findById(orderId);
+    if (!current) throw new NotFoundException(`Order ${orderId} not found`);
+    if (current.status === OrderStatusEnum.CANCELLED) return current;
+    if (actorType === 'customer' && !this.isCustomerCancellable(current.status)) {
+      throw new BadRequestException(
+        `Order ${orderId} can no longer be cancelled directly (status: ${current.status}); request a cancellation instead`,
+      );
+    }
+
+    if (current.status === OrderStatusEnum.PENDING_PAYMENT) {
+      if (actorType === 'vendor') {
+        throw new BadRequestException(
+          'Unpaid orders cannot be cancelled by the vendor; they expire if not paid',
+        );
+      }
+      await this.cancelCheckoutSession(current.checkout_session_id, reason);
+      return (await this.orderRepo.findById(orderId))!;
+    }
+
+    await this.sequelize.transaction(async (t) => {
+      const order = await this.orderRepo.findById(orderId, {
+        transaction: t,
+        // Lock only the order row: Postgres rejects FOR UPDATE
+        // on the nullable side of the outer joins the includes add.
+        lock: { level: t.LOCK.UPDATE, of: OrderModel },
+        include: [
+          {
+            model: OrderItemModel,
+            as: 'items',
+            include: [
+              { model: InventoryReservationModel, as: 'inventory_reservation' },
+              { model: ServiceBookingModel, as: 'service_booking' },
+            ],
+          },
+        ],
+      });
+      if (!order) throw new NotFoundException(`Order ${orderId} not found`);
+      if (order.status === OrderStatusEnum.CANCELLED) return;
+      assertTransition(order.status, OrderStatusEnum.CANCELLED, order.fulfillment_mode);
+      if (actorType === 'customer' && order.fulfillment_mode === 'appointment') {
+        await this.assertBeforeCancelCutoff(order, t);
+      }
+
+      for (const item of order.items ?? []) {
+        if (item.fulfillment_type === FulfillmentTypeEnum.PHYSICAL) {
+          if (item.inventory_reservation_id) {
+            await this.reservationService.restockReservation(
+              item.inventory_reservation_id,
+              t,
+            );
+          }
+        } else if (item.fulfillment_type === FulfillmentTypeEnum.SERVICE) {
+          await this.cancelServiceBooking(item, t, reason ?? `Cancelled by ${actorType}`);
+        }
+      }
+
+      await order.update(
+        { status: OrderStatusEnum.CANCELLED, cancelled_at: new Date() },
+        { transaction: t },
+      );
+      await this.orderItemRepo.updateByOrderId(
+        orderId,
+        { status: OrderItemStatusEnum.CANCELLED },
+        t,
+      );
+      await this.shipmentRepo.updateByOrderId(
+        orderId,
+        { status: 'cancelled' } as any,
+        t,
+      );
+
+      const refundDue = round2(
+        toMoney(order.amount_paid) - toMoney(order.amount_refunded),
+      );
+      if (refundDue > 0) {
+        await RefundModel.create(
+          {
+            order_id: orderId,
+            amount: moneyStr(refundDue),
+            reason: 'order_cancelled',
+            notes: reason ?? null,
+            status: 'pending',
+            metadata: { actor_type: actorType, actor_id: actorId },
+          } as any,
+          { transaction: t },
+        );
+      }
+
+      await this.logStatusHistory(
+        orderId,
+        OrderStatusEnum.CANCELLED,
+        (reason ?? 'Order cancelled') +
+          (refundDue > 0 ? ` (refund of ${moneyStr(refundDue)} pending)` : ''),
+        actorType,
+        actorId,
+        t,
+      );
+      await this.notify.toCustomer(order, 'order.cancelled', { reason: reason ?? null, refund_due: refundDue }, t);
+    });
+
+    return (await this.orderRepo.findById(orderId))!;
+  }
+
+  /**
+   * Cancel an unpaid checkout and every order in it, releasing held stock.
+   */
+  async cancelCheckoutSession(
+    checkoutSessionId: number,
+    reason?: string,
+  ): Promise<void> {
+    await this.closeUnpaidCheckout(
+      checkoutSessionId,
+      PaymentStatusEnum.CANCELLED,
+      reason ?? 'Checkout cancelled by customer',
+    );
+  }
+
+  /**
+   * Expire an unpaid checkout whose payment window (plus grace for
+   * payments already in flight) has passed. Returns false when it was
+   * paid, closed or extended meanwhile.
+   */
+  async expireCheckout(checkoutSessionId: number): Promise<boolean> {
+    return this.closeUnpaidCheckout(
+      checkoutSessionId,
+      PaymentStatusEnum.EXPIRED,
+      'Checkout expired before payment',
+      new Date(Date.now() - CHECKOUT_PAYMENT_GRACE_MS),
+    );
+  }
+
+  /** Open checkouts whose payment window and grace have passed. */
+  async findExpiredOpenCheckouts(limit = 50): Promise<CheckoutSessionModel[]> {
+    return this.checkoutSessionRepo.findAll({
+      where: {
+        payment_status: [PaymentStatusEnum.PENDING, PaymentStatusEnum.PROCESSING],
+        expires_at: { [Op.lt]: new Date(Date.now() - CHECKOUT_PAYMENT_GRACE_MS) },
+      },
+      order: [['expires_at', 'ASC']],
+      limit,
+    } as any);
+  }
+
+  /**
+   * Close an unpaid checkout (cancelled or expired) and its orders,
+   * releasing held stock and bookings. The session is locked like payment
+   * confirmation locks it, so a payment and a close cannot both win; a
+   * payment that lands afterwards is flagged for review
+   * (CheckoutPaymentService: paid_after_close).
+   *
+   * With expiredBefore, the checkout is only closed if it expired before
+   * that time (re-checked under the lock).
+   */
+  private async closeUnpaidCheckout(
+    checkoutSessionId: number,
+    outcome: PaymentStatusEnum.CANCELLED | PaymentStatusEnum.EXPIRED,
+    reason: string,
+    expiredBefore?: Date,
+  ): Promise<boolean> {
+    return this.sequelize.transaction(async (t) => {
+      const session = await this.checkoutSessionRepo.findById(checkoutSessionId, {
+        // Lock only the checkoutsession row: Postgres rejects FOR UPDATE
+        // on the nullable side of the outer joins the includes add.
+        lock: { level: t.LOCK.UPDATE, of: CheckoutSessionModel },
+        transaction: t,
+        include: [
+          {
+            model: OrderModel,
+            as: 'orders',
+            include: [
+              {
+                model: OrderItemModel,
+                as: 'items',
+                include: [
+                  { model: InventoryReservationModel, as: 'inventory_reservation' },
+                  { model: ServiceBookingModel, as: 'service_booking' },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+      if (!session) throw new NotFoundException('Checkout session not found');
+      if (session.payment_status === outcome) return false;
+      const open =
+        session.payment_status === PaymentStatusEnum.PENDING ||
+        session.payment_status === PaymentStatusEnum.PROCESSING;
+      if (!open) {
+        if (expiredBefore) return false;
+        throw new BadRequestException(
+          `Cannot cancel a checkout that is ${session.payment_status}`,
+        );
+      }
+      if (
+        expiredBefore &&
+        !(session.expires_at && session.expires_at < expiredBefore)
+      ) {
+        return false;
+      }
+
+      const now = new Date();
+      const customer = outcome === PaymentStatusEnum.CANCELLED;
+      await session.update(
+        {
+          payment_status: outcome,
+          cancelled_at: customer ? now : session.cancelled_at,
+          failure_message: reason,
+        },
+        { transaction: t },
+      );
+
+      for (const order of session.orders ?? []) {
+        await this.releaseOrderHolds(order, t);
+        await order.update(
+          { status: OrderStatusEnum.CANCELLED, cancelled_at: now },
+          { transaction: t },
+        );
+        await this.orderItemRepo.updateByOrderId(
+          order.id,
+          { status: OrderItemStatusEnum.CANCELLED },
+          t,
+        );
+        await this.logStatusHistory(
+          order.id,
+          OrderStatusEnum.CANCELLED,
+          reason,
+          customer ? 'customer' : 'system',
+          customer ? session.customer_id : null,
+          t,
+        );
+      }
+      return true;
+    });
+  }
+
+  /** Release the stock and bookings an unpaid order was holding. */
+  private async releaseOrderHolds(order: OrderModel, t: Transaction): Promise<void> {
+    for (const item of order.items ?? []) {
+      if (item.fulfillment_type === FulfillmentTypeEnum.PHYSICAL) {
+        if (item.inventory_reservation_id) {
+          await this.reservationService.releaseReservation(
+            item.inventory_reservation_id,
+            t,
+          );
+        }
+      } else if (item.fulfillment_type === FulfillmentTypeEnum.SERVICE) {
+        await this.cancelServiceBooking(item, t);
+      }
     }
   }
 
-  async findOneByCriteria(criteria: OrderSearchCriteria): Promise<OrderModel> {
-    // Build where clause dynamically based on criteria
-    const where: any = {};
+  async requestOrderCancellation(
+    orderId: number,
+    customerId: number,
+    reason: string,
+  ): Promise<{ message: string; request_id: string }> {
+    const order = await this.orderRepo.findById(orderId);
+    if (!order) throw new NotFoundException(`Order ${orderId} not found`);
 
-    if (criteria.id) {
-      where.id = criteria.id;
+    const session = await this.checkoutSessionRepo.findById(
+      order.checkout_session_id,
+    );
+    if (!session || session.customer_id !== customerId) {
+      throw new ForbiddenException('Order does not belong to this customer');
     }
-    if (criteria.orderReference) {
-      where.order_number = criteria.orderReference;
-    }
-    // if (criteria.userId) {
-    //   where.user_id = criteria.userId;
-    // }
-    // if (criteria.status) {
-    //   where.status = criteria.status;
-    // }
-    // if (criteria.paymentStatus) {
-    //   where.payment_status = criteria.paymentStatus;
-    // }
-    // if (criteria.email) {
-    //   where.email = criteria.email;
-    // }
-    // if (criteria.phone) {
-    //   where.phone = criteria.phone;
-    // }
 
-    const order = await this._orderRepository.findOne({
+    if (!this.isCustomerCancellable(order.status)) {
+      throw new BadRequestException(
+        `Order ${orderId} cannot be cancelled (status: ${order.status})`,
+      );
+    }
+
+    const requestId = `CANCEL-${orderId}-${Date.now()}`;
+    const metadata = {
+      ...(order.metadata ?? {}),
+      cancellation_request: {
+        request_id: requestId,
+        requested_at: new Date(),
+        reason,
+        status: 'pending',
+        requested_by: customerId,
+      },
+    };
+
+    await order.update({ metadata });
+    return {
+      message: 'Cancellation request submitted successfully',
+      request_id: requestId,
+    };
+  }
+
+  // ============================================================
+  // ORDER ITEM FULFILLMENT
+  // ============================================================
+
+  async fulfillOrderItem(
+    itemId: number,
+    quantity?: number,
+  ): Promise<OrderItemModel> {
+    await this.sequelize.transaction(async (t) => {
+      const item = await this.orderItemRepo.findById(itemId, {
+        transaction: t,
+        lock: t.LOCK.UPDATE,
+      });
+      if (!item) throw new NotFoundException(`Item ${itemId} not found`);
+
+      const qty = quantity ?? item.remaining_quantity;
+      if (qty <= 0) throw new BadRequestException('Invalid quantity');
+      if (qty > item.remaining_quantity) {
+        throw new BadRequestException(
+          `Cannot fulfill ${qty}, only ${item.remaining_quantity} remaining`,
+        );
+      }
+
+      const newFulfilled = item.fulfilled_quantity + qty;
+      const newStatus =
+        newFulfilled >= item.quantity
+          ? OrderItemStatusEnum.FULFILLED
+          : OrderItemStatusEnum.PARTIALLY_FULFILLED;
+
+      await item.update(
+        { fulfilled_quantity: newFulfilled, status: newStatus },
+        { transaction: t },
+      );
+
+      await this.checkOrderFulfillmentStatus(item.order_id, t);
+    });
+
+    return (await this.orderItemRepo.findById(itemId))!;
+  }
+
+  // ============================================================
+  // RETRIEVAL
+  // ============================================================
+
+  async findCheckoutSessionById(
+    sessionId: number,
+  ): Promise<CheckoutSessionModel> {
+    const session = await this.checkoutSessionRepo.findById(sessionId, {
+      include: [
+        {
+          model: OrderModel,
+          as: 'orders',
+          include: [
+            {
+              model: OrderItemModel,
+              as: 'items',
+              include: [{ model: ProductVariantModel, as: 'variant' }],
+            },
+            { model: VendorModel, as: 'vendor' },
+            { model: StoreModel, as: 'store' },
+          ],
+        },
+        { model: CustomerModel, as: 'customer' },
+      ],
+    });
+    if (!session) throw new NotFoundException('Checkout session not found');
+    return session;
+  }
+
+  async findOrderById(orderId: number): Promise<OrderModel> {
+    const order = await this.orderRepo.findById(orderId, {
+      include: [
+        {
+          model: OrderItemModel,
+          as: 'items',
+          include: [{ model: ProductVariantModel, as: 'variant' }],
+        },
+        { model: VendorModel, as: 'vendor' },
+        { model: StoreModel, as: 'store' },
+        // { model: OrderStatusHistoryModel, as: 'status_history' },
+        // { model: ShipmentModel, as: 'shipments' },
+      ],
+    });
+    if (!order) throw new NotFoundException(`Order ${orderId} not found`);
+    return order;
+  }
+
+  async findOrdersByVendor(
+    vendorId: number,
+    status?: OrderStatusEnum,
+    page = 1,
+    limit = 20,
+  ): Promise<{ rows: OrderModel[]; count: number }> {
+    const where: WhereOptions = { vendor_id: vendorId };
+    if (status) (where as any).status = status;
+
+    return this.orderRepo.findAndCountAll({
+      where,
+      order: [['created_at', 'DESC']],
+      limit,
+      offset: (page - 1) * limit,
+      include: [
+        {
+          model: OrderItemModel,
+          as: 'items',
+          include: [{ model: ProductVariantModel, as: 'variant' }],
+        },
+      ],
+    });
+  }
+
+  async findOrdersByCustomer(
+    customerId: number,
+    status?: OrderStatusEnum,
+    page = 1,
+    limit = 20,
+  ): Promise<{ rows: OrderModel[]; count: number }> {
+    const sessionIds = await this.getCustomerSessionIds(customerId);
+    if (!sessionIds.length) return { rows: [], count: 0 };
+
+    const where: WhereOptions = {
+      checkout_session_id: { [Op.in]: sessionIds },
+      ...clientVendorWhere(),
+    };
+    if (status) (where as any).status = status;
+
+    return this.orderRepo.findAndCountAll({
+      where,
+      order: [['created_at', 'DESC']],
+      limit,
+      offset: (page - 1) * limit,
+      // distinct: true,
+      include: [
+        {
+          model: OrderItemModel,
+          as: 'items',
+          include: [
+            { model: ProductVariantModel, as: 'variant' },
+            { model: ServiceBookingModel, as: 'service_booking', attributes: BOOKING_VIEW },
+          ],
+        },
+        { model: StoreModel, as: 'store' },
+      ],
+    });
+  }
+
+  async getOrderTracking(customerId: number, orderId: number): Promise<any> {
+    const order = await this.orderRepo.findById(orderId, {
+      include: [
+        { model: OrderItemModel, as: 'items' },
+        {
+          model: ShipmentModel,
+          as: 'shipments',
+          include: [
+            { model: ShipmentEventModel, as: 'events' },
+            { model: RiderModel, attributes: ['id', 'name'] },
+          ],
+        },
+        { model: CheckoutSessionModel, as: 'checkout_session' },
+      ],
+    });
+    this.assertCustomerOrder(order, customerId);
+    const history = await OrderStatusHistoryModel.findAll({
+      where: { order_id: orderId },
+      attributes: ['status', 'created_at'],
+      order: [['created_at', 'ASC']],
+    });
+    return orderTrackingView(order, history.map((h) => h.get({ plain: true }) as any));
+  }
+
+  /**
+   * The invoice for a paid order. Customers get their own orders' invoices;
+   * vendors (vendorId) only theirs. Unpaid orders have none yet.
+   */
+  async getInvoice(orderId: number, who: { customerId: number } | { vendorId: number }) {
+    const order = await this.orderRepo.findById(orderId, {
+      include: [
+        { model: OrderItemModel, as: 'items' },
+        { model: VendorModel, as: 'vendor' },
+        {
+          model: StoreModel,
+          as: 'store',
+          include: [
+            {
+              model: AddressModel,
+              include: [
+                { model: CityModel, as: 'city', attributes: ['name'] },
+                { model: StateModel, as: 'state', attributes: ['name'] },
+                { model: CountryModel, as: 'country', attributes: ['name'] },
+              ],
+            },
+          ],
+        },
+        { model: CheckoutSessionModel, as: 'checkout_session' },
+      ],
+    });
+    if ('customerId' in who) this.assertCustomerOrder(order, who.customerId);
+    else if (!order || order.vendor_id !== who.vendorId) throw new NotFoundException('Order not found');
+
+    const invoice = orderInvoice(order);
+    if (!invoice) throw new ConflictException('The invoice is available once the order is paid.');
+    return invoice;
+  }
+
+  /** Another customer's order is "not found", so ids can't be probed. */
+  private assertCustomerOrder(order: OrderModel | null, customerId: number): asserts order is OrderModel {
+    const scope = clientVendorScope();
+    if (
+      !order ||
+      order.checkout_session?.customer_id !== customerId ||
+      (scope !== undefined && order.vendor_id !== scope)
+    ) {
+      throw new NotFoundException('Order not found');
+    }
+  }
+
+  async findOneByCustomerId(
+    customerId: number,
+    orderId: number,
+  ): Promise<OrderModel> {
+    const order = await this.orderRepo.findOneByCustomerId(customerId, orderId);
+    // Through a vendor's API client, other vendors' orders don't exist.
+    const scope = clientVendorScope();
+    if (order && scope !== undefined && order.vendor_id !== scope) {
+      throw new NotFoundException('Order not found');
+    }
+    return order;
+  }
+
+  async getOrderItemsByOrderId(orderId: number): Promise<OrderItemModel[]> {
+    return this.orderItemRepo.findAll({ where: { order_id: orderId } });
+  }
+
+  async getOrderItem(itemId: number): Promise<OrderItemModel> {
+    return (await this.orderItemRepo.findById(itemId))!;
+  }
+
+  // ============================================================
+  // SHIPMENT EVENTS
+  // ============================================================
+
+  async addShipmentEvent(
+    shipmentId: number,
+    event: {
+      status: string;
+      location: string;
+      description: string;
+      raw_payload?: any;
+    },
+  ): Promise<ShipmentEventModel> {
+    const shipment = await this.shipmentRepo.findById(shipmentId);
+    if (!shipment) throw new NotFoundException('Shipment not found');
+
+    return this.shipmentEventRepo.create({
+      shipment_id: shipmentId,
+      status: event.status,
+      location: event.location,
+      description: event.description,
+      raw_payload: event.raw_payload ?? {},
+    } as any);
+  }
+
+  // ============================================================
+  // STATISTICS
+  // ============================================================
+
+  async getCustomerOrderSummary(customerId: number) {
+    const sessionIds = await this.getCustomerSessionIds(customerId);
+    if (!sessionIds.length) {
+      return {
+        total_orders: 0,
+        pending_payment: 0,
+        confirmed: 0,
+        processing: 0,
+        out_for_delivery: 0,
+        delivered: 0,
+        completed: 0,
+        cancelled: 0,
+        total_spent: 0,
+        average_order_value: 0,
+        last_order_date: null as Date | null,
+      };
+    }
+
+    const orders = await this.orderRepo.findAll({
+      where: { checkout_session_id: { [Op.in]: sessionIds }, ...clientVendorWhere() },
+    });
+
+    const summary = {
+      total_orders: orders.length,
+      pending_payment: 0,
+      confirmed: 0,
+      processing: 0,
+      out_for_delivery: 0,
+      delivered: 0,
+      completed: 0,
+      cancelled: 0,
+      total_spent: 0,
+      average_order_value: 0,
+      last_order_date: null as Date | null,
+    };
+
+    for (const order of orders) {
+      switch (order.status) {
+        case OrderStatusEnum.PENDING_PAYMENT: summary.pending_payment++; break;
+        case OrderStatusEnum.CONFIRMED: summary.confirmed++; break;
+        case OrderStatusEnum.PROCESSING: summary.processing++; break;
+        case OrderStatusEnum.OUT_FOR_DELIVERY: summary.out_for_delivery++; break;
+        case OrderStatusEnum.DELIVERED: summary.delivered++; break;
+        case OrderStatusEnum.COMPLETED: summary.completed++; break;
+        case OrderStatusEnum.CANCELLED: summary.cancelled++; break;
+        default: break;
+      }
+
+      summary.total_spent += toMoney(order.total_amount);
+      if (!summary.last_order_date || order.created_at > summary.last_order_date) {
+        summary.last_order_date = order.created_at;
+      }
+    }
+
+    summary.average_order_value =
+      summary.total_orders > 0 ? summary.total_spent / summary.total_orders : 0;
+
+    return summary;
+  }
+
+  // ============================================================
+  // SEARCH
+  // ============================================================
+
+  async searchCustomerOrders(
+    customerId: number,
+    criteria: { status?: OrderStatusEnum; orderReference?: string },
+  ): Promise<OrderModel[]> {
+    const sessionIds = await this.getCustomerSessionIds(customerId);
+    if (!sessionIds.length) return [];
+
+    const where: WhereOptions = {
+      checkout_session_id: { [Op.in]: sessionIds },
+      ...clientVendorWhere(),
+    };
+    if (criteria.status) (where as any).status = criteria.status;
+    if (criteria.orderReference)
+      (where as any).order_reference = criteria.orderReference;
+
+    return this.orderRepo.findAll({
       where,
       include: [
         {
           model: OrderItemModel,
           as: 'items',
-          required: false,
+          include: [{ model: ProductVariantModel, as: 'variant' }],
+        },
+        { model: StoreModel, as: 'store' },
+      ],
+      order: [['created_at', 'DESC']],
+    });
+  }
+
+  /**
+   * Vendor status change. Each status goes through the method that does its
+   * side effects (stock, shipment, history) and checks the transition;
+   * payment and refund statuses cannot be set here.
+   */
+  async updateOrderStatus(
+    orderId: number,
+    status: OrderStatusEnum,
+    vendorId: number | null = null,
+  ): Promise<OrderModel> {
+    switch (status) {
+      case OrderStatusEnum.PROCESSING:
+        return this.fulfillOrder(orderId);
+      case OrderStatusEnum.READY_FOR_PICKUP:
+        return this.markReadyForPickup(orderId);
+      case OrderStatusEnum.DELIVERED:
+      case OrderStatusEnum.COMPLETED:
+        throw new BadRequestException(
+          "Use the deliver or complete endpoint with the customer's handover code",
+        );
+      case OrderStatusEnum.CANCELLED:
+        return this.cancelOrder(orderId, undefined, 'vendor', vendorId);
+      case OrderStatusEnum.OUT_FOR_DELIVERY:
+        throw new BadRequestException(
+          'Use the ship endpoint, with carrier and tracking number, to send an order out',
+        );
+      default:
+        throw new BadRequestException(
+          `Status ${status} is set by the payment or refund flow`,
+        );
+    }
+  }
+
+  // ============================================================
+  // HANDOVER CODES
+  // ============================================================
+
+  /** A new 6-digit code for the order; any earlier one stops working. */
+  async issueHandoverCode(order: OrderModel, t: Transaction): Promise<string> {
+    const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+    await order.update(
+      {
+        handover_code_hash: handoverHash(order.id, code),
+        handover_code_attempts: 0,
+        handover_code_sent_at: new Date(),
+      },
+      { transaction: t },
+    );
+    return code;
+  }
+
+  /**
+   * Check a handover code in its own transaction, so a wrong guess still
+   * counts. Throws unless the code is right and the order is in `status`.
+   */
+  async checkHandoverCode(orderId: number, code: string, status: OrderStatusEnum): Promise<void> {
+    const outcome = await this.sequelize.transaction(async (t) => {
+      const order = await OrderModel.findByPk(orderId, { transaction: t, lock: t.LOCK.UPDATE });
+      if (!order) return 'missing';
+      if (order.status !== status) return 'status';
+      if (!order.handover_code_hash) return 'none';
+      if (order.handover_code_attempts >= HANDOVER_MAX_ATTEMPTS) return 'locked';
+      const given = Buffer.from(handoverHash(orderId, String(code ?? '').trim()));
+      const expected = Buffer.from(order.handover_code_hash);
+      if (given.length === expected.length && timingSafeEqual(given, expected)) return 'ok';
+      await order.update({ handover_code_attempts: order.handover_code_attempts + 1 }, { transaction: t });
+      return order.handover_code_attempts >= HANDOVER_MAX_ATTEMPTS ? 'locked' : 'wrong';
+    });
+    switch (outcome) {
+      case 'ok':
+        return;
+      case 'missing':
+        throw new NotFoundException(`Order ${orderId} not found`);
+      case 'status':
+        throw new BadRequestException(`Order ${orderId} is not ${status.replace(/_/g, ' ')}`);
+      case 'none':
+        throw new BadRequestException('No handover code has been sent for this order');
+      case 'locked':
+        throw new ForbiddenException('Too many wrong codes. Ask the customer to resend the code from their account.');
+      default:
+        throw new BadRequestException('Wrong handover code');
+    }
+  }
+
+  // ============================================================
+  // APPOINTMENTS
+  // ============================================================
+
+  /** The booking behind an appointment order (one per order). */
+  async appointmentBooking(
+    order: OrderModel,
+    t?: Transaction,
+  ): Promise<{ item: OrderItemModel; booking: ServiceBookingModel } | null> {
+    const item =
+      (order.items ?? []).find((i) => i.service_booking_id) ??
+      (await OrderItemModel.findOne({
+        where: { order_id: order.id, service_booking_id: { [Op.ne]: null } },
+        transaction: t,
+      }));
+    if (!item?.service_booking_id) return null;
+    const booking = await ServiceBookingModel.findByPk(item.service_booking_id, {
+      transaction: t,
+      lock: t ? t.LOCK.UPDATE : undefined,
+    });
+    return booking ? { item, booking } : null;
+  }
+
+  /** Email the customer their booking and the code they give on arrival. */
+  private async sendAppointmentCode(order: OrderModel, t: Transaction): Promise<void> {
+    const found = await this.appointmentBooking(order, t);
+    if (!found) return;
+    const code = await this.issueHandoverCode(order, t);
+    await this.notify.toCustomer(
+      order,
+      'booking.confirmed',
+      {
+        code,
+        service: orderItemName(found.item.product_variant_snapshot, 'Your booking'),
+        date: String(found.booking.booking_date),
+        start_time: toClock(toMinutes(String(found.booking.start_time))),
+        end_time: toClock(toMinutes(String(found.booking.end_time))),
+        __secret: ['code'],
+      },
+      t,
+    );
+  }
+
+  /** The customer arrived and gave their code: the appointment starts. */
+  async checkInAppointment(orderId: number, code: string, actorId: number | null): Promise<OrderModel> {
+    const current = await this.orderRepo.findById(orderId);
+    if (!current) throw new NotFoundException(`Order ${orderId} not found`);
+    if (current.fulfillment_mode !== 'appointment') throw new BadRequestException('This order is not an appointment');
+    await this.checkHandoverCode(orderId, code, OrderStatusEnum.CONFIRMED);
+    await this.sequelize.transaction(async (t) => {
+      const order = await this.orderRepo.findById(orderId, { transaction: t, lock: t.LOCK.UPDATE });
+      if (!order) throw new NotFoundException(`Order ${orderId} not found`);
+      assertTransition(order.status, OrderStatusEnum.PROCESSING, order.fulfillment_mode);
+      const found = await this.appointmentBooking(order, t);
+      await order.update({ status: OrderStatusEnum.PROCESSING, handover_code_hash: null }, { transaction: t });
+      if (found) {
+        await found.booking.update(
+          { status: BookingStatusEnum.IN_PROGRESS, checked_in_at: new Date() },
+          { transaction: t },
+        );
+      }
+      await this.logStatusHistory(orderId, OrderStatusEnum.PROCESSING, 'Checked in with the handover code', 'vendor', actorId, t);
+    });
+    return (await this.orderRepo.findById(orderId))!;
+  }
+
+  /**
+   * End an appointment: done after check-in, or a no-show (nobody checked
+   * in). Either way the order completes and the vendor is paid.
+   */
+  async finishAppointment(
+    orderId: number,
+    outcome: 'completed' | 'no_show',
+    actorType: string,
+    actorId: number | null,
+  ): Promise<OrderModel> {
+    await this.sequelize.transaction(async (t) => {
+      const order = await this.orderRepo.findById(orderId, { transaction: t, lock: t.LOCK.UPDATE });
+      if (!order) throw new NotFoundException(`Order ${orderId} not found`);
+      if (order.fulfillment_mode !== 'appointment') throw new BadRequestException('This order is not an appointment');
+      const from = outcome === 'completed' ? OrderStatusEnum.PROCESSING : OrderStatusEnum.CONFIRMED;
+      if (order.status !== from) {
+        throw new BadRequestException(
+          outcome === 'completed'
+            ? 'Check the customer in with their code before completing'
+            : 'Only a confirmed booking nobody checked in for can be marked as a no-show',
+        );
+      }
+      assertTransition(order.status, OrderStatusEnum.COMPLETED, order.fulfillment_mode);
+      const found = await this.appointmentBooking(order, t);
+
+      await order.update(
+        { status: OrderStatusEnum.COMPLETED, completed_at: new Date(), handover_code_hash: null },
+        { transaction: t },
+      );
+      await this.ledger.creditSale(order, t);
+      await this.orderItemRepo.updateByOrderId(orderId, { status: OrderItemStatusEnum.COMPLETED }, t);
+      if (found) {
+        await found.booking.update(
+          { status: outcome === 'completed' ? BookingStatusEnum.COMPLETED : BookingStatusEnum.NO_SHOW },
+          { transaction: t },
+        );
+      }
+      await this.logStatusHistory(
+        orderId,
+        OrderStatusEnum.COMPLETED,
+        outcome === 'completed' ? 'Appointment completed' : 'Customer did not turn up (no-show)',
+        actorType,
+        actorId,
+        t,
+      );
+    });
+    return (await this.orderRepo.findById(orderId))!;
+  }
+
+  /** Customer: email a new handover code (at most once a minute). */
+  async resendHandoverCode(orderId: number, customerId: number): Promise<{ sent: true }> {
+    await this.sequelize.transaction(async (t) => {
+      const order = await this.orderRepo.findById(orderId, { transaction: t, lock: t.LOCK.UPDATE });
+      if (!order || order.customer_id !== customerId) throw new NotFoundException('Order not found');
+      const awaitingArrival =
+        order.fulfillment_mode === 'appointment' && order.status === OrderStatusEnum.CONFIRMED;
+      if (!awaitingArrival && !HANDOVER_STATUSES.includes(order.status as OrderStatusEnum)) {
+        throw new BadRequestException('This order is not waiting to be handed over');
+      }
+      const last = order.handover_code_sent_at ? new Date(order.handover_code_sent_at).getTime() : 0;
+      if (Date.now() - last < HANDOVER_RESEND_SECONDS * 1000) {
+        throw new BadRequestException('A code was just sent; try again in a minute');
+      }
+      const code = await this.issueHandoverCode(order, t);
+      await this.notify.toCustomer(
+        order,
+        'order.handover_code',
+        { code, status: order.status, __secret: ['code'] },
+        t,
+        `:${order.handover_code_hash!.slice(0, 12)}`,
+      );
+    });
+    return { sent: true };
+  }
+
+  /** Customer: "I have it" — delivered, or collected for pickup orders. */
+  async confirmReceived(orderId: number, customerId: number): Promise<OrderModel> {
+    const order = await this.orderRepo.findById(orderId);
+    if (!order || order.customer_id !== customerId) throw new NotFoundException('Order not found');
+    const actor: HandoverActor = { by: 'customer', actorId: customerId };
+    if (order.status === OrderStatusEnum.OUT_FOR_DELIVERY) return this.deliverOrder(orderId, actor);
+    if (order.status === OrderStatusEnum.READY_FOR_PICKUP) return this.completeOrder(orderId, actor);
+    throw new BadRequestException('This order is not out for delivery or ready for pickup');
+  }
+
+  /** Orders out for delivery longer than `days`, for the auto-confirm sweep. */
+  findUnconfirmedDeliveries(days: number, limit = 100) {
+    return OrderModel.findAll({
+      attributes: ['id'],
+      where: {
+        status: OrderStatusEnum.OUT_FOR_DELIVERY,
+        shipped_at: { [Op.lt]: new Date(Date.now() - days * 86_400_000) },
+      },
+      order: [['shipped_at', 'ASC']],
+      limit,
+    });
+  }
+
+  async markReadyForPickup(orderId: number): Promise<OrderModel> {
+    await this.sequelize.transaction(async (t) => {
+      const order = await this.orderRepo.findById(orderId, {
+        transaction: t,
+        lock: t.LOCK.UPDATE,
+      });
+      if (!order) throw new NotFoundException(`Order ${orderId} not found`);
+      assertTransition(order.status, OrderStatusEnum.READY_FOR_PICKUP, order.fulfillment_mode);
+      await order.update(
+        { status: OrderStatusEnum.READY_FOR_PICKUP },
+        { transaction: t },
+      );
+      await this.logStatusHistory(
+        orderId,
+        OrderStatusEnum.READY_FOR_PICKUP,
+        'Ready for pickup',
+        'vendor',
+        order.vendor_id,
+        t,
+      );
+      const code = await this.issueHandoverCode(order, t);
+      await this.notify.toCustomer(order, 'order.ready_for_pickup', { code, __secret: ['code'] }, t);
+    });
+    return (await this.orderRepo.findById(orderId))!;
+  }
+
+  // ============================================================
+  // PRIVATE — ORDER CREATION
+  // ============================================================
+
+  /** Who to contact about an order: the customer's account, else the address. */
+  private async customerContact(
+    customerId: number,
+    address: AddressSnapshot,
+    t: Transaction,
+  ): Promise<{ name: string; email: string; phone: string }> {
+    const customer = await CustomerModel.findByPk(customerId, {
+      attributes: ['id', 'user_id'],
+      include: [{ model: UserModel, attributes: ['email', 'first_name', 'last_name', 'phone_number', 'username'] }],
+      transaction: t,
+    });
+    const user = customer?.user;
+    const a = address as any;
+    const accountName = [user?.first_name, user?.last_name].filter(Boolean).join(' ');
+    return {
+      name: accountName || a?.name || user?.username || 'Customer',
+      email: user?.email ?? a?.email ?? '',
+      phone: a?.phone ?? user?.phone_number ?? '',
+    };
+  }
+
+  private async createFulfillmentOrder(
+    checkoutSessionId: number,
+    customerId: number,
+    group: { vendorId: number; storeId: number; items: any[] },
+    shippingAddress: AddressSnapshot,
+    billingAddress: AddressSnapshot,
+    t: Transaction,
+  ): Promise<OrderModel> {
+    const { vendorId, storeId, items } = group;
+
+    const [vendor, store] = await Promise.all([
+      this.vendorRepo.findById(vendorId, { transaction: t }),
+      this.storeRepo.findById(storeId, { transaction: t }),
+    ]);
+    if (!vendor) throw new NotFoundException(`Vendor ${vendorId} not found`);
+    if (vendor.status !== SELLING_VENDOR_STATUS) {
+      throw new BadRequestException(
+        `${vendor.business_name ?? 'This vendor'} is not accepting orders`,
+      );
+    }
+    const scope = clientVendorScope();
+    if (scope !== undefined && vendorId !== scope) {
+      throw new BadRequestException(
+        `${vendor.business_name ?? 'This vendor'}'s products can't be bought through this storefront`,
+      );
+    }
+    if (!store) throw new NotFoundException(`Store ${storeId} not found`);
+    if (store.vendor_id !== vendorId) {
+      throw new BadRequestException(
+        `Store ${storeId} does not belong to vendor ${vendorId}`,
+      );
+    }
+
+    const variantIds = items.map((i) => i.variant_id);
+    const variants = await this.variantRepo.findAll({
+      where: { id: variantIds },
+      include: [
+        {
+          model: ProductModel,
+          as: 'product',
+          include: [{ association: 'gallery_images' }],
+        },
+      ],
+      transaction: t,
+    });
+    const variantMap = new Map(variants.map((v) => [v.id, v]));
+
+    let subtotal = 0;
+    let totalWeight = 0;
+    const orderItemPayloads: any[] = [];
+    const fulfillmentTypes = new Set<FulfillmentTypeEnum>();
+
+    for (const item of items) {
+      const variant = variantMap.get(item.variant_id);
+      if (!variant)
+        throw new NotFoundException(`Variant ${item.variant_id} not found`);
+      const product = (variant as any).product as ProductModel | undefined;
+      if (
+        !product ||
+        product.status !== ProductStatusEnum.PUBLISHED ||
+        !product.is_active
+      ) {
+        throw new BadRequestException(
+          `${product?.name ?? `Variant ${variant.id}`} is no longer available`,
+        );
+      }
+      if (variant.store_id !== storeId) {
+        throw new BadRequestException(
+          `Variant ${variant.id} does not belong to store ${storeId}`,
+        );
+      }
+
+      const price = Number(variant.price);
+      if (!Number.isFinite(price) || price <= 0) {
+        throw new BadRequestException(
+          `Variant ${variant.id} has no valid price`,
+        );
+      }
+
+      const weight = Number(variant.weight) || 0;
+      const itemTotal = round2(price * item.quantity);
+      const fType = this.resolveFulfillmentType(variant);
+
+      fulfillmentTypes.add(fType);
+      subtotal += itemTotal;
+      totalWeight += weight * item.quantity;
+
+      const primaryImage =
+        (variant as any).gallery?.find((m: any) => m.is_primary)?.url ??
+        (variant as any).gallery?.[0]?.url ??
+        null;
+
+      orderItemPayloads.push({
+        order_id: null,
+        variant_id: variant.id,
+        store_id: storeId,
+        product_variant_snapshot: variant,
+        attributes_snapshot: variant.metadata ?? {},
+        sku_snapshot: variant.sku ?? '',
+        image_url_snapshot: primaryImage,
+        quantity: item.quantity,
+        unit_price: moneyStr(price),
+        total_price: moneyStr(itemTotal),
+        weight_g_snapshot: weight,
+        fulfillment_type: fType,
+        status: OrderItemStatusEnum.PENDING,
+        inventory_reservation_id: item.inventory_reservation?.id ?? null,
+        service_booking_id: item.service_booking?.id ?? null,
+      });
+    }
+
+    const fulfillmentMode = this.resolveFulfillmentMode(fulfillmentTypes);
+    // Only physical goods are shipped; digital and service orders pay none.
+    const shippingCost =
+      fulfillmentMode === 'delivery'
+        ? this.calculateShipping(totalWeight, items.length)
+        : 0;
+    const taxAmount = round2(subtotal * TAX_RATE);
+    const commissionRate = commissionRateFor(vendor);
+    const platformFee = round2(subtotal * commissionRate);
+    const total = round2(subtotal + taxAmount + shippingCost);
+    const buyer = await this.customerContact(customerId, shippingAddress, t);
+
+    const order = await this.orderRepo.createWithTransaction(
+      {
+        checkout_session_id: checkoutSessionId,
+        customer_id: customerId,
+        vendor_id: vendorId,
+        store_id: storeId,
+        order_reference: this.generateOrderReference(),
+        status: OrderStatusEnum.PENDING_PAYMENT,
+        subtotal: moneyStr(subtotal),
+        tax_amount: moneyStr(taxAmount),
+        shipping_amount: moneyStr(shippingCost),
+        handling_fee: '0.00',
+        discount_amount: '0.00',
+        platform_fee: moneyStr(platformFee),
+        commission_rate: String(commissionRate),
+        total_amount: moneyStr(total),
+        amount_paid: '0.00',
+        amount_refunded: '0.00',
+        currency: CURRENCY,
+        customer_snapshot: { id: customerId, ...buyer },
+        store_snapshot: {
+          id: store.id,
+          name: store.name ?? 'Store',
+          vendor_name: vendor.business_name ?? 'Vendor',
+          vendor_id: vendor.id,
+        },
+        shipping_address_snapshot: shippingAddress,
+        billing_address_snapshot: billingAddress,
+        fulfillment_mode: fulfillmentMode,
+        version: 0,
+      } as any,
+      t,
+    );
+
+    for (const payload of orderItemPayloads) payload.order_id = order.id;
+    await this.orderItemRepo.bulkCreateWithTransaction(orderItemPayloads, t);
+
+    return order;
+  }
+
+  // ============================================================
+  // PRIVATE — FULFILLMENT ON PAID
+  // ============================================================
+
+  private async applyFulfillmentOnPaid(
+    item: OrderItemModel,
+    t: Transaction,
+  ): Promise<void> {
+    switch (item.fulfillment_type) {
+      case FulfillmentTypeEnum.PHYSICAL:
+        if (item.inventory_reservation_id) {
+          await this.reservationService.commitReservation(
+            item.inventory_reservation_id,
+            t,
+          );
+        }
+        return;
+      case FulfillmentTypeEnum.SERVICE:
+        await this.confirmServiceBooking(item, t);
+        return;
+      case FulfillmentTypeEnum.DIGITAL:
+        await this.createDigitalDelivery(item, t);
+        return;
+    }
+  }
+
+  private async confirmServiceBooking(
+    item: OrderItemModel,
+    t: Transaction,
+  ): Promise<void> {
+    if (!item.service_booking_id) return;
+    const booking = await this.serviceBookingRepo.findById(
+      item.service_booking_id,
+      { transaction: t, lock: t.LOCK.UPDATE },
+    );
+    if (!booking) {
+      throw new Error(
+        `Order item ${item.id}: service booking ${item.service_booking_id} not found`,
+      );
+    }
+    if (booking.status === BookingStatusEnum.CONFIRMED) return;
+    await booking.update(
+      { status: BookingStatusEnum.CONFIRMED },
+      { transaction: t },
+    );
+  }
+
+  /** Free a held or confirmed slot. */
+  private async cancelServiceBooking(
+    item: OrderItemModel,
+    t: Transaction,
+    reason = 'Order cancelled',
+  ): Promise<void> {
+    if (!item.service_booking_id) return;
+    const booking = await this.serviceBookingRepo.findById(
+      item.service_booking_id,
+      { transaction: t, lock: t.LOCK.UPDATE },
+    );
+    if (!booking) return;
+    if (booking.status !== BookingStatusEnum.HELD && booking.status !== BookingStatusEnum.CONFIRMED) return;
+    await booking.update(
+      { status: BookingStatusEnum.CANCELLED, cancelled_at: new Date(), cancel_reason: reason.slice(0, 300) },
+      { transaction: t },
+    );
+  }
+
+  /**
+   * Customers cancel an appointment for a full refund until the store's
+   * cutoff (booking_cancel_cutoff_hours before it starts); after that the
+   * booking stands and is paid for.
+   */
+  private async assertBeforeCancelCutoff(order: OrderModel, t: Transaction): Promise<void> {
+    const booking = (order.items ?? []).map((i) => i.service_booking).find(Boolean);
+    if (!booking) return;
+    const store = await StoreModel.findByPk(order.store_id, {
+      attributes: ['id', 'booking_cancel_cutoff_hours'],
+      transaction: t,
+    });
+    const cutoffHours = Number(store?.booking_cancel_cutoff_hours ?? 24);
+    const starts = lagosInstant(String(booking.booking_date), String(booking.start_time));
+    if (starts.getTime() - Date.now() < cutoffHours * 3_600_000) {
+      throw new BadRequestException(
+        `This appointment can no longer be cancelled: the store allows cancelling up to ${cutoffHours} hour(s) before it starts`,
+      );
+    }
+  }
+
+  private async createDigitalDelivery(
+    item: OrderItemModel,
+    t: Transaction,
+  ): Promise<void> {
+    await this.digitalDeliveryRepo.createWithTransaction(
+      { order_item_id: item.id, status: 'pending' } as any,
+      t,
+    );
+  }
+
+  // ============================================================
+  // PRIVATE — RESERVATION LINKING
+  // ============================================================
+
+  private async linkReservationsToOrderItems(
+    orderId: number,
+    reservationByVariantId: Map<number, InventoryReservationModel>,
+    t: Transaction,
+  ): Promise<void> {
+    const items = await this.orderItemRepo.findAll({
+      where: { order_id: orderId },
+      transaction: t,
+    });
+
+    for (const item of items) {
+      const reservation = reservationByVariantId.get(item.variant_id);
+      if (reservation && !item.inventory_reservation_id) {
+        await item.update(
+          { inventory_reservation_id: reservation.id } as any,
+          { transaction: t },
+        );
+      }
+    }
+  }
+
+  private async checkOrderFulfillmentStatus(
+    orderId: number,
+    t: Transaction,
+  ): Promise<void> {
+    const items = await this.orderItemRepo.findAll({
+      where: { order_id: orderId },
+      transaction: t,
+    });
+
+    const allDone = items.every(
+      (i) =>
+        i.fulfilled_quantity >= i.quantity ||
+        i.status === OrderItemStatusEnum.CANCELLED,
+    );
+
+    if (allDone) {
+      await this.orderRepo.updateWithTransaction(
+        orderId,
+        { status: OrderStatusEnum.READY_FOR_PICKUP },
+        t,
+      );
+    }
+  }
+
+  // ============================================================
+  // PRIVATE — PAYMENT INIT FAILURE HANDLING
+  // ============================================================
+
+  /**
+   * Called when payment initialization fails AFTER the checkout transaction
+   * has committed. Releases all reservations and marks the session failed so
+   * inventory is not stuck. Client can retry with a fresh idempotency key.
+   */
+  private async failCheckoutSafely(
+    checkoutSessionId: number,
+    reason: string,
+  ): Promise<void> {
+    try {
+      await this.handlePaymentFailure(checkoutSessionId, reason, 'init_failed');
+    } catch (err) {
+      this.logger.error(
+        `Failed to roll back checkout ${checkoutSessionId} after payment init error: ${(err as Error).message}`,
+        (err as Error).stack,
+      );
+    }
+  }
+
+  // ============================================================
+  // PRIVATE — CART LOADING / VALIDATION / GROUPING
+  // ============================================================
+
+  private async loadActiveCartForCheckout(
+    customerId: number,
+    t: Transaction,
+  ): Promise<CartModel> {
+    const cart = await this.cartRepo.lockActiveCart(customerId, t);
+    if (!cart) {
+      throw new BadRequestException('Cart is empty or already converted');
+    }
+
+    const hydrated = await this.cartRepo.findById(cart.id, {
+      transaction: t,
+      include: [
+        {
+          model: CartItemModel,
+          as: 'items',
+          include: [
+            { model: InventoryReservationModel, as: 'inventory_reservation' },
+            { model: ServiceBookingModel, as: 'service_booking' },
+            {
+              model: ProductVariantModel,
+              as: 'variant',
+              include: [{ model: ProductModel, as: 'product' }],
+            },
+            { model: StoreModel, as: 'store' },
+          ],
+        },
+      ],
+      subQuery: false,
+    } as any);
+
+    if (!hydrated?.items?.length) {
+      throw new BadRequestException('Cart is empty or already converted');
+    }
+
+    return hydrated;
+  }
+
+  private validateCartReservations(cartItems: CartItemModel[]): void {
+    const now = new Date();
+    for (const item of cartItems) {
+      const itemType =
+        item.item_type ??
+        (item.service_booking_id ? FulfillmentTypeEnum.SERVICE : FulfillmentTypeEnum.PHYSICAL);
+      if (itemType === FulfillmentTypeEnum.PHYSICAL) {
+        const r = item.inventory_reservation;
+        if (!r) {
+          throw new BadRequestException(
+            `Item ${item.variant_id} has no inventory reservation`,
+          );
+        }
+        if (r.status !== ReservationStatusEnum.HELD) {
+          throw new BadRequestException(
+            `Item ${item.variant_id} reservation is no longer held`,
+          );
+        }
+        if (r.expires_at && r.expires_at < now) {
+          throw new BadRequestException(
+            `Item ${item.variant_id} reservation expired`,
+          );
+        }
+      }
+
+      if (itemType === FulfillmentTypeEnum.SERVICE) {
+        const b = item.service_booking;
+        if (!b) {
+          throw new BadRequestException(
+            `Service item ${item.variant_id} has no booking`,
+          );
+        }
+        if (
+          b.status !== BookingStatusEnum.HELD ||
+          (b.held_until && new Date(b.held_until) < now)
+        ) {
+          throw new BadRequestException(
+            `Service booking expired for variant ${item.variant_id}; pick a time again`,
+          );
+        }
+      }
+    }
+  }
+
+  private groupCartItemsByVendorAndStore(
+    items: CartItemModel[],
+  ): Array<{ vendorId: number; storeId: number; items: CartItemModel[] }> {
+    const groups = new Map<string, CartItemModel[]>();
+    for (const item of items) {
+      const vendorId = item.variant?.vendor_id ?? item.store?.vendor_id;
+      if (!vendorId) {
+        throw new BadRequestException(
+          `Cannot determine vendor for item ${item.id}`,
+        );
+      }
+      // Each booked service is its own order: its own code, cancel window and payout.
+      const key =
+        this.vendorStoreKey(vendorId, item.store_id) +
+        (item.service_booking_id ? `:booking:${item.service_booking_id}` : '');
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key)!.push(item);
+    }
+    return Array.from(groups.entries()).map(([key, groupItems]) => {
+      const [vendorId, storeId] = key.split(':').map(Number);
+      return { vendorId, storeId, items: groupItems };
+    });
+  }
+
+  private groupItemsByVendorAndStore(
+    items: OrderItemDto[],
+  ): Array<{ vendorId: number; storeId: number; items: OrderItemDto[] }> {
+    const groups = new Map<string, OrderItemDto[]>();
+    for (const item of items) {
+      const key = this.vendorStoreKey(item.vendor_id, item.store_id);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key)!.push(item);
+    }
+    return Array.from(groups.entries()).map(([key, groupItems]) => {
+      const [vendorId, storeId] = key.split(':').map(Number);
+      return { vendorId, storeId, items: groupItems };
+    });
+  }
+
+  private vendorStoreKey(vendorId: number, storeId: number): string {
+    return `${vendorId}:${storeId}`;
+  }
+
+  // ============================================================
+  // PRIVATE — PAYMENT
+  // ============================================================
+
+  /**
+   * Open a Flutterwave payment page for a checkout. Each attempt gets its own
+   * tx_ref (see payments/tx-ref.ts); the checkout is only marked paid once
+   * CheckoutPaymentService has verified the transaction with Flutterwave.
+   */
+  private async initializePayment(
+    session: CheckoutSessionModel,
+    _address: AddressSnapshot | null,
+  ): Promise<string> {
+    const customer = await CustomerModel.findByPk(session.customer_id, {
+      include: [{ model: UserModel, as: 'user' }],
+    });
+    if (!customer) throw new NotFoundException('Customer not found');
+    const email = customer.user?.email;
+    if (!email) {
+      throw new BadRequestException('Customer has no email address for payment');
+    }
+
+    const attempt = (session.metadata?.payment_attempts ?? 0) + 1;
+    await session.update({
+      metadata: { ...(session.metadata ?? {}), payment_attempts: attempt },
+    });
+
+    return this.flutterwave.initializePayment({
+      txRef: toTxRef(session.checkout_reference, attempt),
+      amount: Number(session.total_amount),
+      currency: session.currency,
+      redirectUrl: `${process.env.APP_URL}/checkout/callback`,
+      customer: {
+        email,
+        phone: customer.user?.phone_number ?? undefined,
+        name: customer.user?.fullName ?? undefined,
+      },
+      meta: {
+        checkout_session_id: session.id,
+        checkout_reference: session.checkout_reference,
+      },
+    });
+  }
+
+  // ============================================================
+  // PRIVATE — SMALL HELPERS
+  // ============================================================
+
+  private async getCustomerSessionIds(customerId: number): Promise<number[]> {
+    const sessions = await this.checkoutSessionRepo.findAll({
+      where: { customer_id: customerId },
+      attributes: ['id'],
+    });
+    return sessions.map((s) => s.id);
+  }
+
+  private resolveFulfillmentType(
+    variant: ProductVariantModel & { product?: ProductModel },
+  ): FulfillmentTypeEnum {
+    const productType = variant?.product?.product_type;
+    if (productType === 'service') return FulfillmentTypeEnum.SERVICE;
+    if (productType === 'digital') return FulfillmentTypeEnum.DIGITAL;
+    return FulfillmentTypeEnum.PHYSICAL;
+  }
+
+  /**
+   * How an order is fulfilled. Any physical item makes it a delivery (the
+   * checkout collects a shipping address; stores have no pickup setting
+   * yet). Otherwise service orders are appointments and the rest digital.
+   */
+  private resolveFulfillmentMode(
+    types: Set<FulfillmentTypeEnum>,
+  ): 'appointment' | 'digital' | 'delivery' | 'pickup' {
+    if (types.has(FulfillmentTypeEnum.PHYSICAL)) return 'delivery';
+    if (types.has(FulfillmentTypeEnum.SERVICE)) return 'appointment';
+    return 'digital';
+  }
+
+  /**
+   * Flat delivery fee in the checkout currency, configurable per
+   * environment until stores set their own rates:
+   *   SHIPPING_BASE_FEE   per order               (default 1500)
+   *   SHIPPING_FEE_PER_5KG  each 5 kg above 5 kg  (default 500)
+   */
+  private calculateShipping(totalWeightKg: number, _itemCount: number): number {
+    const base = envAmount('SHIPPING_BASE_FEE', 1500);
+    const per5kg = envAmount('SHIPPING_FEE_PER_5KG', 500);
+    let cost = base;
+    if (totalWeightKg > 5) cost += Math.ceil((totalWeightKg - 5) / 5) * per5kg;
+    return round2(cost);
+  }
+
+  private generateOrderReference(): string {
+    const now = new Date();
+    const datePart =
+      `${now.getFullYear()}` +
+      `${String(now.getMonth() + 1).padStart(2, '0')}` +
+      `${String(now.getDate()).padStart(2, '0')}`;
+    return `ORD-${datePart}-${nanoid(8).toUpperCase()}`;
+  }
+
+  private generateCheckoutReference(): string {
+    const now = new Date();
+    const datePart =
+      `${now.getFullYear()}` +
+      `${String(now.getMonth() + 1).padStart(2, '0')}` +
+      `${String(now.getDate()).padStart(2, '0')}`;
+    return `MKT-${datePart}-${nanoid(8).toUpperCase()}`;
+  }
+
+  private isCustomerCancellable(status: OrderStatusEnum): boolean {
+    return (
+      status === OrderStatusEnum.PENDING_PAYMENT ||
+      status === OrderStatusEnum.CONFIRMED ||
+      status === OrderStatusEnum.PROCESSING
+    );
+  }
+
+  private async logStatusHistory(
+    orderId: number,
+    status: OrderStatusEnum,
+    notes: string,
+    actorType: string,
+    actorId: number | null,
+    t: Transaction,
+  ): Promise<void> {
+    await this.orderStatusHistoryRepo.createWithTransaction(
+      {
+        order_id: orderId,
+        status,
+        notes,
+        actor_type: actorType,
+        actor_id: actorId,
+      } as any,
+      t,
+    );
+  }
+
+  // ============================================================
+  // REVIEWS (stub)
+  // ============================================================
+
+  async addOrderItemReview(
+    itemId: number,
+    customerId: number,
+    review: { rating: number; title?: string; content?: string },
+  ): Promise<{ message: string }> {
+    const item = await this.orderItemRepo.findById(itemId);
+    if (!item) {
+      throw new NotFoundException(`Order item ${itemId} not found`);
+    }
+
+    const order = await this.orderRepo.findById(item.order_id);
+    if (!order) {
+      throw new NotFoundException(`Order ${item.order_id} not found`);
+    }
+    const session = await this.checkoutSessionRepo.findById(
+      order.checkout_session_id,
+    );
+    if (!session || session.customer_id !== customerId) {
+      throw new NotFoundException(`Order item ${itemId} not found`);
+    }
+
+    this.logger.log(
+      `Review received for item ${itemId} by customer ${customerId}: ${JSON.stringify(review)}`,
+    );
+
+    return { message: 'Review added successfully' };
+  }
+
+  // ============================================================
+  // LOOKUPS
+  // ============================================================
+
+  async findOrderByReference(
+    orderReference: string,
+  ): Promise<OrderModel | null> {
+    return this.orderRepo.findOne({
+      where: { order_reference: orderReference },
+    });
+  }
+
+  async findOrderByPaymentReference(
+    paymentReference: string,
+  ): Promise<OrderModel | null> {
+    return this.orderRepo.findOne({
+      include: [
+        {
+          model: CheckoutSessionModel,
+          as: 'checkout_session',
+          required: true,
+          where: { payment_reference: paymentReference },
         },
       ],
     });
+  }
 
-    if (!order) {
-      throw new NotFoundException('Order not found');
-    }
-    return order;
+  async findSessionByPaymentReference(
+    paymentReference: string,
+  ): Promise<CheckoutSessionModel | null> {
+    return this.checkoutSessionRepo.findOne({
+      where: { payment_reference: paymentReference },
+    });
+  }
+}
+
+/** Statuses that wait for a handover code. */
+/** Booking fields customers and vendors see on an order item. */
+export const BOOKING_VIEW = ['id', 'booking_date', 'start_time', 'end_time', 'status', 'checked_in_at', 'cancelled_at', 'cancel_reason'];
+
+export const HANDOVER_STATUSES: readonly OrderStatusEnum[] = [
+  OrderStatusEnum.OUT_FOR_DELIVERY,
+  OrderStatusEnum.READY_FOR_PICKUP,
+];
+
+function handoverNote(what: string, actor: HandoverActor): string {
+  switch (actor.by) {
+    case 'vendor':
+    case 'rider':
+      return `${what}: handover code confirmed by the ${actor.by}`;
+    case 'customer':
+      return `${what}: confirmed by the customer`;
+    case 'admin':
+      return `${what}: marked by a platform admin${actor.reason ? ` (${actor.reason})` : ''}`;
+    default:
+      return `${what}: confirmed automatically${actor.reason ? ` (${actor.reason})` : ''}`;
   }
 }

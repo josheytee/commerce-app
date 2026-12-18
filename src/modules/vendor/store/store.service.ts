@@ -1,13 +1,18 @@
+import { StoreStatusEnum } from 'src/shared';
 import { StoreRepository } from './store.repository';
 import { CreateStoreDto } from './dto';
 import { Sequelize } from 'sequelize-typescript';
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
-import { StoreModel } from 'src/infrastructure';
+import { ProductModel, StoreModel } from 'src/infrastructure';
+import { Op } from 'sequelize';
+import { OrderModel } from 'src/infrastructure/database/models/order.model';
+import { OPEN_ORDER_STATUSES } from 'src/infrastructure/database/repositories/order-item.repository';
 import { StringUtils } from 'src/shared';
 // import { VendorRepository } from '../onboarding/vendor.repository';
 @Injectable()
@@ -25,7 +30,10 @@ export class StoreService {
       const store = await this.storeRepository.createWithTransaction(
         {
           slug: createStoreDto.slug || StringUtils.slugify(createStoreDto.name),
-          ...createStoreDto,
+          ...sanitizeStoreInput(createStoreDto),
+          vendor_id: createStoreDto.vendor_id,
+          is_verified: false,
+          is_featured: false,
         },
         transaction,
       );
@@ -50,7 +58,6 @@ export class StoreService {
 
       // Direct query through associations
       const stores = await this.storeRepository.findAllByUserId(id);
-      console.log(`Found ${stores.length} stores for user ID: ${id}`);
 
       return stores;
     } catch (error) {
@@ -68,7 +75,6 @@ export class StoreService {
 
       // Direct query through associations
       const stores = await this.storeRepository.findAllByVendorId(id);
-      console.log(`Found ${stores.length} stores for vendor ID: ${id}`);
 
       return stores;
     } catch (error) {
@@ -102,7 +108,7 @@ export class StoreService {
   async update(id: number, data: Partial<StoreModel>): Promise<StoreModel> {
     const [affectedCount, [updatedVendor]] = await this.storeRepository.update(
       id,
-      data,
+      sanitizeStoreInput(data),
     );
     if (affectedCount === 0) {
       throw new NotFoundException('Store not found');
@@ -117,13 +123,55 @@ export class StoreService {
   ): Promise<StoreModel> {
     const store = await this.findOneByVendorId(vendorId, storeId);
 
-    await store.update(data);
+    const changes = sanitizeStoreInput(data);
+    // A suspended store stays suspended until the platform lifts it.
+    if (store.status === StoreStatusEnum.SUSPENDED) delete changes.status;
+    await store.update(changes);
 
     return store;
   }
 
+  /**
+   * Close a store: it is soft-deleted (orders keep their history) and its
+   * products are taken off the storefront.
+   */
   async removeByVendorId(vendorId: number, storeId: number): Promise<void> {
     const store = await this.findOneByVendorId(vendorId, storeId);
-    await store.destroy();
+    // Customers are still waiting on these: finish or cancel them first.
+    const open = await OrderModel.count({
+      where: { store_id: store.id, status: { [Op.in]: OPEN_ORDER_STATUSES } },
+    });
+    if (open > 0) {
+      throw new ConflictException(
+        `This store has ${open} unfinished order${open === 1 ? '' : 's'}. Complete or cancel them before closing it.`,
+      );
+    }
+    await StoreModel.sequelize!.transaction(async (transaction) => {
+      await ProductModel.update(
+        { is_active: false },
+        { where: { store_id: store.id }, transaction },
+      );
+      await store.destroy({ transaction });
+    });
   }
+}
+
+/** Store fields a vendor must never set: verification, featuring and ownership are platform-controlled. */
+const STORE_PROTECTED_FIELDS = [
+  'id',
+  'vendor_id',
+  'is_verified',
+  'is_featured',
+  'created_at',
+  'updated_at',
+  'deleted_at',
+] as const;
+
+function sanitizeStoreInput<T extends object>(data: T): Partial<T> & { status?: any } {
+  const copy: any = { ...data };
+  for (const field of STORE_PROTECTED_FIELDS) delete copy[field];
+  if (copy.status === StoreStatusEnum.SUSPENDED) {
+    throw new BadRequestException('Only the platform can suspend a store');
+  }
+  return copy;
 }

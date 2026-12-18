@@ -138,9 +138,27 @@ module.exports = {
       },
     ];
 
-    const insertedAttributes = await queryInterface.bulkInsert('attributes', attributes, {
-      returning: ['id', 'code'],
-    });
+    // Platform attributes (vendor_id NULL). The table has slug, not code,
+    // and no filter/visibility flags; 'multi' isn't an attribute type.
+    const rows = attributes.map((a) => ({
+      vendor_id: null,
+      name: a.name,
+      slug: a.code,
+      type: a.type === 'multi' ? 'select' : a.type,
+      description: a.description,
+      sort_order: a.sort_order,
+      is_active: true,
+      created_at: a.created_at,
+      updated_at: a.updated_at,
+    }));
+
+    const insertedAttributes = await queryInterface.bulkInsert(
+      'attributes',
+      rows,
+      {
+        returning: ['id', 'slug'],
+      },
+    );
 
     console.log(`Inserted ${insertedAttributes.length} attributes`);
     return insertedAttributes;

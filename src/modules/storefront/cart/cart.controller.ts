@@ -23,26 +23,35 @@ export class CartController {
 
   @Post()
   addToCart(@Req() req, @Body() dto: AddToCartDto) {
-    return this.cartService.addToCart(req.user.id, dto);
+    const customerId = req.user?.customer?.id;
+    return this.cartService.addToCart(customerId, dto);
   }
 
   @Get()
   getCart(@Req() req) {
-    return this.cartService.getCart(req.user.id);
+    const customerId = req.user?.customer?.id;
+    return this.cartService.getCart(customerId);
   }
 
   @Patch('items/:id')
-  updateItem(@Param('id') id: number, @Body() dto: UpdateCartItemDto) {
-    return this.cartService.updateItem(id, dto.quantity);
+  updateItem(
+    @Req() req,
+    @Param('id') id: number,
+    @Body() dto: UpdateCartItemDto,
+  ) {
+    const customerId = req.user?.customer?.id;
+    return this.cartService.updateItem(customerId, id, dto.quantity);
   }
 
   @Delete('items/:id')
-  removeItem(@Param('id') id: number) {
-    return this.cartService.removeItem(id);
+  removeItem(@Req() req, @Param('id') id: number) {
+    const customerId = req.user?.customer?.id;
+    return this.cartService.removeItem(customerId, id);
   }
 
   @Delete('clear')
   clearCart(@Req() req) {
-    return this.cartService.clearCart(req.user.id);
+    const customerId = req.user?.customer?.id;
+    return this.cartService.clearCart(customerId);
   }
 }
