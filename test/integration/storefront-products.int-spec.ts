@@ -156,6 +156,57 @@ describe('storefront products', () => {
     expect((await http().get(`/api/v1/vendors/slug/${shop.vendor.slug}`)).status).toBe(404);
   });
 
+  it("shows each store's city, state and sections with what they sell, never the street address", async () => {
+    const shop = await makeProduct(t.sequelize);
+    const { address } = await makeCustomer(t.sequelize);
+    const storeAddress = await m().AddressModel.create({
+      addressable_id: shop.store.id,
+      addressable_type: 'store',
+      address_type: 'physical',
+      contact_name: 'Front desk',
+      contact_phone: '+2348000000009',
+      address_line1: '12 Secret Close',
+      city_id: address.city_id,
+      state_id: address.state_id,
+      country_id: address.country_id,
+    }, { validate: false });
+    await shop.store.update({ address_id: storeAddress.id }, { validate: false });
+
+    const section = (name: string, sort_order: number, is_active = true) =>
+      m().SectionModel.create(
+        { name, slug: `${name.toLowerCase()}-${shop.store.id}`, store_id: shop.store.id, sort_order, is_active },
+        { validate: false },
+      );
+    const shoes = await section('Shoes', 2);
+    const bags = await section('Bags', 1);
+    await section('Hidden', 0, false);
+    await shop.product.update({ section_id: shoes.id });
+    // A draft and a deleted product don't count
+    for (const status of ['draft', 'published']) {
+      const extra = await m().ProductModel.create({
+        name: `Extra ${status}`, slug: `extra-${status}-${shop.store.id}`, store_id: shop.store.id,
+        vendor_id: shop.vendor.id, section_id: shoes.id, status, product_type: 'simple', is_active: true,
+      }, { validate: false });
+      if (status === 'published') await extra.destroy();
+    }
+
+    // Another vendor's product filed under this section isn't this store's
+    const other = await makeProduct(t.sequelize);
+    await other.product.update({ section_id: shoes.id });
+
+    const res = await http().get(`/api/v1/vendors/${shop.vendor.id}`);
+    expect(res.status).toBe(200);
+    const [store] = res.body.data.stores;
+    expect(store.address).toEqual({ id: storeAddress.id, city: { id: address.city_id, name: 'Ikeja' }, state: { id: address.state_id, name: 'Lagos' } });
+    expect(JSON.stringify(res.body.data)).not.toContain('Secret Close');
+    expect(JSON.stringify(res.body.data)).not.toContain('+2348000000009');
+    expect(store.sections.map((s: any) => [s.name, s.product_count])).toEqual([['Bags', 0], ['Shoes', 1]]);
+    expect(bags.id).toBe(store.sections[0].id);
+
+    // The counts match what the product list returns for the section
+    expect(await listed(shop.vendor.id, { categoryId: shoes.id })).toHaveLength(1);
+  });
+
   it("lets a business's members read its own profile while it awaits approval", async () => {
     const shop = await makeProduct(t.sequelize);
     await shop.vendor.update({ status: 'pending', business_email: 'hello@shop.example.test' }, { validate: false });
