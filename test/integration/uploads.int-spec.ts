@@ -40,6 +40,18 @@ describe('image uploads', () => {
     expect(fs.existsSync(path.join(process.env.MEDIA_LOCAL_DIR!, media.key))).toBe(true);
   });
 
+  it('serves an upload from the folder it was saved to', async () => {
+    const res = await upload('logo.png', PNG, 'image/png');
+    expect(res.status).toBeLessThan(300);
+    const media = await (t.sequelize.models as any).MediaModel.findOne({
+      where: { entity_id: shop.vendor.id },
+      order: [['id', 'DESC']],
+    });
+    const served = await request(t.app.getHttpServer()).get(`/uploads/${media.key}`);
+    expect(served.status).toBe(200);
+    expect(served.headers['content-type']).toMatch(/image\/png/);
+  });
+
   it('rejects HTML disguised as an image', async () => {
     const res = await upload('logo.png', Buffer.from('<html><script>alert(1)</script></html>'), 'image/png');
     expect(res.status).toBe(400);

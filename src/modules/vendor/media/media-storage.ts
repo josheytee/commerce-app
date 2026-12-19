@@ -19,9 +19,14 @@ export interface MediaStorage {
  * development; on hosts with temporary disks (Render) files vanish on
  * every deploy, so use S3 there.
  */
+/** Where local uploads are written, and served from (app.setup.ts). */
+export function localMediaDir(): string {
+  return process.env.MEDIA_LOCAL_DIR || path.join(process.cwd(), 'uploads');
+}
+
 export class LocalMediaStorage implements MediaStorage {
   constructor(
-    private readonly root = process.env.MEDIA_LOCAL_DIR || path.join(process.cwd(), 'uploads'),
+    private readonly root = localMediaDir(),
     private readonly baseUrl = process.env.BASE_URL || 'http://localhost:3000',
   ) {}
 

@@ -1,5 +1,6 @@
 // repositories/product.repository.ts
 import { Injectable } from '@nestjs/common';
+import { categoryAndChildrenSql } from '../category-scope';
 import { InjectModel } from '@nestjs/sequelize';
 import { Op, Transaction } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
@@ -314,12 +315,12 @@ export class ProductRepository extends BaseRepository<ProductModel> {
             where.average_rating = { [Op.gte]: conditions.minRating };
         }
 
-        // Vendors in a business category (validated as a positive integer)
+        // Vendors in a business category or its subcategories (validated as a positive integer)
         if (conditions.vendorCategoryId) {
             where[Op.and] = [
                 ...(where[Op.and] ?? []),
                 Sequelize.literal(
-                    `"ProductModel"."vendor_id" IN (SELECT "id" FROM "vendors" WHERE "category_id" = ${Number(conditions.vendorCategoryId)})`,
+                    `"ProductModel"."vendor_id" IN (SELECT "id" FROM "vendors" WHERE "category_id" IN ${categoryAndChildrenSql(conditions.vendorCategoryId)})`,
                 ),
             ];
         }
