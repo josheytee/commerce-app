@@ -1,10 +1,12 @@
 import {
   BelongsTo,
+  CreatedAt,
   Column,
   DataType,
   ForeignKey,
   Model,
   Table,
+  UpdatedAt,
 } from 'sequelize-typescript';
 import { ProductModel } from './product.model';
 import { UserModel } from './user.model';
@@ -61,5 +63,11 @@ export class ProductReportModel extends Model<ProductReportModel> {
   @BelongsTo(() => UserModel, { foreignKey: 'user_id', constraints: false })
   user: UserModel;
 
-  declare created_at: Date;
+  @CreatedAt
+  @Column
+  created_at: Date;
+
+  @UpdatedAt
+  @Column
+  updated_at: Date;
 }

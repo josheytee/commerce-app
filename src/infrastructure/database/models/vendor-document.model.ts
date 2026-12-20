@@ -1,10 +1,13 @@
 import {
   BelongsTo,
+  CreatedAt,
   Column,
   DataType,
+  DeletedAt,
   ForeignKey,
   Model,
   Table,
+  UpdatedAt,
 } from 'sequelize-typescript';
 import { VendorModel } from './vendor.model';
 
@@ -80,7 +83,17 @@ export class VendorDocumentModel extends Model<VendorDocumentModel> {
   @BelongsTo(() => VendorModel, { onDelete: 'CASCADE' })
   vendor: VendorModel;
 
-  declare created_at: Date;
+  @CreatedAt
+  @Column
+  created_at: Date;
+
+  @UpdatedAt
+  @Column
+  updated_at: Date;
+
+  @DeletedAt
+  @Column
+  deleted_at: Date | null;
 
   /** The storage key stays on the server. */
   toJSON() {
