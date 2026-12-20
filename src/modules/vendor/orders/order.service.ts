@@ -1,3 +1,4 @@
+import { AttributionDto, attributionMetadata } from './dto/attribution.dto';
 import { createHash, randomInt, timingSafeEqual } from 'crypto';
 // src/modules/order/order.service.ts
 import {
@@ -184,6 +185,7 @@ export class OrderService {
     customerId: number,
     shippingAddressId: number | undefined,
     idempotencyKey: string,
+    attribution?: AttributionDto,
   ): Promise<{
     checkout_session: CheckoutSessionModel;
     orders: OrderModel[];
@@ -232,6 +234,7 @@ export class OrderService {
             checkout_reference: this.generateCheckoutReference(),
             customer_id: customerId,
             cart_id: cart.id,
+            metadata: attributionMetadata(attribution),
             subtotal: '0.00',
             tax_amount: '0.00',
             shipping_amount: '0.00',
@@ -361,6 +364,7 @@ export class OrderService {
             checkout_reference: this.generateCheckoutReference(),
             customer_id: dto.customer_id,
             cart_id: (dto as any).cart_id ?? null,
+            metadata: attributionMetadata(dto.attribution),
             subtotal: '0.00',
             tax_amount: '0.00',
             shipping_amount: '0.00',

@@ -1,3 +1,4 @@
+import { withProductPublicLinks } from 'src/modules/public-links/public-status';
 import { OwnedChildren } from 'src/modules/user/permission/vendor-scope.decorator';
 import {
   Controller,
@@ -154,21 +155,24 @@ export class ProductController {
   @Get()
   @ApiSuccessResponse(ProductModel)
   @Permissions('product:view')
-  findAll(
+  async findAll(
     @Param('vendorId', ParseIntPipe) vendorId: number,
     @Query() query: VendorProductQueryDto,
   ) {
-    return this.productService.findAllByVendor(vendorId, query);
+    const page = await this.productService.findAllByVendor(vendorId, query);
+    // Each product's storefront link, and whether shoppers can open it
+    return { ...page, items: await withProductPublicLinks(vendorId, page.items) };
   }
 
   @Get(':id')
   @Permissions('product:view')
   @ApiSuccessResponse(ProductModel)
-  findOne(
+  async findOne(
     @Param('id') id: number,
     @Param('vendorId', ParseIntPipe) vendorId: number,
-  ): Promise<ProductModel> {
-    return this.productService.findOneByVendor(vendorId, id);
+  ) {
+    const product = await this.productService.findOneByVendor(vendorId, id);
+    return (await withProductPublicLinks(vendorId, [product]))[0];
   }
 
   @Patch(':id')

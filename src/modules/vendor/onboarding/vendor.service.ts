@@ -1,3 +1,5 @@
+import { vendorPublicLink } from 'src/modules/public-links/public-status';
+import { claimSlug, recordSlugChange, releaseOldSlug } from 'src/modules/public-links/public-slug';
 import { AuditLogModel } from 'src/infrastructure';
 import { OWNER_ROLE_ID } from 'src/modules/user/permission/permissions.guard';
 import {
@@ -92,6 +94,14 @@ export class VendorService {
       });
 
 
+      (vendorData as any).slug = await claimSlug(
+        'vendor',
+        createVendorDto.slug,
+        createVendorDto.business_name ?? '',
+        { transaction },
+      );
+      await releaseOldSlug('vendor', (vendorData as any).slug, transaction);
+
       const vendor = await this.vendorRepository.createWithTransaction(
         vendorData,
         transaction,
@@ -163,6 +173,8 @@ export class VendorService {
       });
       vendor.setDataValue('status_reason' as any, (decision?.new_values as any)?.reason ?? null);
     }
+    // The shop's storefront link, and whether shoppers can open it yet
+    vendor.setDataValue('public_link' as any, vendorPublicLink(vendor));
     return vendor;
   }
 
@@ -239,14 +251,29 @@ export class VendorService {
       // Keeping a category staff have since hidden is fine; moving to one is not
       if (current?.category_id !== Number(data.category_id)) await this.assertCategory(data.category_id);
     }
-    const [affectedCount, [updatedVendor]] = await this.vendorRepository.update(
-      id,
-      stripVendorProtectedFields(data) as Partial<VendorModel>,
-    );
-    if (affectedCount === 0) {
-      throw new NotFoundException('VendorModel not found');
-    }
-    return updatedVendor;
+    const changes = stripVendorProtectedFields(data) as Partial<VendorModel>;
+    return this._sequelize.transaction(async (transaction) => {
+      // A new web address: links to the old one keep working
+      if (changes.slug !== undefined) {
+        const current = await VendorModel.findByPk(id, { attributes: ['id', 'slug', 'business_name'], transaction });
+        if (!current) throw new NotFoundException('VendorModel not found');
+        const slug = await claimSlug('vendor', String(changes.slug ?? ''), current.business_name, { excludeId: id, transaction });
+        if (slug === current.slug) delete changes.slug;
+        else {
+          changes.slug = slug;
+          await recordSlugChange('vendor', id, current.slug, slug, transaction);
+        }
+      }
+      const [affectedCount, [updatedVendor]] = await VendorModel.update(changes as any, {
+        where: { id },
+        returning: true,
+        transaction,
+      });
+      if (affectedCount === 0) {
+        throw new NotFoundException('VendorModel not found');
+      }
+      return updatedVendor;
+    });
   }
 
   /** A business can only pick a category that exists and is shown. */

@@ -1,3 +1,4 @@
+import { resolveOldSlug } from 'src/modules/public-links/public-slug';
 // repositories/product.repository.ts
 import { Injectable } from '@nestjs/common';
 import { categoryAndChildrenSql } from '../category-scope';
@@ -539,7 +540,11 @@ export class ProductRepository extends BaseRepository<ProductModel> {
         slug: string,
         options?: { include?: string[] },
     ): Promise<ProductModel | null> {
-        return this.findDetail({ slug }, options?.include);
+        const product = await this.findDetail({ slug }, options?.include);
+        if (product) return product;
+        // A slug the product had before a rename
+        const id = await resolveOldSlug('product', slug);
+        return id ? this.findDetail({ id }, options?.include) : null;
     }
 
     /**

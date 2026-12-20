@@ -1,3 +1,4 @@
+import { claimSlug, recordSlugChange, releaseOldSlug } from 'src/modules/public-links/public-slug';
 import { StoreStatusEnum } from 'src/shared';
 import { StoreRepository } from './store.repository';
 import { CreateStoreDto } from './dto';
@@ -13,7 +14,6 @@ import { ProductModel, StoreModel } from 'src/infrastructure';
 import { Op } from 'sequelize';
 import { OrderModel } from 'src/infrastructure/database/models/order.model';
 import { OPEN_ORDER_STATUSES } from 'src/infrastructure/database/repositories/order-item.repository';
-import { StringUtils } from 'src/shared';
 // import { VendorRepository } from '../onboarding/vendor.repository';
 @Injectable()
 export class StoreService {
@@ -27,10 +27,12 @@ export class StoreService {
     // Check if vendor already exists
     const transaction = await this.sequelize.transaction();
     try {
+      const slug = await claimSlug('store', createStoreDto.slug, createStoreDto.name ?? '', { transaction });
+      await releaseOldSlug('store', slug, transaction);
       const store = await this.storeRepository.createWithTransaction(
         {
-          slug: createStoreDto.slug || StringUtils.slugify(createStoreDto.name),
           ...sanitizeStoreInput(createStoreDto),
+          slug,
           vendor_id: createStoreDto.vendor_id,
           is_verified: false,
           is_featured: false,
@@ -126,7 +128,17 @@ export class StoreService {
     const changes = sanitizeStoreInput(data);
     // A suspended store stays suspended until the platform lifts it.
     if (store.status === StoreStatusEnum.SUSPENDED) delete changes.status;
-    await store.update(changes);
+    await StoreModel.sequelize!.transaction(async (transaction) => {
+      if (changes.slug !== undefined) {
+        const slug = await claimSlug('store', String(changes.slug ?? ''), store.name, { excludeId: store.id, transaction });
+        if (slug === store.slug) delete changes.slug;
+        else {
+          await recordSlugChange('store', store.id, store.slug, slug, transaction);
+          changes.slug = slug;
+        }
+      }
+      await store.update(changes, { transaction });
+    });
 
     return store;
   }

@@ -60,6 +60,8 @@ import {
     StoreClosureModel,
     WishlistItemModel,
     ProductReportModel,
+    SlugRedirectModel,
+    LinkEventModel,
     VendorDocumentModel,
 } from './models';
 
@@ -146,6 +148,8 @@ export function databaseOptions(config: ConfigService): SequelizeModuleOptions {
             StoreClosureModel,
             WishlistItemModel,
             ProductReportModel,
+            SlugRedirectModel,
+            LinkEventModel,
             VendorDocumentModel,
         ],
     };

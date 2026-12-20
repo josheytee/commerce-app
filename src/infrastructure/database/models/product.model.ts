@@ -40,6 +40,8 @@ import {
       unique: true,
       fields: ['store_id', 'slug'],
     },
+    // The storefront address /product/<slug> has no store in it
+    { name: 'products_slug_live_uq', unique: true, fields: ['slug'], where: { deleted_at: null } },
     { fields: ['store_id'], name: 'products_store_id_idx' },
     { fields: ['section_id'], name: 'products_section_id_idx' },
     { fields: ['vendor_id'], name: 'products_vendor_id_idx' },

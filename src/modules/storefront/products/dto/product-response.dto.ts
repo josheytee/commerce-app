@@ -288,6 +288,9 @@ export class ProductResponseDto {
     @ApiProperty({ example: 266, description: 'Unique product identifier' })
     id: number;
 
+    @ApiProperty({ example: '/product/wireless-headphones', description: 'Storefront path: /product/<slug>, or /service/<slug> for services' })
+    canonical_path: string;
+
     @ApiProperty({ example: true, description: 'Whether any variant can be bought now' })
     in_stock: boolean;
 

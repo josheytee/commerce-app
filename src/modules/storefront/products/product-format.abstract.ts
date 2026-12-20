@@ -1,3 +1,4 @@
+import { productPublicPath } from 'src/modules/public-links/public-slug';
 // src/modules/vendor/products/formats/product.format.ts
 import {
     MediaModel,
@@ -100,6 +101,8 @@ export abstract class ProductFormat {
             id: product.id,
             name: product.name,
             slug: product.slug,
+            // The storefront address: /product/<slug>, or /service/<slug> for services
+            canonical_path: productPublicPath(product),
             description: product.description,
             short_description: product.short_description,
             specification: product.specification,
