@@ -239,6 +239,14 @@ describe('permanent public links', () => {
         is_public: true,
         reason: null,
       });
+
+      // The admin's business switcher gets the same link
+      const mine = await as(token)(http().get('/api/v1/auth/profile/vendors'));
+      expect(mine.body.data.find((v: any) => v.id === shop.vendor.id).public_link).toEqual({
+        path: `/vendor/${next}`,
+        is_public: true,
+        reason: null,
+      });
     });
 
     it('stores get clean slugs, keep old ones, and link into the shop', async () => {
