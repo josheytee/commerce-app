@@ -69,6 +69,10 @@ export class StoreModel extends Model<StoreModel> {
   })
   is_verified: boolean;
 
+  /** When platform staff verified the store (the storefront's badge). */
+  @Column({ type: DataType.DATE, allowNull: true })
+  verified_at: Date | null;
+
   @Column({
     type: DataType.BOOLEAN,
     defaultValue: false,

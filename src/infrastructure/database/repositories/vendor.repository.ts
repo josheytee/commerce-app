@@ -398,6 +398,8 @@ export class VendorRepository extends BaseRepository<VendorModel> {
                     model: StoreModel,
                     as: 'stores',
                     required: false,
+                    // Stores the platform suspended are not shown
+                    where: { status: { [Op.ne]: 'suspended' } },
                     attributes: ['id', 'name', 'slug', 'description', 'status', 'is_verified'],
                     include: [
                         // Where the store is: its city and state, never the street address

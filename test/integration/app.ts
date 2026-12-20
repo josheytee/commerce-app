@@ -148,6 +148,10 @@ export async function startTestApp(): Promise<TestApp> {
   process.env.MEDIA_LOCAL_DIR = require('fs').mkdtempSync(
     require('path').join(require('os').tmpdir(), 'ojalanta-it-uploads-'),
   );
+  process.env.PRIVATE_FILES_DIR = require('fs').mkdtempSync(
+    require('path').join(require('os').tmpdir(), 'ojalanta-it-private-'),
+  );
+  delete process.env.S3_PRIVATE_BUCKET;
   const db: TestDb = await createTestDb();
   try {
     return await boot(db);
@@ -188,6 +192,7 @@ async function boot(db: TestDb): Promise<TestApp> {
       await app.close();
       await db.drop();
       require('fs').rmSync(process.env.MEDIA_LOCAL_DIR!, { recursive: true, force: true });
+      require('fs').rmSync(process.env.PRIVATE_FILES_DIR!, { recursive: true, force: true });
     },
   };
 }

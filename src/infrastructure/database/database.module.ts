@@ -59,6 +59,8 @@ import {
     StoreHoursModel,
     StoreClosureModel,
     WishlistItemModel,
+    ProductReportModel,
+    VendorDocumentModel,
 } from './models';
 
 const sqlLogger = new Logger('SQL');
@@ -143,6 +145,8 @@ export function databaseOptions(config: ConfigService): SequelizeModuleOptions {
             StoreHoursModel,
             StoreClosureModel,
             WishlistItemModel,
+            ProductReportModel,
+            VendorDocumentModel,
         ],
     };
 }

@@ -10,6 +10,7 @@ import {
   Post,
   Query,
   Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -17,7 +18,10 @@ import { Request } from 'express';
 import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
 import { PlatformAdminGuard } from 'src/shared/guards/platform-admin.guard';
 import { AdminActor, AdminVendorService } from './admin-vendor.service';
-import { AdminVendorQueryDto, VendorCommissionDto, VendorDecisionDto, VendorReasonDto } from './admin-vendor.dto';
+import { AdminVendorQueryDto, DocumentReasonDto, VendorCommissionDto, VendorDecisionDto, VendorReasonDto } from './admin-vendor.dto';
+import { Response } from 'express';
+import { VendorDocumentService } from 'src/modules/vendor/documents/vendor-document.service';
+import { sendDocument } from 'src/modules/vendor/documents/vendor-document.controller';
 
 function actor(req: Request): AdminActor {
   return {
@@ -32,12 +36,54 @@ function actor(req: Request): AdminActor {
 @UseGuards(TokenAuthGuard, PlatformAdminGuard)
 @Controller('admin/vendors')
 export class AdminVendorController {
-  constructor(private readonly vendors: AdminVendorService) {}
+  constructor(
+    private readonly vendors: AdminVendorService,
+    private readonly documents: VendorDocumentService,
+  ) {}
+
+  @Get(':id/documents')
+  @ApiOperation({ summary: 'Verification documents the business sent, newest first' })
+  listDocuments(@Param('id', ParseIntPipe) id: number) {
+    return this.documents.list(id);
+  }
+
+  @Get(':id/documents/:documentId/file')
+  @ApiOperation({ summary: 'The document file (private: only staff and the owner can get it)' })
+  async documentFile(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('documentId', ParseIntPipe) documentId: number,
+    @Res() res: Response,
+  ) {
+    sendDocument(res, await this.documents.file(id, documentId));
+  }
+
+  @Post(':id/documents/:documentId/accept')
+  @HttpCode(HttpStatus.OK)
+  acceptDocument(
+    @Req() req: Request,
+    @Param('id', ParseIntPipe) id: number,
+    @Param('documentId', ParseIntPipe) documentId: number,
+    @Body() body: VendorDecisionDto,
+  ) {
+    return this.documents.review(id, documentId, 'accept', actor(req), body.reason);
+  }
+
+  @Post(':id/documents/:documentId/reject')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Ask for a new document: the vendor is emailed the reason' })
+  rejectDocument(
+    @Req() req: Request,
+    @Param('id', ParseIntPipe) id: number,
+    @Param('documentId', ParseIntPipe) documentId: number,
+    @Body() body: DocumentReasonDto,
+  ) {
+    return this.documents.review(id, documentId, 'reject', actor(req), body.reason);
+  }
 
   @Get()
   @ApiOperation({ summary: 'Vendors by status (default: waiting for verification)' })
   list(@Query() q: AdminVendorQueryDto) {
-    return this.vendors.list(q.status, q.page ?? 1, q.limit ?? 20);
+    return this.vendors.list(q.status, q.page ?? 1, q.limit ?? 20, q.search);
   }
 
   @Get(':id')

@@ -86,7 +86,7 @@ describe('details page: product and service data, booking notes, bookings-only c
         id: shop.vendor.id, name: shop.vendor.business_name, slug: shop.vendor.slug, logo: 'https://cdn.test/logo.png',
         category_id: category.id, verified: true,
       });
-      expect(p.store).toEqual({ id: shop.store.id, name: shop.store.name, slug: shop.store.slug, city: 'Ikeja', state: 'Lagos' });
+      expect(p.store).toEqual({ id: shop.store.id, name: shop.store.name, slug: shop.store.slug, verified: false, city: 'Ikeja', state: 'Lagos' });
       expect(JSON.stringify(p)).not.toContain('Secret Close');
       expect(p.variants[0]).toMatchObject({ service_duration_minutes: null, service_capacity: null });
     }

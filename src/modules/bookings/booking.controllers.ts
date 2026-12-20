@@ -88,11 +88,16 @@ export class VendorBookingSettingsController {
   }
 }
 
-/** Only stores of selling vendors (and of the client key's vendor) are bookable. */
+/** Only stores of selling vendors (and of the client key's vendor), not suspended by the platform, are bookable. */
 async function assertBookableStore(storeId: number) {
-  const store = await StoreModel.findByPk(storeId, { attributes: ['id', 'vendor_id'] });
+  const store = await StoreModel.findByPk(storeId, { attributes: ['id', 'vendor_id', 'status'] });
   const scope = clientVendorScope();
-  if (!store || (scope !== undefined && store.vendor_id !== scope) || !(await vendorCanSell(store.vendor_id))) {
+  if (
+    !store ||
+    store.status === 'suspended' ||
+    (scope !== undefined && store.vendor_id !== scope) ||
+    !(await vendorCanSell(store.vendor_id))
+  ) {
     throw new NotFoundException('Store not found');
   }
 }

@@ -13,7 +13,7 @@ import {
   CartModel,
   CartItemModel,
   InventoryReservationModel,
-  vendorCanSell,
+  productCanSell,
 } from 'src/infrastructure';
 import {
   CartRepository,
@@ -109,7 +109,7 @@ export class CartService {
         !product ||
         product.status !== ProductStatusEnum.PUBLISHED ||
         !product.is_active ||
-        !(await vendorCanSell(product.vendor_id, t))
+        !(await productCanSell(product, t))
       ) {
         throw new BadRequestException('Product is not available');
       }

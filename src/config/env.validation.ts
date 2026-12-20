@@ -84,6 +84,11 @@ export const envSchema = Joi.object({
   S3_PUBLIC_BASE_URL: Joi.string().uri(),
   S3_ACCESS_KEY_ID: Joi.string(),
   S3_SECRET_ACCESS_KEY: Joi.string(),
+  // Private files (vendor documents): a folder the API never serves, or a
+  // bucket without public reads. Never the public media folder or bucket.
+  PRIVATE_FILES_DIR: Joi.string(),
+  S3_PRIVATE_BUCKET: Joi.string(),
+  DOCUMENT_MAX_BYTES: Joi.number().integer().min(1),
 });
 
 export const envValidationOptions = { allowUnknown: true, abortEarly: false };

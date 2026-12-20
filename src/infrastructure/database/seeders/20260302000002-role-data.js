@@ -218,6 +218,8 @@ const permissions = [
   permission(15, 'finance:view', 'View earnings, payouts and finance reports'),
   permission(16, 'view-roles', 'View roles'),
   permission(17, 'create-role', 'Create roles'),
+  // Not granted to any staff role by default: owners only unless they delegate it
+  permission(18, 'vendor:documents', 'See and send the business verification documents'),
 ];
 
 module.exports = {

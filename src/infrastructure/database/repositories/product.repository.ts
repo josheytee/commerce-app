@@ -21,7 +21,7 @@ import {
     StateModel,
 } from 'src/infrastructure';
 import { BaseRepository } from './base.repository';
-import { sellingVendorIds } from '../selling-vendor';
+import { NOT_REMOVED, sellingStoreIds, sellingVendorIds } from '../selling-vendor';
 
 // ---- What a product card needs, as subqueries (one query, no row fan-out) ----
 const P = '"ProductModel"."id"';
@@ -231,6 +231,8 @@ export class ProductRepository extends BaseRepository<ProductModel> {
             status: ProductStatusEnum.PUBLISHED,
             is_active: true,
             vendor_id: sellingVendorIds(),
+            store_id: sellingStoreIds(),
+            ...NOT_REMOVED,
         };
 
         // Search
@@ -260,7 +262,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
 
         // Store
         if (conditions.store_id) {
-            where.store_id = conditions.store_id;
+            where.store_id = sellingStoreIds(Number(conditions.store_id));
         }
 
         // Featured
@@ -450,7 +452,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
             store: {
                 model: StoreModel,
                 as: 'store',
-                attributes: ['id', 'name', 'description', 'slug'],
+                attributes: ['id', 'name', 'description', 'slug', 'is_verified'],
             },
             section: {
                 model: SectionModel,
@@ -600,7 +602,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                 {
                     model: StoreModel,
                     as: 'store',
-                    attributes: ['id', 'name', 'slug'],
+                    attributes: ['id', 'name', 'slug', 'is_verified'],
                 },
                 {
                     model: VendorModel,
@@ -626,7 +628,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                 {
                     model: StoreModel,
                     as: 'store',
-                    attributes: ['id', 'name', 'slug'],
+                    attributes: ['id', 'name', 'slug', 'is_verified'],
                 },
                 {
                     model: VendorModel,
@@ -663,6 +665,8 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                 status: ProductStatusEnum.PUBLISHED,
                 is_active: true,
                 vendor_id: sellingVendorIds(),
+                store_id: sellingStoreIds(),
+                ...NOT_REMOVED,
             },
             include: [
                 {
@@ -723,6 +727,8 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                 status: ProductStatusEnum.PUBLISHED,
                 is_active: true,
                 vendor_id: sellingVendorIds(),
+                store_id: sellingStoreIds(),
+                ...NOT_REMOVED,
             },
             include: [
                 {
@@ -747,6 +753,8 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                 status: ProductStatusEnum.PUBLISHED,
                 is_active: true,
                 vendor_id: sellingVendorIds(),
+                store_id: sellingStoreIds(),
+                ...NOT_REMOVED,
             },
             include: [
                 {
@@ -774,6 +782,8 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                 status: ProductStatusEnum.PUBLISHED,
                 is_active: true,
                 vendor_id: sellingVendorIds(),
+                store_id: sellingStoreIds(),
+                ...NOT_REMOVED,
             },
             include: [
                 {
@@ -807,6 +817,8 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                 status: ProductStatusEnum.PUBLISHED,
                 is_active: true,
                 vendor_id: sellingVendorIds(),
+                store_id: sellingStoreIds(),
+                ...NOT_REMOVED,
                 createdAt: { [Op.gte]: thirtyDaysAgo },
             },
             include: [
@@ -832,6 +844,8 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                 status: ProductStatusEnum.PUBLISHED,
                 is_active: true,
                 vendor_id: sellingVendorIds(),
+                store_id: sellingStoreIds(),
+                ...NOT_REMOVED,
                 is_featured: true,
             },
             include: [
@@ -888,6 +902,8 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                 status: ProductStatusEnum.PUBLISHED,
                 is_active: true,
                 vendor_id: sellingVendorIds(),
+                store_id: sellingStoreIds(),
+                ...NOT_REMOVED,
             },
             include: [
                 {
@@ -922,6 +938,8 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                 status: ProductStatusEnum.PUBLISHED,
                 is_active: true,
                 vendor_id: sellingVendorIds(),
+                store_id: sellingStoreIds(),
+                ...NOT_REMOVED,
             },
             include: [
                 {
@@ -1100,7 +1118,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                 {
                     model: StoreModel,
                     as: 'store',
-                    attributes: ['id', 'name', 'description', 'slug'],
+                    attributes: ['id', 'name', 'description', 'slug', 'is_verified'],
                 },
                 {
                     model: SectionModel,
@@ -1156,7 +1174,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                 {
                     model: StoreModel,
                     as: 'store',
-                    attributes: ['id', 'name', 'description', 'slug'],
+                    attributes: ['id', 'name', 'description', 'slug', 'is_verified'],
                 },
                 {
                     model: SectionModel,
@@ -1204,7 +1222,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                 {
                     model: StoreModel,
                     as: 'store',
-                    attributes: ['id', 'name', 'description', 'slug'],
+                    attributes: ['id', 'name', 'description', 'slug', 'is_verified'],
                 },
                 {
                     model: ProductVariantModel,
@@ -1247,7 +1265,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                 {
                     model: StoreModel,
                     as: 'store',
-                    attributes: ['id', 'name', 'description', 'slug'],
+                    attributes: ['id', 'name', 'description', 'slug', 'is_verified'],
                 },
                 {
                     model: ProductVariantModel,
@@ -1293,7 +1311,7 @@ const DETAIL_INCLUDES = () => [
     {
         model: StoreModel,
         as: 'store',
-        attributes: ['id', 'name', 'slug'],
+        attributes: ['id', 'name', 'slug', 'is_verified'],
         include: [
             {
                 model: AddressModel.unscoped(),

@@ -356,6 +356,8 @@ export abstract class ProductFormat {
             id: store.id,
             name: store.name,
             slug: store.slug,
+            // Ojalanta checked this store (the storefront's Verified badge)
+            ...(store.is_verified !== undefined ? { verified: !!store.is_verified } : {}),
             ...(address ? { city, state } : {}),
         };
     }

@@ -226,10 +226,10 @@ export class BookingService {
     const variant = await ProductVariantModel.findOne({ where: { id: variantId, store_id: storeId }, transaction: t });
     if (!variant) throw new NotFoundException('Service not found at this store');
     const product = await ProductModel.findByPk(variant.product_id, {
-      attributes: ['id', 'product_type', 'status', 'is_active'],
+      attributes: ['id', 'product_type', 'status', 'is_active', 'removed_at'],
       transaction: t,
     });
-    if (!product || product.status !== ProductStatusEnum.PUBLISHED || !product.is_active) {
+    if (!product || product.status !== ProductStatusEnum.PUBLISHED || !product.is_active || product.removed_at) {
       throw new NotFoundException('Service not found at this store');
     }
     if (product.product_type !== ProductTypeEnum.SERVICE) throw new BadRequestException('This product is not a service');

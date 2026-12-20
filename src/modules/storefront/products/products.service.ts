@@ -1,7 +1,7 @@
 // services/product.service.ts
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { ProductRepository } from 'src/infrastructure/database/repositories';
-import { vendorCanSell } from 'src/infrastructure/database/selling-vendor';
+import { productCanSell } from 'src/infrastructure/database/selling-vendor';
 import {
     CreateProductDto,
     ProductResponseDto,
@@ -263,15 +263,21 @@ export class ProductService extends ProductFormat {
     }
 }
 
-/** Only published, active products of a selling (verified, not suspended) vendor are shown. */
+/**
+ * Only published, active products of a selling (verified, not suspended)
+ * vendor, in a store the platform hasn't suspended, and not taken down by
+ * staff, are shown.
+ */
 async function isPubliclyVisible(product: {
     status?: string;
     is_active?: boolean;
     vendor_id?: number;
+    store_id?: number;
+    removed_at?: Date | null;
 }): Promise<boolean> {
     return (
         product.status === 'published' &&
         product.is_active !== false &&
-        (await vendorCanSell(product.vendor_id))
+        (await productCanSell(product))
     );
 }
