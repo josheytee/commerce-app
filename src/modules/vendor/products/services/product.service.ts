@@ -1,3 +1,4 @@
+import { claimSlug, recordSlugChange, releaseOldSlug } from 'src/modules/public-links/public-slug';
 import { AuditLogModel } from 'src/infrastructure';
 import { pageMeta } from 'src/modules/money/ledger.service';
 import { VendorProductQueryDto } from '../dto/vendor-product-query.dto';
@@ -134,9 +135,12 @@ export class ProductService extends ProductFormat {
     const { variants, ...productData } = data;
 
     return this.sequelize.transaction(async (t) => {
+      const slug = await claimSlug('product', productData.slug, productData.name, { transaction: t });
+      await releaseOldSlug('product', slug, t);
       const product = await this.productRepo.createWithTransaction(
         {
           ...productData,
+          slug,
           vendor_id: vendorId,
           product_type: resolveProductType(productData.product_type, variants?.length ?? 1),
           status: productData.status ?? ProductStatusEnum.DRAFT,
@@ -413,6 +417,15 @@ export class ProductService extends ProductFormat {
     }
 
     return this.sequelize.transaction(async (t) => {
+      // A new web address: the old one keeps leading here
+      if (patch.slug !== undefined) {
+        const slug = await claimSlug('product', String(patch.slug), product.name, { excludeId: product.id, transaction: t });
+        if (slug === product.slug) delete patch.slug;
+        else {
+          patch.slug = slug;
+          await recordSlugChange('product', product.id, product.slug, slug, t);
+        }
+      }
       if (Object.keys(patch).length) {
         await this.productRepo.updateWithTransaction(product.id, patch, t);
         if (patch.product_type) product.product_type = patch.product_type as ProductTypeEnum;

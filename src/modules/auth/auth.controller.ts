@@ -19,6 +19,7 @@ import { TokenAuthGuard } from './token-auth.guard';
 import { AuthenticatedRequest, AuthenticatedUser } from './interfaces';
 import { ClientInfo } from './session/session.service';
 import { vendorAccess } from 'src/modules/user/permission/vendor-access';
+import { vendorPublicLink } from 'src/modules/public-links/public-status';
 
 function clientInfo(req: ExpressRequest): ClientInfo {
   return { userAgent: req.headers['user-agent'], ip: req.ip };
@@ -111,11 +112,12 @@ export class AuthController {
   @ApiBearerAuth()
   @Get('profile/vendors')
   @UseGuards(TokenAuthGuard)
-  @ApiOperation({ summary: "The user's businesses, each with `access`: is_owner, role and permissions" })
+  @ApiOperation({ summary: "The user's businesses, each with `access` (is_owner, role and permissions) and `public_link`" })
   async getVendorProfile(@GetUser() user: AuthenticatedUser) {
     const vendors = user.vendors ?? [];
     const access = await vendorAccess(user.id, vendors);
-    return vendors.map((v) => ({ ...v.toJSON(), access: access.get(v.id) }));
+    // public_link: the shop's storefront address, and why shoppers can't open it yet
+    return vendors.map((v) => ({ ...v.toJSON(), access: access.get(v.id), public_link: vendorPublicLink(v) }));
   }
 
   @ApiBearerAuth()

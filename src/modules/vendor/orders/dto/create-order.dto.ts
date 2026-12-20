@@ -1,3 +1,5 @@
+import { AttributionDto } from './attribution.dto';
+import { ApiPropertyOptional } from '@nestjs/swagger';
 import { ApiProperty } from '@nestjs/swagger';
 
 import {
@@ -71,4 +73,10 @@ export class CreateOrderDto {
     @IsOptional()
     @IsString()
     notes?: string;
+
+    @ApiPropertyOptional({ type: () => AttributionDto, description: 'UTM tags from the link the shopper arrived by' })
+    @IsOptional()
+    @ValidateNested()
+    @Type(() => AttributionDto)
+    attribution?: AttributionDto;
 }

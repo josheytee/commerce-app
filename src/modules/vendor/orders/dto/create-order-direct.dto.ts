@@ -1,3 +1,4 @@
+import { AttributionDto } from './attribution.dto';
 // src/modules/order/dto/create-order-direct.dto.ts
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
@@ -49,4 +50,10 @@ export class CreateOrderDirectDto {
     })
     @IsUUID()
     idempotency_key: string;
+
+    @ApiPropertyOptional({ type: () => AttributionDto, description: 'UTM tags from the link the shopper arrived by' })
+    @IsOptional()
+    @ValidateNested()
+    @Type(() => AttributionDto)
+    attribution?: AttributionDto;
 }

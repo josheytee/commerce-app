@@ -38,10 +38,14 @@ export class CreateProductWithVariantsDto {
   @MaxLength(255)
   name: string;
 
-  @ApiProperty({ example: 'running-shoes' })
+  @ApiPropertyOptional({
+    example: 'running-shoes',
+    description: 'Web address on the storefront. Made from the name when left out; made unique if taken.',
+  })
+  @IsOptional()
   @IsString()
   @MaxLength(255)
-  slug: string;
+  slug?: string;
 
   @ApiPropertyOptional({ example: 'Long description...' })
   @IsOptional()

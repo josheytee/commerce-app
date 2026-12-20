@@ -77,6 +77,7 @@ export class CustomerOrderController {
       customerId,
       dto.shipping_address_id,
       dto.idempotency_key,
+      dto.attribution,
     );
   }
 

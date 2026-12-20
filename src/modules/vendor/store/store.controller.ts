@@ -1,3 +1,5 @@
+import { VendorModel } from 'src/infrastructure/database/models';
+import { storePublicLink } from 'src/modules/public-links/public-status';
 import { OwnedChildren } from 'src/modules/user/permission/vendor-scope.decorator';
 import {
   Controller,
@@ -51,11 +53,16 @@ export class StoreController {
   @Get()
   @Permissions('store:view')
   @ApiSuccessResponse(StoreModel)
-  findAll(
+  async findAll(
     @Param('vendorId', ParseIntPipe) vendorId: number,
     @Req() req: AuthenticatedRequest,
-  ): Promise<StoreModel[]> {
-    return this.storeService.findAllByVendorId(vendorId);
+  ) {
+    const [stores, vendor] = await Promise.all([
+      this.storeService.findAllByVendorId(vendorId),
+      VendorModel.findByPk(vendorId, { attributes: ['id', 'slug', 'status'] }),
+    ]);
+    // Each store's link: the shop page, showing that store
+    return stores.map((s) => ({ ...s.toJSON(), public_link: vendor ? storePublicLink(vendor, s) : null }));
   }
 
   @Get(':id')

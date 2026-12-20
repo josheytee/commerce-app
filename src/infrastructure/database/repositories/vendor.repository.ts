@@ -1,3 +1,4 @@
+import { resolveOldSlug, vendorPublicPath } from 'src/modules/public-links/public-slug';
 // repositories/vendor.repository.ts
 import { Injectable } from '@nestjs/common';
 import { categoryAndChildrenSql } from '../category-scope';
@@ -381,7 +382,12 @@ export class VendorRepository extends BaseRepository<VendorModel> {
 
     /** The same public profile, looked up by the vendor's slug. */
     async findPublicProfileBySlug(slug: string): Promise<VendorModel | null> {
-        return this.findPublic({ slug });
+        const vendor = await this.findPublic({ slug });
+        if (vendor) return vendor;
+        // A slug the business used before: its current profile (the
+        // storefront then redirects to the current address)
+        const id = await resolveOldSlug('vendor', slug);
+        return id ? this.findPublic({ id }) : null;
     }
 
     private async findPublic(by: { id: number } | { slug: string }): Promise<VendorModel | null> {
@@ -439,6 +445,7 @@ export class VendorRepository extends BaseRepository<VendorModel> {
         });
         // A vendor-scoped client key sees only its own vendor.
         if (vendor && scope !== undefined && vendor.id !== scope) return null;
+        if (vendor) vendor.setDataValue('canonical_path' as any, vendorPublicPath(vendor.slug));
         return vendor;
     }
 

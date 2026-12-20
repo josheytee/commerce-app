@@ -57,4 +57,6 @@ export * from './notification.model';
 export * from './store-hours.model';
 export * from './wishlist-item.model';
 export * from './product-report.model';
+export * from './slug-redirect.model';
+export * from './link-event.model';
 export * from './vendor-document.model';
