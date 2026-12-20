@@ -272,11 +272,17 @@ describe('platform review of vendors, stores and products', () => {
       expect(accepted.body.data.status).toBe('accepted');
       expect((await as(ownerToken)(http().delete(`${base}/${again.body.data.id}`))).status).toBe(409);
 
+      // The owner sees their tax details and why the business was rejected
+      await as(ownerToken)(http().patch(`/api/vendors/${shop.vendor.id}`)).send({ tax_id: 'TIN-1', registration_number: 'RC-2' });
+      await asAdmin(http().post(`/api/admin/vendors/${shop.vendor.id}/reject`)).send({ reason: 'CAC name does not match' });
+      const ownProfile = await as(ownerToken)(http().get(`/api/vendors/${shop.vendor.id}/profile`));
+      expect(ownProfile.body.data).toMatchObject({ status: 'rejected', status_reason: 'CAC name does not match', tax_id: 'TIN-1', registration_number: 'RC-2' });
+
       // Then verify the business
       const verified = await asAdmin(http().post(`/api/admin/vendors/${shop.vendor.id}/verify`)).send({});
       expect(verified.body.data.status).toBe('active');
       const history = await asAdmin(http().get(`/api/admin/vendors/${shop.vendor.id}/history`));
-      expect(history.body.data.map((h: any) => h.action)).toEqual(['vendor.verify', 'vendor.document_accept', 'vendor.document_reject']);
+      expect(history.body.data.map((h: any) => h.action)).toEqual(['vendor.verify', 'vendor.reject', 'vendor.document_accept', 'vendor.document_reject']);
     });
 
     it('lists vendors of every status, searchable, with counts', async () => {
