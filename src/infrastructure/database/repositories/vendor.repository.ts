@@ -398,6 +398,8 @@ export class VendorRepository extends BaseRepository<VendorModel> {
                     model: StoreModel,
                     as: 'stores',
                     required: false,
+                    // Stores the platform suspended are not shown
+                    where: { status: { [Op.ne]: 'suspended' } },
                     attributes: ['id', 'name', 'slug', 'description', 'status', 'is_verified'],
                     include: [
                         // Where the store is: its city and state, never the street address
@@ -449,7 +451,7 @@ export class VendorRepository extends BaseRepository<VendorModel> {
     async findMemberProfile(id: number): Promise<VendorModel | null> {
         return this.vendorModel.findOne({
             where: { id },
-            attributes: [...PUBLIC_VENDOR_ATTRIBUTES, 'business_phone', 'business_email'],
+            attributes: [...PUBLIC_VENDOR_ATTRIBUTES, 'business_phone', 'business_email', 'tax_id', 'registration_number'],
             include: [
                 { model: CategoryModel, as: 'category', attributes: ['id', 'name', 'slug', 'icon'] },
                 { model: MediaModel, as: 'logo', required: false, attributes: ['id', 'url', 'thumbnail_url', 'alt_text'] },

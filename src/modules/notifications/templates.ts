@@ -172,6 +172,42 @@ export const TEMPLATES: Record<string, Template> = {
       `Contact us if you think this is a mistake.`,
     ]),
 
+  'store.suspended': (d) =>
+    email(`${d.store_name} is suspended`, [
+      `${BRAND()} has suspended your store ${d.store_name}. Its products are hidden and it can't take orders.` +
+        (d.reason ? `\nReason: ${d.reason}` : ''),
+      `Contact us if you think this is a mistake.`,
+    ]),
+
+  'store.reinstated': (d) =>
+    email(`${d.store_name} is open again`, [
+      `Your store ${d.store_name} is no longer suspended. Its products are back on ${BRAND()}.`,
+    ]),
+
+  'store.verified': (d) =>
+    email(`${d.store_name} is verified`, [
+      `Your store ${d.store_name} is now verified. Shoppers see a Verified badge on it.`,
+    ]),
+
+  'product.removed': (d) =>
+    email(`${d.product_name} was taken down`, [
+      `${BRAND()} has taken down ${d.product_name} from ${d.store_name || 'your store'}. Shoppers can't see or buy it.` +
+        (d.reason ? `\nReason: ${d.reason}` : ''),
+      `Fix the listing in your admin, then ask us to review it again.`,
+    ]),
+
+  'product.restored': (d) =>
+    email(`${d.product_name} is back`, [
+      `${d.product_name} is back on ${BRAND()}. Shoppers can see and buy it again.`,
+    ]),
+
+  'document.rejected': (d) =>
+    email(`Please send a new ${d.document_label || 'document'}`, [
+      `We couldn't accept the ${d.document_label || 'document'} you sent for ${d.vendor_name}.` +
+        (d.reason ? `\nReason: ${d.reason}` : ''),
+      `Upload a new one in your business settings so we can verify your business.`,
+    ]),
+
   'rider.assigned': (d) =>
     email(`New delivery: ${d.order_reference}`, [
       hello(d.name),

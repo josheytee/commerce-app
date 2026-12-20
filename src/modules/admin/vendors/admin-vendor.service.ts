@@ -1,6 +1,16 @@
+import { pageMeta } from 'src/modules/money/ledger.service';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Sequelize } from 'sequelize-typescript';
-import { AuditLogModel, platformCommissionRate, StoreModel, UserModel, VendorModel } from 'src/infrastructure';
+import { Op, literal } from 'sequelize';
+import {
+  AuditLogModel,
+  CategoryModel,
+  MediaModel,
+  platformCommissionRate,
+  StoreModel,
+  UserModel,
+  VendorModel,
+} from 'src/infrastructure';
 import { VendorStatusEnum } from 'src/shared';
 import { ApiClientService } from 'src/modules/api-clients/api-client.service';
 import { NotificationService } from 'src/modules/notifications/notification.service';
@@ -25,6 +35,21 @@ export interface AdminActor {
 
 const USER_FIELDS = ['id', 'email', 'first_name', 'last_name', 'phone_number'];
 
+/** Counts staff look at when reviewing a business, as subqueries on "VendorModel". */
+const VENDOR_COUNTS = [
+  [literal(`(SELECT COUNT(*) FROM "stores" s WHERE s."vendor_id" = "VendorModel"."id" AND s."deleted_at" IS NULL)`), 'store_count'],
+  [literal(`(SELECT COUNT(*) FROM "products" p WHERE p."vendor_id" = "VendorModel"."id" AND p."deleted_at" IS NULL)`), 'product_count'],
+  [literal(`(SELECT COUNT(*) FROM "orders" o WHERE o."vendor_id" = "VendorModel"."id")`), 'order_count'],
+  [
+    literal(`(SELECT COUNT(*) FROM "vendor_documents" d WHERE d."vendor_id" = "VendorModel"."id" AND d."deleted_at" IS NULL AND d."status" = 'submitted')`),
+    'documents_to_review',
+  ],
+  [
+    literal(`(SELECT COUNT(*) FROM "product_reports" r JOIN "products" p ON p."id" = r."product_id" WHERE p."vendor_id" = "VendorModel"."id" AND r."status" = 'open')`),
+    'open_report_count',
+  ],
+] as const;
+
 /**
  * Vendor verification by the platform operator. A vendor sells only while
  * its status is `active`; every decision is written to audit_logs.
@@ -37,26 +62,41 @@ export class AdminVendorService {
     private readonly notify: NotificationService,
   ) {}
 
-  async list(status: VendorStatusEnum = S.PENDING, page = 1, limit = 20) {
+  /** The verification queue (pending, oldest first), or any status, newest first. */
+  async list(status: VendorStatusEnum | 'all' = S.PENDING, page = 1, limit = 20, search?: string) {
+    const where: any = {};
+    if (status !== 'all') where.status = status;
+    if (search?.trim()) {
+      const like = `%${search.trim()}%`;
+      where[Op.or] = [
+        { business_name: { [Op.iLike]: like } },
+        { business_email: { [Op.iLike]: like } },
+        { slug: { [Op.iLike]: like } },
+      ];
+    }
     const { rows, count } = await VendorModel.findAndCountAll({
-      where: { status },
+      where,
+      attributes: { include: VENDOR_COUNTS as any },
       include: [
         { model: UserModel, as: 'user', attributes: USER_FIELDS },
-        { model: StoreModel, as: 'stores', attributes: ['id', 'name', 'slug'] },
+        { model: StoreModel, as: 'stores', attributes: ['id', 'name', 'slug', 'status', 'is_verified'] },
       ],
-      order: [['created_at', 'ASC']],
+      order: [['created_at', status === S.PENDING ? 'ASC' : 'DESC'], ['id', 'ASC']],
       limit,
       offset: (page - 1) * limit,
       distinct: true,
     });
-    return { items: rows, meta: { page, limit, total: count } };
+    return { items: rows, meta: pageMeta(page, limit, count) };
   }
 
   async get(id: number): Promise<VendorModel> {
     const vendor = await VendorModel.findByPk(id, {
+      attributes: { include: VENDOR_COUNTS as any },
       include: [
         { model: UserModel, as: 'user', attributes: USER_FIELDS },
         { model: StoreModel, as: 'stores' },
+        { model: CategoryModel, as: 'category', attributes: ['id', 'name', 'slug'], required: false },
+        { model: MediaModel, as: 'logo', required: false, attributes: ['id', 'url', 'thumbnail_url'] },
       ],
     });
     if (!vendor) throw new NotFoundException(`Vendor ${id} not found`);

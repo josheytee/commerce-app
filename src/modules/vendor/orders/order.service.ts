@@ -1981,6 +1981,9 @@ export class OrderService {
       );
     }
     if (!store) throw new NotFoundException(`Store ${storeId} not found`);
+    if (store.status === 'suspended') {
+      throw new BadRequestException(`${store.name ?? 'This store'} is not accepting orders`);
+    }
     if (store.vendor_id !== vendorId) {
       throw new BadRequestException(
         `Store ${storeId} does not belong to vendor ${vendorId}`,
@@ -2014,7 +2017,8 @@ export class OrderService {
       if (
         !product ||
         product.status !== ProductStatusEnum.PUBLISHED ||
-        !product.is_active
+        !product.is_active ||
+        product.removed_at
       ) {
         throw new BadRequestException(
           `${product?.name ?? `Variant ${variant.id}`} is no longer available`,

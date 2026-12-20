@@ -3,6 +3,9 @@ import {
   Controller,
   Get,
   Post,
+  HttpCode,
+  HttpStatus,
+  Req,
   Body,
   Param,
   Patch,
@@ -177,6 +180,20 @@ export class ProductController {
     @Body() data: UpdateProductDto,
   ): Promise<ProductModel> {
     return this.productService.update(vendorId, id, data);
+  }
+
+  @Post(':id/request-review')
+  @Permissions('product:update')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Ask Ojalanta to look again at a product it took down (after fixing it)',
+  })
+  requestReview(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('vendorId', ParseIntPipe) vendorId: number,
+    @Req() req: any,
+  ): Promise<ProductModel> {
+    return this.productService.requestReview(vendorId, id, req.user.id);
   }
 
   @Delete(':id')

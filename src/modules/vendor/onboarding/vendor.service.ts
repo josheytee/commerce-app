@@ -1,3 +1,4 @@
+import { AuditLogModel } from 'src/infrastructure';
 import { OWNER_ROLE_ID } from 'src/modules/user/permission/permissions.guard';
 import {
   BadRequestException,
@@ -153,6 +154,14 @@ export class VendorService {
     const vendor = await this.vendorRepository.findMemberProfile(id);
     if (!vendor) {
       throw new NotFoundException('Vendor not found');
+    }
+    // Why Ojalanta rejected or suspended it, so the business knows what to fix
+    if (vendor.status === 'rejected' || vendor.status === 'suspended') {
+      const decision = await AuditLogModel.findOne({
+        where: { entity: 'vendor', entity_id: id, action: vendor.status === 'rejected' ? 'vendor.reject' : 'vendor.suspend' },
+        order: [['created_at', 'DESC'], ['id', 'DESC']],
+      });
+      vendor.setDataValue('status_reason' as any, (decision?.new_values as any)?.reason ?? null);
     }
     return vendor;
   }

@@ -36,3 +36,43 @@ export async function vendorCanSell(
   });
   return vendor?.status === SELLING_VENDOR_STATUS;
 }
+
+/**
+ * Products where condition: the product's store is not suspended by the
+ * platform. ('inactive' is the vendor's own setting and is not enforced.)
+ */
+export function sellingStoreIds(only?: number): Record<symbol, unknown> {
+  const notSuspended = {
+    [Op.notIn]: literal(`(SELECT "id" FROM "stores" WHERE "status" = 'suspended')`),
+  };
+  return only === undefined ? notSuspended : { ...notSuspended, [Op.eq]: only };
+}
+
+/** The product-level part of "can be sold": not taken down by staff. */
+export const NOT_REMOVED = { removed_at: null } as const;
+
+/** False when the platform suspended this store. */
+export async function storeCanSell(
+  storeId: number | null | undefined,
+  transaction?: Transaction,
+): Promise<boolean> {
+  if (!storeId) return true; // products without a store are gated elsewhere
+  const rows = (await VendorModel.sequelize!.query(
+    `SELECT "status" FROM "stores" WHERE "id" = :id AND "deleted_at" IS NULL`,
+    { replacements: { id: storeId }, type: 'SELECT', transaction } as any,
+  )) as unknown as Array<{ status: string }>;
+  return !!rows[0] && rows[0].status !== 'suspended';
+}
+
+/**
+ * Everything the platform decides about whether a product can be bought:
+ * its vendor sells, its store isn't suspended and staff haven't taken it
+ * down. (Published/active is the vendor's own choice, checked by callers.)
+ */
+export async function productCanSell(
+  product: { vendor_id?: number | null; store_id?: number | null; removed_at?: Date | null } | null | undefined,
+  transaction?: Transaction,
+): Promise<boolean> {
+  if (!product || product.removed_at) return false;
+  return (await vendorCanSell(product.vendor_id, transaction)) && (await storeCanSell(product.store_id, transaction));
+}

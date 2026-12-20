@@ -1,3 +1,4 @@
+import { AuditLogModel } from 'src/infrastructure';
 import { pageMeta } from 'src/modules/money/ledger.service';
 import { VendorProductQueryDto } from '../dto/vendor-product-query.dto';
 import {
@@ -370,6 +371,35 @@ export class ProductService extends ProductFormat {
   // ============================================================
   // UPDATE
   // ============================================================
+
+  /**
+   * The vendor fixed a product the platform took down and asks for another
+   * look. It stays hidden until staff restore it.
+   */
+  async requestReview(vendorId: number, id: number, userId: number) {
+    const product = await this.findOneByVendor(vendorId, id);
+    if (!product.removed_at) {
+      throw new BadRequestException('Only a product Ojalanta took down can be sent for review');
+    }
+    if (product.review_requested_at) {
+      throw new BadRequestException('You already asked for a review. We will email you when it is done.');
+    }
+    await this.sequelize.transaction(async (transaction) => {
+      await product.update({ review_requested_at: new Date() }, { transaction });
+      await AuditLogModel.create(
+        {
+          user_id: userId,
+          action: 'product.review_requested',
+          entity: 'product',
+          entity_id: product.id,
+          old_values: { review_requested_at: null },
+          new_values: { review_requested_at: product.review_requested_at },
+        } as any,
+        { transaction },
+      );
+    });
+    return product;
+  }
 
   async update(vendorId: number, id: number, data: UpdateProductDto) {
     const { variants, ...productData } = data;

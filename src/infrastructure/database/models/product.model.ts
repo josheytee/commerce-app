@@ -129,6 +129,22 @@ export class ProductModel extends Model<ProductModel> {
   @Column({ type: DataType.BOOLEAN })
   allow_backorders: boolean;
 
+  // ============ PLATFORM REVIEW ============
+  /** Taken down by platform staff (e.g. after reports): hidden until they restore it. */
+  @Column({ type: DataType.DATE, allowNull: true })
+  removed_at: Date | null;
+
+  /** Why staff took it down; shown to the vendor. */
+  @Column({ type: DataType.TEXT, allowNull: true })
+  removed_reason: string | null;
+
+  @Column({ type: DataType.INTEGER, allowNull: true })
+  removed_by: number | null;
+
+  /** The vendor fixed a taken-down product and asked staff to look again. */
+  @Column({ type: DataType.DATE, allowNull: true })
+  review_requested_at: Date | null;
+
   // ============ DENORMALIZED METRICS (updated via events/hooks) ============
   @Default(0)
   @Column({ type: DataType.INTEGER })

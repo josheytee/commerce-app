@@ -56,3 +56,5 @@ export * from './vendor-payout.model';
 export * from './notification.model';
 export * from './store-hours.model';
 export * from './wishlist-item.model';
+export * from './product-report.model';
+export * from './vendor-document.model';
