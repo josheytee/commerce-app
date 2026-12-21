@@ -130,3 +130,96 @@ export const productPublicPath = (p: {
 /** A branch store: its business's shop, showing that store. */
 export const storePublicPath = (vendorSlug: string, storeSlug: string) =>
   `${vendorPublicPath(vendorSlug)}?store=${encodeURIComponent(storeSlug)}`;
+
+// ---- A shop link the vendor picks ----
+
+export const SHOP_SLUG_MIN = 3;
+
+export interface ShopSlugCheck {
+  /** What the address becomes, cleaned: "Mama Put!" → "mama-put". */
+  slug: string;
+  available: boolean;
+  /** It is already this business's link. */
+  is_current: boolean;
+  /** Why it can't be used, in words the vendor understands. */
+  reason: string | null;
+  /** A free one close to it, when it is taken. */
+  suggestion: string | null;
+}
+
+/**
+ * Can this business use `wanted` as its shop link? Unlike claimSlug, a
+ * vendor who picks a link is told it is taken, never given "-2" silently.
+ * Taken means another business has it now, or had it: old links people
+ * shared still lead there, so it isn't handed to someone else.
+ */
+export async function checkVendorSlug(
+  vendorId: number,
+  wanted: string | null | undefined,
+  transaction?: Transaction,
+): Promise<ShopSlugCheck> {
+  const slug = toSlug(wanted);
+  const refuse = (reason: string): ShopSlugCheck => ({
+    slug,
+    available: false,
+    is_current: false,
+    reason,
+    suggestion: null,
+  });
+  if (slug.length < SHOP_SLUG_MIN)
+    return refuse(`Use at least ${SHOP_SLUG_MIN} letters or numbers.`);
+  // /vendor/<number> opens a business by its id
+  if (/^[0-9]+$/.test(slug)) return refuse('Include at least one letter.');
+
+  const current = await VendorModel.findByPk(vendorId, {
+    attributes: ['id', 'slug'],
+    transaction,
+  });
+  if (current?.slug === slug)
+    return {
+      slug,
+      available: true,
+      is_current: true,
+      reason: null,
+      suggestion: null,
+    };
+
+  const rows = await db().query<{ slug: string }>(
+    `SELECT slug FROM vendors
+       WHERE (slug = :base OR slug ~ :pattern) AND id <> :id
+     UNION
+     SELECT old_slug AS slug FROM slug_redirects
+       WHERE resource_type = 'vendor' AND (old_slug = :base OR old_slug ~ :pattern)
+         AND resource_id NOT IN (:id, 0)`,
+    {
+      replacements: {
+        base: slug,
+        pattern: `^${escapeRegex(slug)}-[0-9]+$`,
+        id: vendorId,
+      },
+      type: QueryTypes.SELECT,
+      transaction,
+    },
+  );
+  const taken = new Set(rows.map((r) => r.slug));
+  if (!taken.has(slug))
+    return {
+      slug,
+      available: true,
+      is_current: false,
+      reason: null,
+      suggestion: null,
+    };
+  let suggestion: string | null = null;
+  for (let n = 2; n < 1000 && !suggestion; n++) {
+    const candidate = `${slug.slice(0, MAX_LENGTH - String(n).length - 1)}-${n}`;
+    if (!taken.has(candidate)) suggestion = candidate;
+  }
+  return {
+    slug,
+    available: false,
+    is_current: false,
+    reason: 'Another business uses this link.',
+    suggestion,
+  };
+}

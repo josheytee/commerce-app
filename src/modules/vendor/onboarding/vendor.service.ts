@@ -1,9 +1,10 @@
 import { vendorPublicLink } from 'src/modules/public-links/public-status';
-import { claimSlug, recordSlugChange, releaseOldSlug } from 'src/modules/public-links/public-slug';
+import { checkVendorSlug, claimSlug, recordSlugChange, releaseOldSlug } from 'src/modules/public-links/public-slug';
 import { AuditLogModel } from 'src/infrastructure';
 import { OWNER_ROLE_ID } from 'src/modules/user/permission/permissions.guard';
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -257,11 +258,20 @@ export class VendorService {
       if (changes.slug !== undefined) {
         const current = await VendorModel.findByPk(id, { attributes: ['id', 'slug', 'business_name'], transaction });
         if (!current) throw new NotFoundException('VendorModel not found');
-        const slug = await claimSlug('vendor', String(changes.slug ?? ''), current.business_name, { excludeId: id, transaction });
-        if (slug === current.slug) delete changes.slug;
+        // The vendor picked it: say so when it can't be had, rather than add "-2"
+        const check = await checkVendorSlug(id, String(changes.slug ?? ''), transaction);
+        if (!check.available) {
+          const message = check.suggestion
+            ? `${check.reason} Try "${check.suggestion}".`
+            : (check.reason as string);
+          const errors = [{ field: 'slug', message, suggestion: check.suggestion }];
+          if (check.suggestion) throw new ConflictException({ message, errors });
+          throw new BadRequestException({ message, errors });
+        }
+        if (check.is_current) delete changes.slug;
         else {
-          changes.slug = slug;
-          await recordSlugChange('vendor', id, current.slug, slug, transaction);
+          changes.slug = check.slug;
+          await recordSlugChange('vendor', id, current.slug, check.slug, transaction);
         }
       }
       const [affectedCount, [updatedVendor]] = await VendorModel.update(changes as any, {
