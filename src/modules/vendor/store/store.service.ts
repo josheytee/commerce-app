@@ -10,7 +10,8 @@ import {
   InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
-import { ProductModel, StoreModel } from 'src/infrastructure';
+import { AddressModel, ProductModel, StoreModel } from 'src/infrastructure';
+import { AddressableTypeEnum } from 'src/shared';
 import { Op } from 'sequelize';
 import { OrderModel } from 'src/infrastructure/database/models/order.model';
 import { OPEN_ORDER_STATUSES } from 'src/infrastructure/database/repositories/order-item.repository';
@@ -23,7 +24,7 @@ export class StoreService {
     private sequelize: Sequelize,
   ) { }
 
-  async create(createStoreDto: Partial<CreateStoreDto>): Promise<StoreModel> {
+  async create(createStoreDto: CreateStoreDto & { vendor_id: number }): Promise<StoreModel> {
     // Check if vendor already exists
     const transaction = await this.sequelize.transaction();
     try {
@@ -125,9 +126,16 @@ export class StoreService {
   ): Promise<StoreModel> {
     const store = await this.findOneByVendorId(vendorId, storeId);
 
-    const changes = sanitizeStoreInput(data);
+    const changes: any = sanitizeStoreInput(data);
     // A suspended store stays suspended until the platform lifts it.
     if (store.status === StoreStatusEnum.SUSPENDED) delete changes.status;
+    // The main address can only be one of this store's own addresses: an
+    // id from the request is never trusted to point anywhere else.
+    if ((data as any).address_id !== undefined) {
+      const addressId = (data as any).address_id;
+      if (addressId !== null) await assertStoreOwnsAddress(store.id, Number(addressId));
+      changes.address_id = addressId;
+    }
     await StoreModel.sequelize!.transaction(async (transaction) => {
       if (changes.slug !== undefined) {
         const slug = await claimSlug('store', String(changes.slug ?? ''), store.name, { excludeId: store.id, transaction });
@@ -168,10 +176,16 @@ export class StoreService {
   }
 }
 
-/** Store fields a vendor must never set: verification, featuring and ownership are platform-controlled. */
+/**
+ * Store fields a vendor must never set directly: verification, featuring and
+ * ownership are platform-controlled, and address_id is only accepted through
+ * the ownership check in updateByVendor (store addresses are otherwise linked
+ * by POST /stores/:storeId/addresses).
+ */
 const STORE_PROTECTED_FIELDS = [
   'id',
   'vendor_id',
+  'address_id',
   'is_verified',
   'is_featured',
   'created_at',
@@ -186,4 +200,13 @@ function sanitizeStoreInput<T extends object>(data: T): Partial<T> & { status?: 
     throw new BadRequestException('Only the platform can suspend a store');
   }
   return copy;
+}
+
+async function assertStoreOwnsAddress(storeId: number, addressId: number): Promise<void> {
+  const owned = await AddressModel.unscoped().count({
+    where: { id: addressId, addressable_type: AddressableTypeEnum.STORE, addressable_id: storeId },
+  });
+  if (!owned) {
+    throw new BadRequestException("That address isn't one of this store's addresses");
+  }
 }
