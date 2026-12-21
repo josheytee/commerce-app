@@ -1,8 +1,94 @@
+# Ojalanta API on Render. See docs/DEPLOYMENT.md before the first deploy.
+# Secrets are `sync: false`: Render asks for them in the dashboard; they are
+# never committed. The app refuses to boot in production while any required
+# value is missing (src/config/env.validation.ts).
 services:
   - type: web
-    name: jart-app
+    name: ojalanta-api
     runtime: node
-    rootDir: backend
-    buildCommand: npm install
-    startCommand: npm run start
-    plan: free
+    # Next to the database (Supabase eu-central-1).
+    region: frankfurt
+    # Always on. Background jobs (email outbox, checkout expiry, booking
+    # reminders, delivery auto-confirm) run inside this process: a free
+    # instance sleeps and they would stop. One instance until the jobs are
+    # moved to a worker (docs/DEPLOYMENT.md, "Background jobs").
+    plan: starter
+    numInstances: 1
+    # Dev dependencies are needed to build (Nest CLI, TypeScript) and to run
+    # migrations (sequelize-cli; ts-node for the .ts migrations).
+    buildCommand: npm ci --include=dev && npm run build
+    # Runs before the new version goes live; a failed migration stops the
+    # deploy and the old version keeps serving.
+    preDeployCommand: npm run db:migrate:deploy
+    startCommand: node dist/main.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: 22.12.0
+      - key: LOG_FORMAT
+        value: json
+      # Render's proxy is the one hop in front of the app.
+      - key: TRUST_PROXY
+        value: "1"
+      - key: MEDIA_STORAGE
+        value: s3
+      - key: DB_SSL
+        value: "true"
+
+      # Database (DATABASE_URL is not used).
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        sync: false
+      - key: DB_NAME
+        sync: false
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+
+      # URLs and browser access.
+      - key: APP_URL
+        sync: false
+      - key: VENDOR_APP_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: PLATFORM_ADMIN_USER_IDS
+        sync: false
+
+      # Flutterwave (rotated keys only; see docs/DEPLOYMENT.md).
+      - key: FLUTTERWAVE_SECRET_KEY
+        sync: false
+      - key: FLUTTERWAVE_SECRET_HASH
+        sync: false
+
+      # Storage: a public media bucket and a separate private bucket.
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_PRIVATE_BUCKET
+        sync: false
+      - key: S3_REGION
+        sync: false
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_PUBLIC_BASE_URL
+        sync: false
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+
+      # Email.
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: MAIL_FROM
+        sync: false

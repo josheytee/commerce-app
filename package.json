@@ -28,6 +28,7 @@
     "db:migrate:refresh": "npx sequelize-cli db:migrate:undo:all && npx sequelize-cli db:migrate",
     "db:seed:all": "npx sequelize-cli db:seed:all",
     "db:seed:one": "npx sequelize-cli db:seed --seed ",
+    "db:migrate:deploy": "sequelize-cli db:migrate --env production",
     "db:migrate:remote": "npx sequelize-cli db:migrate --env production",
     "db:migrate:remote:status": "npx sequelize-cli db:migrate:status --env production"
   },

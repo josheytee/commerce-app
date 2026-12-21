@@ -1,3 +1,4 @@
+import { scheduleJob } from 'src/shared/background-jobs';
 import { Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 import { OrderService } from './order.service';
 
@@ -23,8 +24,7 @@ export class DeliveryConfirmService implements OnApplicationBootstrap, OnApplica
 
   onApplicationBootstrap(): void {
     if (process.env.NODE_ENV === 'test' || deliveryAutoConfirmDays() === 0) return;
-    this.timer = setInterval(() => void this.sweep(), 60 * 60 * 1000);
-    this.timer.unref();
+    this.timer = scheduleJob('delivery-auto-confirm', 60 * 60 * 1000, () => this.sweep());
   }
 
   onApplicationShutdown(): void {

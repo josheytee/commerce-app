@@ -19,11 +19,13 @@ import { RidersModule } from './modules/riders/riders.module';
 import { BookingsModule } from './modules/bookings/bookings.module';
 import { AppointmentsModule } from './modules/bookings/appointments.module';
 import { ClientKeyMiddleware } from './modules/api-clients/client-key.middleware';
+import { HealthModule } from './modules/health/health.module';
 import { RequestIdMiddleware } from './shared/middleware/request-id-middleware';
 import { AuthModule, StorefrontModule, VendorModule } from './modules';
 import { DigitalModule } from './modules/digital/digital.module';
 @Module({
   imports: [
+    HealthModule,
     ConfigModule.forRoot({
       isGlobal: true,
       validationSchema: envSchema,

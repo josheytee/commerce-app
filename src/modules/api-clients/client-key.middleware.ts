@@ -7,7 +7,11 @@ import { SECRET_PREFIX } from './api-client-keys';
 export const CLIENT_KEY_HEADER = 'x-client-key';
 
 /** Routes called by third parties that can't send a client key. */
-const KEYLESS = [/^\/api\/(v\d+\/)?payments\/flutterwave\/webhook\/?$/];
+const KEYLESS = [
+  /^\/api\/(v\d+\/)?payments\/flutterwave\/webhook\/?$/,
+  // The host's health check sends no client key.
+  /^\/api\/(v\d+\/)?health\/?$/,
+];
 
 const requireKey = () => process.env.REQUIRE_CLIENT_KEY === 'true';
 

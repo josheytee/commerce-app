@@ -18,11 +18,57 @@ describe('environment validation', () => {
   });
 
   it('requires payment keys and the storefront URL in production', () => {
-    expect(problems({ ...base, NODE_ENV: 'production' })).toEqual([
+    expect(problems({ ...base, NODE_ENV: 'production' })).toEqual(expect.arrayContaining([
       'APP_URL',
       'FLUTTERWAVE_SECRET_HASH',
       'FLUTTERWAVE_SECRET_KEY',
-    ]);
+    ]));
+  });
+
+  // P0-5: a production deploy refuses to boot with settings that lose
+  // uploads, expose private files, or share one rate-limit bucket.
+  const production = {
+    ...base,
+    NODE_ENV: 'production',
+    DB_HOST: 'db.internal',
+    APP_URL: 'https://ojalanta.com',
+    FLUTTERWAVE_SECRET_KEY: 'k',
+    FLUTTERWAVE_SECRET_HASH: 'h',
+    CORS_ORIGINS: 'https://ojalanta.com,https://shop.ojalanta.com',
+    TRUST_PROXY: '1',
+    SMTP_HOST: 'smtp.example.com',
+    MAIL_FROM: 'Ojalanta <no-reply@ojalanta.com>',
+    MEDIA_STORAGE: 's3',
+    S3_BUCKET: 'ojalanta-media',
+    S3_REGION: 'eu-central-1',
+    S3_ACCESS_KEY_ID: 'a',
+    S3_SECRET_ACCESS_KEY: 's',
+    S3_PRIVATE_BUCKET: 'ojalanta-private',
+  };
+
+  it('accepts a complete production setup', () => {
+    expect(problems(production)).toEqual([]);
+  });
+
+  it('refuses local disk storage in production', () => {
+    expect(problems({ ...production, MEDIA_STORAGE: 'local' })).toEqual(['MEDIA_STORAGE']);
+    const { MEDIA_STORAGE: _m, ...unset } = production;
+    expect(problems(unset)).toContain('MEDIA_STORAGE');
+  });
+
+  it('needs a separate private bucket in production', () => {
+    const { S3_PRIVATE_BUCKET: _p, ...noPrivate } = production;
+    expect(problems(noPrivate)).toEqual(['S3_PRIVATE_BUCKET']);
+    expect(problems({ ...production, S3_PRIVATE_BUCKET: 'ojalanta-media' })).toEqual(['S3_PRIVATE_BUCKET']);
+  });
+
+  it('needs bucket credentials, proxy trust, CORS, email and a DB host in production', () => {
+    const missing = ['S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY', 'TRUST_PROXY', 'CORS_ORIGINS', 'SMTP_HOST', 'DB_HOST'];
+    const env: Record<string, string> = { ...production };
+    for (const k of missing) delete env[k];
+    expect(problems(env)).toEqual([...missing].sort());
+    const { MAIL_FROM: _f, ...noFrom } = production;
+    expect(problems(noFrom)).toEqual(['MAIL_FROM']);
   });
 
   it('rejects malformed values', () => {
