@@ -21,5 +21,7 @@
     "^uuid$": "<rootDir>/integration/uuid-cjs.ts"
   },
   "testTimeout": 60000,
-  "maxWorkers": 1
+  "maxWorkers": 1,
+  "globalSetup": "<rootDir>/integration/global-setup.js",
+  "globalTeardown": "<rootDir>/integration/global-teardown.js"
 }

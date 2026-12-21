@@ -15,6 +15,8 @@ async function bootstrap() {
   });
 
   configureApp(app);
+  // SIGTERM on deploys: stop background jobs and close the DB pool cleanly.
+  app.enableShutdownHooks();
   if (!corsOrigins()) {
     Logger.warn(
       'CORS_ORIGINS is not set: browsers on other origins cannot call this API',

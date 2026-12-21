@@ -1,3 +1,4 @@
+import { loggablePath } from '../loggable-path';
 import { Injectable, Logger, NestMiddleware } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { NextFunction, Request, Response } from 'express';
@@ -26,8 +27,8 @@ export class RequestIdMiddleware implements NestMiddleware {
     const started = process.hrtime.bigint();
     res.on('finish', () => {
       const durationMs = Number(process.hrtime.bigint() - started) / 1e6;
-      // Path only: query strings can carry references and tokens.
-      const path = (req.originalUrl ?? req.url).split('?')[0];
+      // No query string, and secret path segments (download tokens) redacted.
+      const path = loggablePath(req.originalUrl ?? req.url);
       const line = {
         message: `${req.method} ${path} ${res.statusCode} ${durationMs.toFixed(0)}ms`,
         method: req.method,

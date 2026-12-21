@@ -9,7 +9,7 @@ import { StringUtils } from 'src/shared/utils';
 export class StoreSectionService {
   constructor(private readonly sectionRepository: SectionRepository) { }
 
-  async create(data: CreateSectionDto): Promise<SectionModel> {
+  async create(data: CreateSectionDto & { store_id: number }): Promise<SectionModel> {
     await this.assertParentInStore(data.parent_id, data.store_id);
     return this.sectionRepository.create({
       ...data,
@@ -51,8 +51,9 @@ export class StoreSectionService {
     if (!section)
       throw new NotFoundException(`Section with id ${sectionId} not found`);
 
-    // A section stays in its store: the store comes from the URL, never the body.
-    const { store_id: _ignored, ...changes } = data;
+    // A section stays in its store: the store comes from the URL, never the
+    // body (the DTO has no store_id, so the whitelist strips one).
+    const changes: UpdateSectionDto = { ...data };
     if (changes.parent_id !== undefined && changes.parent_id !== null) {
       if (changes.parent_id === sectionId) {
         throw new BadRequestException('A section cannot be its own parent');

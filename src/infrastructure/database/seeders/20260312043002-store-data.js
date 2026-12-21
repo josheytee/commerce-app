@@ -1,4 +1,5 @@
 'use strict';
+const { skipDemoSeed } = require('../demo-guard');
 
 const { faker } = require('@faker-js/faker');
 
@@ -323,6 +324,7 @@ const generateStores = async (queryInterface, limit = 30) => {
 
 module.exports = {
   async up(queryInterface, Sequelize) {
+    if (skipDemoSeed('stores')) return;
     // Generate stores first
     const { stores, vendors } = await generateStores(queryInterface, 30);
 

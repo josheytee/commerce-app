@@ -1,3 +1,4 @@
+import { scheduleJob } from 'src/shared/background-jobs';
 import {
   Injectable,
   Logger,
@@ -50,8 +51,7 @@ export class CheckoutExpiryService
     if (process.env.NODE_ENV === 'test' || !Number.isFinite(interval) || interval <= 0) {
       return;
     }
-    this.timer = setInterval(() => void this.sweep(), interval);
-    this.timer.unref();
+    this.timer = scheduleJob('checkout-expiry', interval, () => this.sweep());
   }
 
   onApplicationShutdown(): void {

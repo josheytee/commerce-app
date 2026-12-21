@@ -15,7 +15,7 @@ export const envSchema = Joi.object({
   PORT: Joi.number().port().default(3000),
 
   // Database (DATABASE_URL is not used).
-  DB_HOST: Joi.string().default('localhost'),
+  DB_HOST: inProduction(Joi.string()).default('localhost'),
   DB_PORT: Joi.number().port().default(5432),
   DB_USER: Joi.string().required(),
   DB_PASSWORD: Joi.string().allow('').required(),
@@ -29,12 +29,15 @@ export const envSchema = Joi.object({
 
   // Public URLs and browser access.
   APP_URL: inProduction(Joi.string().uri()),
-  CORS_ORIGINS: Joi.string().allow(''),
+  // Production: the storefront and Shop Admin origins (comma-separated).
+  CORS_ORIGINS: Joi.when('NODE_ENV', { is: 'production', then: Joi.string().required(), otherwise: Joi.string().allow('') }),
   // Rate limits (per minute) and proxy trust for client IPs.
   RATE_LIMIT_PER_MINUTE: Joi.number().integer().min(1),
   API_CLIENT_RATE_LIMIT_PER_MINUTE: Joi.number().integer().min(1),
   SENSITIVE_RATE_LIMIT_PER_MINUTE: Joi.number().integer().min(1),
-  TRUST_PROXY: Joi.string(),
+  // Production runs behind the host's proxy: without this every user shares
+  // one IP and one rate-limit bucket (e.g. 1 on Render).
+  TRUST_PROXY: inProduction(Joi.string()),
 
   // Headless API clients: when true, every request needs X-Client-Key.
   REQUIRE_CLIENT_KEY: Joi.boolean().default(false),
@@ -50,7 +53,8 @@ export const envSchema = Joi.object({
   PAYOUT_MINIMUM: Joi.number().min(0),
 
   // Email (any SMTP server). Without SMTP_HOST, emails are only logged.
-  SMTP_HOST: Joi.string().hostname(),
+  // Production must send email (password reset, orders, booking codes).
+  SMTP_HOST: inProduction(Joi.string().hostname()),
   SMTP_PORT: Joi.number().port(),
   SMTP_SECURE: Joi.boolean(),
   SMTP_USER: Joi.string(),
@@ -76,18 +80,28 @@ export const envSchema = Joi.object({
 
   // Uploads.
   IMAGE_MAX_BYTES: Joi.number().integer().min(1),
-  MEDIA_STORAGE: Joi.string().valid('local', 's3').default('local'),
+  // Production disks are temporary (Render): uploads must go to a bucket.
+  MEDIA_STORAGE: Joi.when('NODE_ENV', {
+    is: 'production',
+    then: Joi.string().valid('s3').required().messages({ 'any.only': 'MEDIA_STORAGE must be s3 in production (the disk is not persistent)' }),
+    otherwise: Joi.string().valid('local', 's3').default('local'),
+  }),
   MEDIA_LOCAL_DIR: Joi.string(),
   S3_BUCKET: Joi.string().when('MEDIA_STORAGE', { is: 's3', then: Joi.required() }),
   S3_REGION: Joi.string().when('MEDIA_STORAGE', { is: 's3', then: Joi.required() }),
   S3_ENDPOINT: Joi.string().uri(),
   S3_PUBLIC_BASE_URL: Joi.string().uri(),
-  S3_ACCESS_KEY_ID: Joi.string(),
-  S3_SECRET_ACCESS_KEY: Joi.string(),
+  S3_ACCESS_KEY_ID: Joi.string().when('MEDIA_STORAGE', { is: 's3', then: inProduction(Joi.string()) }),
+  S3_SECRET_ACCESS_KEY: Joi.string().when('MEDIA_STORAGE', { is: 's3', then: inProduction(Joi.string()) }),
   // Private files (vendor documents): a folder the API never serves, or a
   // bucket without public reads. Never the public media folder or bucket.
   PRIVATE_FILES_DIR: Joi.string(),
-  S3_PRIVATE_BUCKET: Joi.string(),
+  // Production: required, and never the public media bucket. KYC documents
+  // and digital products live here and are only streamed by the API.
+  S3_PRIVATE_BUCKET: Joi.string()
+    .invalid(Joi.ref('S3_BUCKET'))
+    .messages({ 'any.invalid': 'S3_PRIVATE_BUCKET must not be the public S3_BUCKET' })
+    .when('NODE_ENV', { is: 'production', then: Joi.required() }),
   DOCUMENT_MAX_BYTES: Joi.number().integer().min(1),
 });
 

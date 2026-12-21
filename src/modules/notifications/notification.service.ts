@@ -1,3 +1,4 @@
+import { scheduleJob } from 'src/shared/background-jobs';
 import { Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 import { orderItemName } from 'src/modules/vendor/orders/order-item-name';
 import { QueryTypes, Transaction } from 'sequelize';
@@ -51,8 +52,7 @@ export class NotificationService implements OnApplicationBootstrap, OnApplicatio
     const interval = raw === undefined || raw === '' ? DEFAULT_INTERVAL_MS : Number(raw);
     if (process.env.NODE_ENV === 'test' || !Number.isFinite(interval) || interval <= 0) return;
     this.enabled = true;
-    this.timer = setInterval(() => void this.sweep(), interval);
-    this.timer.unref();
+    this.timer = scheduleJob('email-outbox', interval, () => this.sweep());
   }
 
   onApplicationShutdown(): void {

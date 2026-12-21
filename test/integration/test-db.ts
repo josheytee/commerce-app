@@ -3,7 +3,8 @@
  *
  * Uses the DB_HOST/DB_PORT/DB_USER/DB_PASSWORD of the environment (.env)
  * and creates a new database named ojalanta_it_<random>, which is dropped
- * afterwards. It never touches DB_NAME.
+ * afterwards. It never touches DB_NAME. The new database is a copy of the
+ * migrated template made by global-setup.js.
  */
 import { Client } from 'pg';
 import { randomBytes } from 'crypto';
@@ -23,11 +24,14 @@ function adminClient(): Client {
   });
 }
 
-export async function createTestDb(): Promise<TestDb> {
+export async function createTestDb(opts: { empty?: boolean } = {}): Promise<TestDb> {
   const name = `ojalanta_it_${randomBytes(4).toString('hex')}`;
   const admin = adminClient();
   await admin.connect();
-  await admin.query(`CREATE DATABASE ${name}`);
+  const template = process.env.OJALANTA_IT_TEMPLATE;
+  if (opts.empty) await admin.query(`CREATE DATABASE ${name}`);
+  else if (!template) throw new Error('No migrated template database: run through jest-integration.json (global-setup.js)');
+  else await admin.query(`CREATE DATABASE ${name} TEMPLATE ${template}`);
   await admin.end();
   process.env.DB_NAME = name;
   return {

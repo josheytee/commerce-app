@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync, statSync } from 'fs';
 import { join } from 'path';
+import { OWNER_ROLE_ID } from './permissions.guard';
 
 /** Every name passed to @Permissions(...) in the source. */
 function checkedNames(dir: string, out = new Set<string>()): Set<string> {
@@ -15,20 +16,23 @@ function checkedNames(dir: string, out = new Set<string>()): Set<string> {
   return out;
 }
 
-describe('seeded permission names', () => {
+describe('system permission names', () => {
   const root = join(__dirname, '../../..');
-  const seeders = join(root, 'infrastructure/database/seeders');
-  const seeded = readFileSync(join(seeders, '20260302000002-role-data.js'), 'utf8');
-  const seededNames = new Set([...seeded.matchAll(/permission\(\d+, '([^']+)'/g)].map((m) => m[1]));
   // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const { ROLE_PERMISSIONS } = require(join(seeders, '20260302043003-member-permissions-data.js'));
+  const catalogue = require(join(root, 'infrastructure/database/system-roles.js'));
+  const names = new Set<string>(catalogue.PERMISSIONS.map((p: { name: string }) => p.name));
 
-  it('creates every permission a route checks, and no others', () => {
-    expect([...seededNames].sort()).toEqual([...checkedNames(root)].sort());
+  it('provisions every permission a route checks, and no others', () => {
+    expect([...names].sort()).toEqual([...checkedNames(root)].sort());
   });
 
   it('grants only permissions that exist', () => {
-    const granted = new Set(Object.values(ROLE_PERMISSIONS as Record<string, string[]>).flat());
-    expect([...granted].filter((n) => !seededNames.has(n))).toEqual([]);
+    const granted = new Set(Object.values(catalogue.ROLE_PERMISSIONS as Record<string, string[]>).flat());
+    expect([...granted].filter((n) => !names.has(n))).toEqual([]);
+  });
+
+  it('keeps the owner role id the guard uses', () => {
+    expect(catalogue.OWNER_ROLE_ID).toBe(OWNER_ROLE_ID);
+    expect(catalogue.ROLES.find((r: { id: number }) => r.id === OWNER_ROLE_ID)?.name).toBe('vendor_owner');
   });
 });

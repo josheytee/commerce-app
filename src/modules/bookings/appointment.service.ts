@@ -1,3 +1,4 @@
+import { scheduleJob } from 'src/shared/background-jobs';
 import {
   BadRequestException,
   Injectable,
@@ -47,8 +48,7 @@ export class AppointmentService implements OnApplicationBootstrap, OnApplication
 
   onApplicationBootstrap(): void {
     if (process.env.NODE_ENV === 'test' || bookingReminderHours() === 0) return;
-    this.timer = setInterval(() => void this.sendReminders().catch((e) => this.logger.error(e.message)), 10 * 60 * 1000);
-    this.timer.unref();
+    this.timer = scheduleJob('booking-reminders', 10 * 60 * 1000, () => this.sendReminders());
   }
 
   onApplicationShutdown(): void {

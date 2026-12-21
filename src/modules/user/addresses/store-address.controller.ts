@@ -68,9 +68,9 @@ export class StoreAddressController {
             addressable_id: storeId,
             addressable_type: AddressableTypeEnum.STORE,
         });
-        return {
-            ...address,
-        };
+        // The model itself (serialised by toJSON); spreading the instance
+        // copied Sequelize internals and failed with a 500.
+        return address;
     }
 
     // ==================== GET ADDRESSES ====================

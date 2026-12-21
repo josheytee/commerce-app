@@ -1,6 +1,6 @@
 /**
  * Boots the real AppModule against a throwaway database (see test-db.ts)
- * with the schema built from the models. Flutterwave is replaced by a fake
+ * with the schema built by the migrations (global-setup.js). Flutterwave is replaced by a fake
  * that records payment pages and returns transactions the test defines.
  */
 import 'dotenv/config';
@@ -137,7 +137,11 @@ export interface TestApp {
   close(): Promise<void>;
 }
 
-export async function startTestApp(): Promise<TestApp> {
+/**
+ * schema 'models' builds the schema with sequelize.sync() instead; only the
+ * migrations-vs-models check uses it.
+ */
+export async function startTestApp(opts: { schema?: 'migrations' | 'models' } = {}): Promise<TestApp> {
   process.env.NODE_ENV = 'test';
   process.env.CHECKOUT_SWEEP_INTERVAL_MS = '0';
   process.env.APP_URL ||= 'http://storefront.test';
@@ -153,16 +157,16 @@ export async function startTestApp(): Promise<TestApp> {
     require('path').join(require('os').tmpdir(), 'ojalanta-it-private-'),
   );
   delete process.env.S3_PRIVATE_BUCKET;
-  const db: TestDb = await createTestDb();
+  const db: TestDb = await createTestDb({ empty: opts.schema === 'models' });
   try {
-    return await boot(db);
+    return await boot(db, opts.schema === 'models');
   } catch (error) {
     await db.drop();
     throw error;
   }
 }
 
-async function boot(db: TestDb): Promise<TestApp> {
+async function boot(db: TestDb, sync = false): Promise<TestApp> {
   const { Test } = await import('@nestjs/testing');
   const { AppModule } = await import('src/app.module');
   const { MailTransport } = await import('src/modules/notifications/mail-transport');
@@ -182,7 +186,7 @@ async function boot(db: TestDb): Promise<TestApp> {
   configureApp(app);
   await app.init();
   const sequelize = app.get(Sequelize);
-  await sequelize.sync({ force: true, logging: false });
+  if (sync) await sequelize.sync({ force: true, logging: false });
 
   return {
     app,

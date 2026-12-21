@@ -1,3 +1,4 @@
+import { loggablePath } from '../loggable-path';
 // src/shared/filters/all-exceptions.filter.ts
 import {
   ExceptionFilter,
@@ -187,11 +188,12 @@ export class AllExceptionsFilter implements ExceptionFilter {
       },
     };
 
-    // 🔥 Smart Logging
+    // Logs never get query strings or download tokens.
+    const logUrl = loggablePath(request.originalUrl ?? request.url);
     const logContext = {
       requestId,
       method: request.method,
-      url: request.url,
+      url: logUrl,
       status,
       message,
       errorCode,
@@ -202,7 +204,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     if (status >= 500) {
       // Server logs always get the real error, even when the client does not.
       this.logger.error(
-        `${request.method} ${request.url} ${status} - ${(exception as any)?.message ?? message} [requestId=${requestId ?? '-'}]`,
+        `${request.method} ${logUrl} ${status} - ${(exception as any)?.message ?? message} [requestId=${requestId ?? '-'}]`,
         (exception as any)?.stack,
       );
 
@@ -216,14 +218,14 @@ export class AllExceptionsFilter implements ExceptionFilter {
       }
     } else if (status >= 400) {
       this.logger.warn(
-        `${request.method} ${request.url} ${status} - ${message}`,
+        `${request.method} ${logUrl} ${status} - ${message}`,
       );
       if (process.env.NODE_ENV === 'development') {
         this.logger.debug('Error details:', logContext);
       }
     } else {
       this.logger.log(
-        `${request.method} ${request.url} ${status} - ${message}`,
+        `${request.method} ${logUrl} ${status} - ${message}`,
       );
     }
 
