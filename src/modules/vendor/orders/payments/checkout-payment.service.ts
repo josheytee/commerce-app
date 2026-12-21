@@ -1,5 +1,5 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
-import { UniqueConstraintError } from 'sequelize';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Op, UniqueConstraintError } from 'sequelize';
 import {
   FlutterwavePaymentProvider,
   FlutterwaveTransaction,
@@ -9,9 +9,9 @@ import { CheckoutSessionModel } from 'src/infrastructure/database/models/checkou
 import { OrderModel } from 'src/infrastructure/database/models/order.model';
 import { PaymentProviderEnum, PaymentStatusEnum } from 'src/shared';
 import { OrderService } from '../order.service';
-import { checkoutReferenceFromTxRef } from './tx-ref';
+import { checkoutReferenceFromTxRef, toTxRef } from './tx-ref';
 
-export type PaymentSource = 'webhook' | 'redirect' | 'admin' | 'sweep';
+export type PaymentSource = 'webhook' | 'redirect' | 'admin' | 'sweep' | 'check';
 
 /** What happened to a provider transaction. Stored on payment_events.outcome. */
 export enum PaymentOutcome {
@@ -82,6 +82,70 @@ export class CheckoutPaymentService {
       throw new BadRequestException('Transaction does not match this checkout');
     }
     return this.apply(tx, 'redirect');
+  }
+
+  /**
+   * The buyer asks whether their payment went through: look up each payment
+   * attempt at Flutterwave and apply a successful one now, instead of
+   * waiting for the webhook or the sweep. If applying fails, the error is
+   * kept on the payment event (the sweep retries it, staff see it) and the
+   * buyer sees the checkout still pending.
+   */
+  async checkNow(checkoutSessionId: number): Promise<CheckoutPaymentStatus> {
+    const session = await CheckoutSessionModel.findByPk(checkoutSessionId);
+    if (!session) throw new NotFoundException('Checkout not found');
+    let outcome = PaymentOutcome.PENDING;
+    if (isOpen(session.payment_status)) {
+      const attempts = Math.max(Number(session.metadata?.payment_attempts ?? 0), 1);
+      for (let attempt = attempts; attempt >= 1; attempt--) {
+        const tx = await this.flutterwave.findTransactionByReference(
+          toTxRef(session.checkout_reference, attempt),
+        );
+        if (tx?.status !== 'successful') continue;
+        try {
+          outcome = (await this.apply(tx, 'check')).outcome;
+        } catch (err) {
+          this.logger.error(
+            `Checkout ${session.id}: payment ${tx.id} found but not applied: ${(err as Error).message}`,
+          );
+        }
+        break;
+      }
+    }
+    return this.currentStatus(session.checkout_reference, outcome);
+  }
+
+  /**
+   * Successful payments that failed to apply (an error, e.g. a bug or the
+   * database being unavailable) are tried again, from the newest event, for
+   * up to three days or until staff close them. Returns how many now paid
+   * their checkout. Used by the checkout sweep every minute.
+   */
+  async retryFailed(limit = 20): Promise<number> {
+    const events = await PaymentEventModel.findAll({
+      where: {
+        provider: PROVIDER,
+        status: 'successful',
+        processed_at: null,
+        resolved_at: null,
+        error: { [Op.ne]: null },
+        transaction_id: { [Op.ne]: null },
+        created_at: { [Op.gt]: new Date(Date.now() - 3 * 24 * 3600_000) },
+      },
+      order: [['created_at', 'DESC']],
+      limit,
+    });
+    let paid = 0;
+    for (const event of events) {
+      try {
+        const tx = await this.flutterwave.getTransaction(event.transaction_id!);
+        const { outcome } = await this.apply(tx, event.source as PaymentSource);
+        if (outcome === PaymentOutcome.CONFIRMED || outcome === PaymentOutcome.ALREADY_PAID) paid++;
+      } catch (err) {
+        this.logger.warn(`Payment event ${event.id} still not applied: ${(err as Error).message}`);
+      }
+    }
+    return paid;
   }
 
   /** Admin reconciliation of a single transaction. */

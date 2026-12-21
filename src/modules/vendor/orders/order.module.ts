@@ -54,6 +54,7 @@ import { CheckoutExpiryService } from './payments/checkout-expiry.service';
 import { RefundService } from './refunds/refund.service';
 import { AdminRefundsController } from './refunds/admin-refunds.controller';
 import { AdminOrdersController } from './admin-orders.controller';
+import { AdminPaymentsController } from './payments/admin-payments.controller';
 import { DeliveryConfirmService } from './delivery-confirm.service';
 import { VendorSalesService } from './vendor-sales.service';
 import { CartModule } from 'src/modules/storefront/cart/cart.module';
@@ -118,7 +119,7 @@ import { UserVendorRoleModule } from 'src/modules/user/user-vendor-role/user-ven
     OrderStatusHistoryRepository,
     InventoryReservationRepository,
   ],
-  controllers: [VendorOrderController, CustomerOrderController, PaymentsController, AdminRefundsController, AdminOrdersController],
+  controllers: [VendorOrderController, CustomerOrderController, PaymentsController, AdminRefundsController, AdminOrdersController, AdminPaymentsController],
   exports: [OrderService, OrderItemRepository, OrderRepository],
 })
 export class OrderModule { }

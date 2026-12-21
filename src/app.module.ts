@@ -21,6 +21,7 @@ import { AppointmentsModule } from './modules/bookings/appointments.module';
 import { ClientKeyMiddleware } from './modules/api-clients/client-key.middleware';
 import { RequestIdMiddleware } from './shared/middleware/request-id-middleware';
 import { AuthModule, StorefrontModule, VendorModule } from './modules';
+import { DigitalModule } from './modules/digital/digital.module';
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -41,6 +42,7 @@ import { AuthModule, StorefrontModule, VendorModule } from './modules';
     BookingsModule,
     AppointmentsModule,
     RidersModule,
+    DigitalModule,
     ThrottlerModule.forRoot(rateLimitOptions()),
   ],
   controllers: [AppController],

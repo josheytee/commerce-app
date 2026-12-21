@@ -60,9 +60,14 @@ export const TEMPLATES: Record<string, Template> = {
         `We have your payment for order ${d.order_reference} from ${d.store_name}.`,
         itemLines(d.items, d.currency),
         `Total paid: ${naira(d.total, d.currency)}`,
-        `We'll email you as it moves along.`,
-      ],
-      { url: d.url, label: 'View your orders' },
+        d.downloads
+          ? 'Your downloads are ready: open your order to download them, as often as you like.'
+          : null,
+        d.digital_only ? null : `We'll email you as it moves along.`,
+      ].filter((p): p is string => !!p),
+      d.downloads
+        ? { url: d.url, label: 'Get your downloads' }
+        : { url: d.url, label: 'View your orders' },
     ),
 
   'vendor.new_order': (d) =>

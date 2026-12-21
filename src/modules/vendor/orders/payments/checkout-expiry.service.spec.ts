@@ -12,7 +12,7 @@ function setup(sessions: any[]) {
     findExpiredOpenCheckouts: jest.fn().mockResolvedValue(sessions),
     expireCheckout: jest.fn().mockResolvedValue(true),
   };
-  const payments = { apply: jest.fn() };
+  const payments = { apply: jest.fn(), retryFailed: jest.fn().mockResolvedValue(0) };
   const flutterwave = { findTransactionByReference: jest.fn().mockResolvedValue(null) };
   const reservations = { expireStaleReservations: jest.fn().mockResolvedValue(2) };
   const sweep = new CheckoutExpiryService(orders as any, payments as any, flutterwave as any, reservations as any);
@@ -26,6 +26,14 @@ describe('CheckoutExpiryService.sweep', () => {
     expect(s.flutterwave.findTransactionByReference.mock.calls.map((c) => c[0])).toEqual([`${REF}-R2`, REF]);
     expect(s.orders.expireCheckout).toHaveBeenCalledWith(9);
     expect(res).toEqual({ expired: 1, recovered: 0, reservations: 2 });
+  });
+
+  it('first retries payments that came through but failed to apply', async () => {
+    const s = setup([]);
+    s.payments.retryFailed.mockResolvedValue(2);
+    const res = await s.sweep.sweep();
+    expect(s.payments.retryFailed).toHaveBeenCalled();
+    expect(res.recovered).toBe(2);
   });
 
   it('applies a payment whose webhook was missed instead of expiring', async () => {

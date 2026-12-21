@@ -59,4 +59,6 @@ export * from './wishlist-item.model';
 export * from './product-report.model';
 export * from './slug-redirect.model';
 export * from './link-event.model';
+export * from './digital-file.model';
+export * from './digital-download-link.model';
 export * from './vendor-document.model';

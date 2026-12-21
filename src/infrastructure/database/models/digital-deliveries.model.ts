@@ -49,6 +49,11 @@ export class DigitalDeliveryModel extends Model<DigitalDeliveryModel> {
     @BelongsTo(() => OrderItemModel)
     order_item: OrderItemModel;
 
+    /** pending until the buyer first downloads, then delivered */
+    @Default('pending')
+    @Column({ type: DataType.ENUM('pending', 'delivered', 'failed') })
+    status: 'pending' | 'delivered' | 'failed';
+
     @Column({ type: DataType.TEXT })
     file_url: string;
 

@@ -47,6 +47,7 @@ import {
   CityModel,
   StateModel,
   CountryModel,
+  DigitalFileModel,
   SELLING_VENDOR_STATUS,
   commissionRateFor,
 } from 'src/infrastructure';
@@ -560,6 +561,9 @@ export class OrderService {
           await this.notify.orderPaid(order, t);
           if (order.fulfillment_mode === 'appointment') {
             await this.sendAppointmentCode(order, t);
+          }
+          if (order.fulfillment_mode === 'digital') {
+            await this.completeDigitalOrder(order, t);
           }
         }
       },
@@ -2073,6 +2077,30 @@ export class OrderService {
       });
     }
 
+    // A digital item with no file would leave the buyer with nothing
+    const digitalVariantIds = orderItemPayloads
+      .filter((p) => p.fulfillment_type === FulfillmentTypeEnum.DIGITAL)
+      .map((p) => p.variant_id as number);
+    if (digitalVariantIds.length) {
+      const withFiles = new Set(
+        (
+          await DigitalFileModel.findAll({
+            where: { variant_id: digitalVariantIds },
+            attributes: ['variant_id'],
+            transaction: t,
+          })
+        ).map((f) => f.variant_id),
+      );
+      const missing = orderItemPayloads.find(
+        (p) => p.fulfillment_type === FulfillmentTypeEnum.DIGITAL && !withFiles.has(p.variant_id),
+      );
+      if (missing) {
+        throw new BadRequestException(
+          `${orderItemName(missing.product_variant_snapshot)} can't be bought yet: the store hasn't added its download`,
+        );
+      }
+    }
+
     const fulfillmentMode = this.resolveFulfillmentMode(fulfillmentTypes);
     // Only physical goods are shipped; digital and service orders pay none.
     const shippingCost =
@@ -2210,6 +2238,32 @@ export class OrderService {
         `This appointment can no longer be cancelled: the store allows cancelling up to ${cutoffHours} hour(s) before it starts`,
       );
     }
+  }
+
+  /**
+   * Nothing to ship: a paid order of only digital items is complete, and
+   * its downloads are on the buyer's order page.
+   */
+  private async completeDigitalOrder(order: OrderModel, t: Transaction): Promise<void> {
+    assertTransition(order.status, OrderStatusEnum.COMPLETED, order.fulfillment_mode);
+    await order.update(
+      { status: OrderStatusEnum.COMPLETED, completed_at: new Date() },
+      { transaction: t },
+    );
+    await this.ledger.creditSale(order, t);
+    await this.orderItemRepo.updateByOrderId(
+      order.id,
+      { status: OrderItemStatusEnum.COMPLETED },
+      t,
+    );
+    await this.logStatusHistory(
+      order.id,
+      OrderStatusEnum.COMPLETED,
+      'Digital order: downloads ready',
+      'system',
+      null,
+      t,
+    );
   }
 
   private async createDigitalDelivery(
