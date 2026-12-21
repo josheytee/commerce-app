@@ -249,6 +249,48 @@ describe('permanent public links', () => {
       });
     });
 
+    it('lets an owner pick a shop link: cleaned, refused when taken (with a free one), never another shop\'s old link', async () => {
+      const a = await makeProduct(t.sequelize);
+      const b = await makeProduct(t.sequelize);
+      const tokenA = await login(t.app, a.owner.email);
+      const tokenB = await login(t.app, b.owner.email);
+      const check = (token: string, vendorId: number, slug: string) =>
+        as(token)(http().get(`/api/v1/vendors/${vendorId}/slug-check`).query({ slug }));
+      const u = randomUUID().slice(0, 6);
+
+      // Cleaned as they type; its own link is "current"
+      expect((await check(tokenB, b.vendor.id, `Bisi's Shop ${u}!`)).body.data).toEqual({
+        slug: `bisis-shop-${u}`, available: true, is_current: false, reason: null, suggestion: null,
+      });
+      expect((await check(tokenB, b.vendor.id, b.vendor.slug)).body.data).toMatchObject({ available: true, is_current: true });
+      expect((await check(tokenB, b.vendor.id, 'ab')).body.data).toMatchObject({ available: false, reason: 'Use at least 3 letters or numbers.' });
+      expect((await check(tokenB, b.vendor.id, '2024')).body.data).toMatchObject({ available: false, reason: 'Include at least one letter.' });
+
+      // Another shop's link: refused, with a free one
+      const taken = (await check(tokenB, b.vendor.id, a.vendor.slug)).body.data;
+      expect(taken).toMatchObject({ slug: a.vendor.slug, available: false, reason: 'Another business uses this link.' });
+      expect(taken.suggestion).toMatch(new RegExp(`^${a.vendor.slug}-[0-9]+$`));
+      const clash = await as(tokenB)(http().patch(`/api/v1/vendors/${b.vendor.id}`)).send({ slug: a.vendor.slug });
+      expect(clash.status).toBe(409);
+      expect(clash.body.errors[0]).toMatchObject({ field: 'slug', suggestion: taken.suggestion });
+      const short = await as(tokenB)(http().patch(`/api/v1/vendors/${b.vendor.id}`)).send({ slug: '!!' });
+      expect(short.status).toBe(400);
+      expect((await m().VendorModel.findByPk(b.vendor.id)).slug).toBe(b.vendor.slug);
+
+      // A moves to a new link: its old one still leads to A, so B can't have it
+      const oldA = a.vendor.slug;
+      const moved = await as(tokenA)(http().patch(`/api/v1/vendors/${a.vendor.id}`)).send({ slug: `A New Home ${u}` });
+      expect(moved.status).toBe(200);
+      expect(moved.body.data.slug).toBe(`a-new-home-${u}`);
+      expect((await check(tokenB, b.vendor.id, oldA)).body.data).toMatchObject({ available: false });
+      expect((await http().get(`/api/vendors/slug/${oldA}`)).body.data.id).toBe(a.vendor.id);
+      // ...but A may go back to it
+      expect((await check(tokenA, a.vendor.id, oldA)).body.data).toMatchObject({ available: true, is_current: false });
+
+      // Only members may ask
+      expect((await check(tokenB, a.vendor.id, 'anything')).status).toBe(404);
+    });
+
     it('stores get clean slugs, keep old ones, and link into the shop', async () => {
       const shop = await makeProduct(t.sequelize);
       const token = await login(t.app, shop.owner.email);
