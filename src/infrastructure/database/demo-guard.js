@@ -14,7 +14,9 @@ function skipDemoSeed(name) {
   const env = process.env.NODE_ENV || '';
   const cliEnv = (() => {
     const i = process.argv.indexOf('--env');
-    return i >= 0 ? process.argv[i + 1] : process.env.SEQUELIZE_ENV || '';
+    if (i >= 0) return process.argv[i + 1];
+    const eq = process.argv.find((a) => a.startsWith('--env='));
+    return eq ? eq.slice('--env='.length) : process.env.SEQUELIZE_ENV || '';
   })();
   if (env === 'production' || cliEnv === 'production') {
     console.log(`[seed] ${name}: skipped, demo data is never seeded in production`);

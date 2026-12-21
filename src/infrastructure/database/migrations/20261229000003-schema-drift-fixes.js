@@ -83,6 +83,9 @@ async function pointForeignKey(q, table, column, refTable, onDelete) {
   try {
     await q.sequelize.query(`ALTER TABLE "${table}" VALIDATE CONSTRAINT "${name}"`);
   } catch (e) {
+    // Only rows that break the key are tolerated; anything else (a lock or
+    // statement timeout) must fail the migration, not pass silently.
+    if ((e.original && e.original.code) !== '23503' && (e.parent && e.parent.code) !== '23503') throw e;
     const [{ n }] = await q.sequelize.query(
       `SELECT COUNT(*)::int AS n FROM "${table}" t
        WHERE t."${column}" IS NOT NULL AND NOT EXISTS (SELECT 1 FROM "${refTable}" r WHERE r.id = t."${column}")`,
@@ -92,7 +95,7 @@ async function pointForeignKey(q, table, column, refTable, onDelete) {
   }
 }
 
-/** Drops every unique index/constraint on exactly these columns. */
+/** Drops every full (non-partial) unique index/constraint on exactly these columns. */
 async function dropUniqueOn(q, table, columns) {
   const rows = await q.sequelize.query(
     `SELECT ic.relname AS index_name, con.conname AS constraint_name
@@ -101,7 +104,7 @@ async function dropUniqueOn(q, table, columns) {
      JOIN pg_namespace n ON n.oid = t.relnamespace AND n.nspname = 'public'
      JOIN pg_class ic ON ic.oid = i.indexrelid
      LEFT JOIN pg_constraint con ON con.conindid = i.indexrelid
-     WHERE i.indisunique AND NOT i.indisprimary
+     WHERE i.indisunique AND NOT i.indisprimary AND i.indpred IS NULL
        AND (SELECT array_agg(a.attname::text ORDER BY a.attname)
             FROM pg_attribute a
             WHERE a.attrelid = t.oid AND a.attnum = ANY(i.indkey)) = :cols::text[]`,
@@ -159,24 +162,39 @@ module.exports = {
       END;
       $$ LANGUAGE plpgsql;
     `);
-    // Recompute existing rows (the trigger fires on this update).
-    await q.sequelize.query('UPDATE inventories SET stock_quantity = stock_quantity');
+    // The old 4-argument version would otherwise stay as a separate overload
+    // with the old rules (and make 4-argument calls ambiguous).
+    await q.sequelize.query(
+      'DROP FUNCTION IF EXISTS calculate_stock_status(integer, integer, integer, boolean)',
+    );
+    // Recompute only rows whose status is wrong (the trigger fires on this
+    // update): no blanket updated_at churn, product re-syncs or long locks.
+    await q.sequelize.query(`
+      UPDATE inventories SET stock_quantity = stock_quantity
+      WHERE stock_status::text IS DISTINCT FROM calculate_stock_status(
+        stock_quantity, reserved_quantity, low_stock_threshold, allow_backorders, track_quantity)`);
 
     await pointForeignKey(q, 'fulfillment_items', 'fulfillment_id', 'fulfillments', 'CASCADE');
     await pointForeignKey(q, 'fulfillment_items', 'order_item_id', 'order_items', 'CASCADE');
     await pointForeignKey(q, 'roles', 'created_by_vendor_id', 'vendors', 'SET NULL');
 
-    // SKU: per store (the index the models declare), not platform-wide.
-    await dropUniqueOn(q, 'product_variants', ['sku']);
+    // SKU: per store (the index the models declare), not platform-wide. The
+    // replacements are created before the global index goes, so the table is
+    // never without uniqueness. Variants without a store keep a platform-wide
+    // rule (NULL store ids never collide in the per-store index).
     await q.sequelize.query(
       'CREATE UNIQUE INDEX IF NOT EXISTS variants_store_sku_unique ON product_variants (store_id, sku)',
     );
+    await q.sequelize.query(
+      'CREATE UNIQUE INDEX IF NOT EXISTS variants_storeless_sku_unique ON product_variants (sku) WHERE store_id IS NULL',
+    );
+    await dropUniqueOn(q, 'product_variants', ['sku']);
 
-    // Section slug: per store, not platform-wide.
-    await dropUniqueOn(q, 'sections', ['slug']);
+    // Section slug: per store, not platform-wide (same order).
     await q.sequelize.query(
       'CREATE UNIQUE INDEX IF NOT EXISTS sections_store_slug_unique ON sections (store_id, slug)',
     );
+    await dropUniqueOn(q, 'sections', ['slug']);
   },
 
   async down(queryInterface) {

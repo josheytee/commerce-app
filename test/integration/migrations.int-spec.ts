@@ -173,6 +173,33 @@ describe('migrations build a working database', () => {
       expect((await post(a)).status).toBe(409);
     });
 
+    it('leaves one stock-status function (the old 4-argument rules are gone)', async () => {
+      const rows = await select("SELECT pronargs FROM pg_proc WHERE proname = 'calculate_stock_status'");
+      expect(rows.map((r) => r.pronargs)).toEqual([5]);
+    });
+
+    it('keeps SKUs unique for variants with no store', async () => {
+      // A fresh database forbids store-less variants; older ones may have
+      // them (store_id left nullable), and a partial index keeps those unique.
+      const [col] = await select(
+        "SELECT is_nullable FROM information_schema.columns WHERE table_name = 'product_variants' AND column_name = 'store_id'",
+      );
+      expect(col.is_nullable).toBe('NO');
+      const [idx] = await select("SELECT indexdef FROM pg_indexes WHERE indexname = 'variants_storeless_sku_unique'");
+      expect(idx.indexdef).toMatch(/UNIQUE INDEX .* \(sku\) WHERE \(store_id IS NULL\)/);
+    });
+
+    it('rerunning the drift migration leaves correct rows untouched', async () => {
+      const shop = await makeProduct(t.sequelize, { stock: 10 });
+      await t.sequelize.query("UPDATE inventories SET updated_at = '2026-01-01' WHERE id = :id", { replacements: { id: shop.inventory.id } }).catch(() => undefined);
+      const before = (await select('SELECT updated_at FROM inventories WHERE id = :id', { id: shop.inventory.id }))[0].updated_at;
+      const migration = require('src/infrastructure/database/migrations/20261229000003-schema-drift-fixes.js');
+      await migration.up(t.sequelize.getQueryInterface());
+      const after = (await select('SELECT updated_at FROM inventories WHERE id = :id', { id: shop.inventory.id }))[0].updated_at;
+      expect(new Date(after).getTime()).toBe(new Date(before).getTime());
+      expect((await select("SELECT COUNT(*)::int AS n FROM pg_indexes WHERE indexname = 'variants_storeless_sku_unique'"))[0].n).toBe(1);
+    });
+
     it('lets a role be created without a description', async () => {
       const role = await m().RoleModel.create({ id: 5000, name: 'no_description' });
       expect(role.id).toBe(5000);
