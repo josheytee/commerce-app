@@ -1,4 +1,5 @@
 'use strict';
+const { skipDemoSeed } = require('../demo-guard');
 
 const { faker } = require('@faker-js/faker');
 const bcrypt = require('bcryptjs');
@@ -352,6 +353,7 @@ const generateUserStoreRoles = (users, stores) => {
 
 module.exports = {
   async up(queryInterface, Sequelize) {
+    if (skipDemoSeed('users and customers')) return;
     // Generate users
     const users = generateUsers(150);
     await queryInterface.bulkInsert('users', users, {});

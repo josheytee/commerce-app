@@ -1,4 +1,5 @@
 'use strict';
+const { skipDemoSeed } = require('../demo-guard');
 
 const { faker } = require('@faker-js/faker');
 
@@ -350,6 +351,7 @@ const generateVendorMedia = (vendors) => {
 
 module.exports = {
   async up(queryInterface, Sequelize) {
+    if (skipDemoSeed('vendors')) return;
     // First, get existing users and categories if needed
     // Vendor owners: the user seeder's 'Vendor@123' block, test login first.
     const users = await queryInterface.sequelize.query(

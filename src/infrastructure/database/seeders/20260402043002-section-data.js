@@ -1,8 +1,10 @@
 // seeders/20240101000002-minimal-sections.js
 'use strict';
+const { skipDemoSeed } = require('../demo-guard');
 
 module.exports = {
   async up(queryInterface, Sequelize) {
+    if (skipDemoSeed('sections')) return;
     const sections = [
       // Main categories
       {

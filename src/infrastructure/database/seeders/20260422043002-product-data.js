@@ -1,4 +1,5 @@
 'use strict';
+const { skipDemoSeed } = require('../demo-guard');
 
 // Catalogue: products, variants, stock and images for every store, shaped
 // the way the API creates them (vendor ProductService.create):
@@ -65,6 +66,7 @@ const productName = (type) => {
 
 module.exports = {
   async up(queryInterface) {
+    if (skipDemoSeed('products')) return;
     const select = (sql) =>
       queryInterface.sequelize.query(sql, { type: queryInterface.sequelize.QueryTypes.SELECT });
 

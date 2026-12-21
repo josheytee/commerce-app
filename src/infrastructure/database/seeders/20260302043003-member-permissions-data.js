@@ -5,38 +5,7 @@
 // pass every check without grants; everyone else needs these rows.
 // Safe to rerun: grants that already exist are left alone.
 
-const ALL = [
-  'vendor:view',
-  'store:view', 'store:create', 'store:update', 'store:delete', 'section:create',
-  'product:view', 'product:create', 'product:update', 'product:delete',
-  'order:view', 'order:update', 'order:cancel',
-  'finance:view',
-  'view-roles', 'create-role',
-];
-const ORDERS = ['order:view', 'order:update'];
-
-const ROLE_PERMISSIONS = {
-  vendor_owner: ALL,
-  vendor_admin: ALL,
-  vendor_manager: ALL.filter((p) => !['store:delete', 'create-role'].includes(p)),
-  store_owner: ALL.filter((p) => !['store:create', 'store:delete', 'create-role'].includes(p)),
-  store_manager: [
-    'vendor:view', 'store:view', 'store:update', 'section:create',
-    'product:view', 'product:create', 'product:update',
-    ...ORDERS, 'order:cancel',
-  ],
-  store_staff: ['store:view', 'product:view', ...ORDERS],
-  inventory_manager: ['store:view', 'product:view', 'product:create', 'product:update'],
-  order_processor: ['store:view', 'product:view', ...ORDERS],
-  shipping_coordinator: ['store:view', ...ORDERS],
-  customer_support: ['order:view'],
-  dispute_resolver: ['order:view', 'order:cancel'],
-  finance_manager: ['vendor:view', 'order:view', 'finance:view'],
-  payout_specialist: ['finance:view'],
-  marketing_manager: ['store:view', 'product:view', 'product:update'],
-  seo_specialist: ['product:view', 'product:update'],
-  social_media_manager: ['product:view'],
-};
+const { ROLE_PERMISSIONS } = require('../system-roles');
 
 module.exports = {
   ROLE_PERMISSIONS,
