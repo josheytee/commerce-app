@@ -6,6 +6,25 @@ on:
   pull_request:
 
 jobs:
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: No credentials in the tree
+        run: node scripts/secret-scan.js
+      - name: No credentials in this PR's commits
+        if: github.event_name == 'pull_request'
+        run: node scripts/secret-scan.js --diff origin/${{ github.base_ref }}
+      - name: No credentials in the pushed commits
+        if: github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000'
+        run: node scripts/secret-scan.js --diff ${{ github.event.before }}
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
