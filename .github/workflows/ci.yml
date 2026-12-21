@@ -22,8 +22,17 @@ jobs:
         if: github.event_name == 'pull_request'
         run: node scripts/secret-scan.js --diff origin/${{ github.base_ref }}
       - name: No credentials in the pushed commits
-        if: github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000'
-        run: node scripts/secret-scan.js --diff ${{ github.event.before }}
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # New branch, or a force-push whose old head is gone (e.g. after a
+          # history rewrite): the tree scan above already covered it.
+          if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            node scripts/secret-scan.js --diff "$BEFORE"
+          else
+            echo "No previous commit to compare with; tree scan only."
+          fi
 
   test:
     runs-on: ubuntu-latest
