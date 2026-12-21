@@ -43,6 +43,8 @@ import {
   SearchOrdersQueryDto,
 } from '../dto';
 import { AuthenticatedRequest, requireCustomerId } from 'src/modules/auth';
+import { SensitiveRateLimit } from 'src/shared/rate-limit/rate-limit';
+import { CheckoutPaymentService, CheckoutPaymentStatus } from '../payments/checkout-payment.service';
 import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
 
 @ApiTags('Customer · Orders')
@@ -51,7 +53,10 @@ import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
 @UseGuards(TokenAuthGuard)
 @Controller('orders')
 export class CustomerOrderController {
-  constructor(private readonly orderService: OrderService) { }
+  constructor(
+    private readonly orderService: OrderService,
+    private readonly checkoutPayments: CheckoutPaymentService,
+  ) { }
 
   // ============================================================
   // CHECKOUT CREATION
@@ -282,6 +287,21 @@ export class CustomerOrderController {
       customerId,
       dto.reason,
     );
+  }
+
+  @Post(':id/check-payment')
+  @SensitiveRateLimit()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Ask Flutterwave now whether an unpaid order was paid, and confirm it if so',
+  })
+  async checkPayment(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseIntPipe) id: number,
+  ): Promise<CheckoutPaymentStatus> {
+    const order = await this.orderService.findOneByCustomerId(requireCustomerId(req), id);
+    if (!order) throw new NotFoundException(`Order ${id} not found`);
+    return this.checkoutPayments.checkNow(order.checkout_session_id);
   }
 
   @Post(':id/retry-payment')

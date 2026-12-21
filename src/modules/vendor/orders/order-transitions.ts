@@ -43,8 +43,21 @@ export const PAID_CANCELLABLE: readonly OrderStatusEnum[] = [
   S.READY_FOR_PICKUP,
 ];
 
+/**
+ * Digital orders: nothing is shipped, so a paid one is completed at once
+ * (its downloads are on the buyer's order page).
+ */
+export const DIGITAL_TRANSITIONS: Readonly<Record<string, readonly OrderStatusEnum[]>> = {
+  [S.PENDING_PAYMENT]: [S.CONFIRMED, S.PAYMENT_FAILED, S.CANCELLED],
+  [S.CONFIRMED]: [S.COMPLETED, S.CANCELLED],
+};
+
 const tableFor = (mode?: string | null) =>
-  mode === 'appointment' ? APPOINTMENT_TRANSITIONS : ORDER_TRANSITIONS;
+  mode === 'appointment'
+    ? APPOINTMENT_TRANSITIONS
+    : mode === 'digital'
+      ? DIGITAL_TRANSITIONS
+      : ORDER_TRANSITIONS;
 
 export function canTransition(from: OrderStatusEnum, to: OrderStatusEnum, mode?: string | null): boolean {
   return (tableFor(mode)[from] ?? []).includes(to);

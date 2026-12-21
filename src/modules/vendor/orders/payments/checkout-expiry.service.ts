@@ -23,6 +23,9 @@ const DEFAULT_INTERVAL_MS = 60_000;
  *    the next run.
  * 2. Release expired cart reservations that no order owns.
  *
+ * Before both, successful payments that failed to apply are tried again
+ * (CheckoutPaymentService.retryFailed), without waiting for expiry.
+ *
  * Safe to run on several instances: each checkout is closed under a row
  * lock, and payments are applied once (payment_events).
  */
@@ -61,6 +64,8 @@ export class CheckoutExpiryService
     if (this.running) return result;
     this.running = true;
     try {
+      // Payments that came through but failed to apply: don't wait for expiry
+      result.recovered += await this.payments.retryFailed();
       for (const session of await this.orders.findExpiredOpenCheckouts()) {
         try {
           if (await this.recoverPayment(session.checkout_reference, session.metadata?.payment_attempts ?? 0)) {
@@ -77,7 +82,7 @@ export class CheckoutExpiryService
       result.reservations = await this.reservations.expireStaleReservations();
       if (result.expired || result.recovered) {
         this.logger.log(
-          `Checkout sweep: ${result.expired} expired, ${result.recovered} paid (missed webhook)`,
+          `Checkout sweep: ${result.expired} expired, ${result.recovered} paid (missed webhook or retried)`,
         );
       }
     } catch (error) {

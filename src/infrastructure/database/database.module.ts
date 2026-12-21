@@ -62,6 +62,8 @@ import {
     ProductReportModel,
     SlugRedirectModel,
     LinkEventModel,
+    DigitalFileModel,
+    DigitalDownloadLinkModel,
     VendorDocumentModel,
 } from './models';
 
@@ -150,6 +152,8 @@ export function databaseOptions(config: ConfigService): SequelizeModuleOptions {
             ProductReportModel,
             SlugRedirectModel,
             LinkEventModel,
+            DigitalFileModel,
+            DigitalDownloadLinkModel,
             VendorDocumentModel,
         ],
     };

@@ -62,6 +62,15 @@ describe('order flow against Postgres', () => {
     const buyer = await makeCustomer(t.sequelize);
     const item = await makeProduct(t.sequelize, { price: 5000 });
     await item.product.update({ product_type: 'digital' });
+    await (t.sequelize.models as any).DigitalFileModel.create({
+      vendor_id: item.vendor.id,
+      product_id: item.product.id,
+      variant_id: item.variant.id,
+      storage_key: 'digital/test/file',
+      file_name: 'Guide.pdf',
+      mime_type: 'application/pdf',
+      size_bytes: 10,
+    });
     await cart.addToCart(buyer.customer.id, {
       product_id: item.product.id,
       product_variant_id: item.variant.id,
@@ -84,6 +93,8 @@ describe('order flow against Postgres', () => {
       where: { variant_id: item.variant.id },
     });
     expect(orderItem.fulfillment_type).toBe('digital');
+    // Nothing to ship: complete once paid
+    expect((await m.OrderModel.findByPk(orderItem.order_id)).status).toBe('completed');
     const delivery = await m.DigitalDeliveryModel.findOne({
       where: { order_item_id: orderItem.id },
     });

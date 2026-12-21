@@ -225,10 +225,14 @@ export class NotificationService implements OnApplicationBootstrap, OnApplicatio
       total: i.total_price,
     }));
     const app = process.env.APP_URL;
+    // Downloads are on the order page; a digital-only order has nothing else to wait for
+    const downloads = items.some((i) => i.fulfillment_type === 'digital');
     await this.toCustomer(order, 'order.confirmed', {
       items: lines,
       total: order.total_amount,
-      url: app ? `${app}/customer` : undefined,
+      downloads,
+      digital_only: order.fulfillment_mode === 'digital',
+      url: app ? (downloads ? `${app}/customer/orders/${order.id}` : `${app}/customer`) : undefined,
     }, t);
     const vendorApp = process.env.VENDOR_APP_URL;
     await this.toVendor(

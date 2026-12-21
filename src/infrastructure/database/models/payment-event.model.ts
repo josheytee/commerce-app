@@ -12,7 +12,17 @@ import {
  * (provider, provider_event_id). Used to process each provider event once and
  * to reconcile payments that could not be applied automatically.
  */
-@Table({ tableName: 'payment_events', underscored: true, timestamps: true })
+@Table({
+  tableName: 'payment_events',
+  underscored: true,
+  timestamps: true,
+  // As in the database (migration 20261217000001)
+  indexes: [
+    { name: 'payment_events_provider_event_unique', unique: true, fields: ['provider', 'provider_event_id'] },
+    { name: 'payment_events_tx_ref_idx', fields: ['tx_ref'] },
+    { name: 'payment_events_session_idx', fields: ['checkout_session_id'] },
+  ],
+})
 export class PaymentEventModel extends Model<PaymentEventModel> {
   @Column({ type: DataType.INTEGER, primaryKey: true, autoIncrement: true })
   id: number;
@@ -57,6 +67,16 @@ export class PaymentEventModel extends Model<PaymentEventModel> {
 
   @Column({ type: DataType.DATE })
   processed_at: Date | null;
+
+  /** Staff dealt with a payment problem (e.g. refunded it) and closed it. */
+  @Column({ type: DataType.DATE })
+  resolved_at: Date | null;
+
+  @Column({ type: DataType.INTEGER })
+  resolved_by: number | null;
+
+  @Column({ type: DataType.STRING(500) })
+  resolution_note: string | null;
 
   @CreatedAt
   @Column({ field: 'created_at' })

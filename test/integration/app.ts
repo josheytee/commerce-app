@@ -27,6 +27,7 @@ export class FakeMail {
 export class FakeFlutterwave {
   pages: Array<{ txRef: string; amount: number; currency: string }> = [];
   transactions = new Map<string, any>();
+  private nextId = 1000;
 
   async initializePayment(input: any): Promise<string> {
     this.pages.push({ txRef: input.txRef, amount: input.amount, currency: input.currency });
@@ -112,7 +113,7 @@ export class FakeFlutterwave {
   pay(status: 'successful' | 'failed', overrides: Partial<any> = {}) {
     const page = this.pages[this.pages.length - 1];
     const tx = {
-      id: 1000 + this.transactions.size,
+      id: this.nextId++,
       tx_ref: page.txRef,
       flw_ref: `FLW-${page.txRef}`,
       status,
