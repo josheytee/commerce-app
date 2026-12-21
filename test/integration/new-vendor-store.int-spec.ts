@@ -1,13 +1,11 @@
 /**
  * P0-3: a brand-new vendor sets up shop with the exact payloads Shop Admin
  * sends (StoreCreateDrawer, AddressCreate, SectionCreateDrawer), on a
- * database with no seeded vendors, stores or sections.
+ * migrated database with nothing seeded (roles come from the migrations).
  */
 import * as request from 'supertest';
 import { startTestApp, TestApp } from './app';
 import { makeProduct } from './fixtures';
-
-const roleData = require('src/infrastructure/database/seeders/20260302000002-role-data.js');
 
 describe('a new vendor creates and runs a store', () => {
   let t: TestApp;
@@ -17,7 +15,6 @@ describe('a new vendor creates and runs a store', () => {
   beforeAll(async () => {
     t = await startTestApp();
     http = () => request(t.app.getHttpServer()) as any;
-    await roleData.up(t.sequelize.getQueryInterface(), require('sequelize'));
   });
   afterAll(async () => t?.close());
 

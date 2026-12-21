@@ -17,6 +17,8 @@ import { ProductModel } from './product.model';
   underscored: true,
   paranoid: true,
   tableName: 'sections',
+  // A slug is unique within its store (migration 20261229000003).
+  indexes: [{ name: 'sections_store_slug_unique', unique: true, fields: ['store_id', 'slug'] }],
 })
 export class SectionModel extends Model<SectionModel> {
   @PrimaryKey

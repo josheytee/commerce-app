@@ -1,0 +1,167 @@
+# Known, reviewed differences between the schema the migrations build and the
+# one the models describe (migrations.int-spec.ts). The integration suite runs
+# on the migrated schema, so none of these breaks a tested path. Do not add to
+# this list to make CI pass: fix the drift with a migration (or the model).
+# Regenerate after a fix: UPDATE_SCHEMA_BASELINE=1 npm run test:integration -- migrations
+# Reviewed 2026-12-22. Remaining categories:
+# - "migrations NOT NULL but model allows null": timestamps and columns the
+#   code always sets; the stricter database is the safer side.
+# - foreign keys only in migrations: the database is stricter than the models.
+# - cart_items / inventory_reservations FKs only in models: production lacks
+#   them (follow-up, P1).
+# - user_vendor_roles/user_store_roles/carts uniques only in models: made by
+#   sync() for belongsToMany/unique columns; production has (user_id, vendor_id).
+# - type differences (enum vs varchar, text vs varchar): same values accepted.
+foreign key only in migrations: api_clients.created_by -> users.id
+foreign key only in migrations: delivery_batches.rider_id -> riders.id
+foreign key only in migrations: delivery_tracking.fulfillment_id -> fulfillments.id
+foreign key only in migrations: digital_files.product_id -> products.id
+foreign key only in migrations: digital_files.vendor_id -> vendors.id
+foreign key only in migrations: fulfillment_items.fulfillment_id -> fulfillments.id
+foreign key only in migrations: fulfillment_items.order_item_id -> order_items.id
+foreign key only in migrations: fulfillment_items.rider_id -> riders.id
+foreign key only in migrations: fulfillments.order_id -> orders.id
+foreign key only in migrations: fulfillments.rider_id -> riders.id
+foreign key only in migrations: fulfillments.store_id -> stores.id
+foreign key only in migrations: fulfillments.vendor_id -> vendors.id
+foreign key only in migrations: inventories.product_id -> products.id
+foreign key only in migrations: inventories.product_variant_id -> product_variants.id
+foreign key only in migrations: inventories.store_id -> stores.id
+foreign key only in migrations: inventories.warehouse_id -> warehouses.id
+foreign key only in migrations: media.uploaded_by -> users.id
+foreign key only in migrations: payment_events.checkout_session_id -> checkout_sessions.id
+foreign key only in migrations: product_promotions.product_id -> products.id
+foreign key only in migrations: product_promotions.promotion_id -> promotions.id
+foreign key only in migrations: product_reports.resolved_by -> users.id
+foreign key only in migrations: product_reports.user_id -> users.id
+foreign key only in migrations: products.removed_by -> users.id
+foreign key only in migrations: promotions.store_id -> stores.id
+foreign key only in migrations: ratings.user_id -> users.id
+foreign key only in migrations: riders.vendor_id -> vendors.id
+foreign key only in migrations: roles.created_by_vendor_id -> vendors.id
+foreign key only in migrations: store_closures.store_id -> stores.id
+foreign key only in migrations: store_customers.customer_id -> customers.id
+foreign key only in migrations: store_customers.store_id -> stores.id
+foreign key only in migrations: store_customers.vendor_id -> vendors.id
+foreign key only in migrations: store_hours.store_id -> stores.id
+foreign key only in migrations: tags.vendor_id -> vendors.id
+foreign key only in migrations: user_store_roles.store_id -> stores.id
+foreign key only in migrations: user_store_roles.user_id -> users.id
+foreign key only in migrations: vendor_documents.reviewed_by -> users.id
+foreign key only in migrations: vendor_documents.uploaded_by -> users.id
+foreign key only in migrations: vendor_ledger_entries.order_id -> orders.id
+foreign key only in migrations: vendor_ledger_entries.vendor_id -> vendors.id
+foreign key only in migrations: vendor_payout_accounts.vendor_id -> vendors.id
+foreign key only in migrations: warehouses.city_id -> cities.id
+foreign key only in migrations: warehouses.store_id -> stores.id
+foreign key only in migrations: wishlist_items.customer_id -> customers.id
+foreign key only in models: cart_items.cart_id -> carts.id
+foreign key only in models: cart_items.inventory_reservation_id -> inventory_reservations.id
+foreign key only in models: cart_items.product_id -> products.id
+foreign key only in models: cart_items.service_booking_id -> service_bookings.id
+foreign key only in models: cart_items.store_id -> stores.id
+foreign key only in models: cart_items.variant_id -> product_variants.id
+foreign key only in models: inventory_reservations.inventory_id -> inventories.id
+migrations NOT NULL but model allows null: api_clients.created_at
+migrations NOT NULL but model allows null: api_clients.updated_at
+migrations NOT NULL but model allows null: cart_items.created_at
+migrations NOT NULL but model allows null: cart_items.product_id
+migrations NOT NULL but model allows null: cart_items.updated_at
+migrations NOT NULL but model allows null: carts.created_at
+migrations NOT NULL but model allows null: carts.customer_id
+migrations NOT NULL but model allows null: carts.updated_at
+migrations NOT NULL but model allows null: checkout_sessions.created_at
+migrations NOT NULL but model allows null: checkout_sessions.updated_at
+migrations NOT NULL but model allows null: digital_deliveries.created_at
+migrations NOT NULL but model allows null: digital_deliveries.download_count
+migrations NOT NULL but model allows null: digital_deliveries.status
+migrations NOT NULL but model allows null: digital_deliveries.updated_at
+migrations NOT NULL but model allows null: digital_download_links.created_at
+migrations NOT NULL but model allows null: digital_files.created_at
+migrations NOT NULL but model allows null: digital_files.updated_at
+migrations NOT NULL but model allows null: discounts.created_at
+migrations NOT NULL but model allows null: discounts.updated_at
+migrations NOT NULL but model allows null: inventory_reservations.created_at
+migrations NOT NULL but model allows null: inventory_reservations.expires_at
+migrations NOT NULL but model allows null: inventory_reservations.status
+migrations NOT NULL but model allows null: inventory_reservations.updated_at
+migrations NOT NULL but model allows null: link_events.created_at
+migrations NOT NULL but model allows null: media.created_at
+migrations NOT NULL but model allows null: media.updated_at
+migrations NOT NULL but model allows null: order_items.created_at
+migrations NOT NULL but model allows null: order_items.updated_at
+migrations NOT NULL but model allows null: order_status_history.created_at
+migrations NOT NULL but model allows null: orders.created_at
+migrations NOT NULL but model allows null: orders.updated_at
+migrations NOT NULL but model allows null: payment_events.created_at
+migrations NOT NULL but model allows null: payment_events.updated_at
+migrations NOT NULL but model allows null: product_reports.created_at
+migrations NOT NULL but model allows null: product_reports.updated_at
+migrations NOT NULL but model allows null: product_variants.created_at
+migrations NOT NULL but model allows null: product_variants.status
+migrations NOT NULL but model allows null: product_variants.updated_at
+migrations NOT NULL but model allows null: products.max_variant_price
+migrations NOT NULL but model allows null: products.min_variant_price
+migrations NOT NULL but model allows null: products.product_type
+migrations NOT NULL but model allows null: products.status
+migrations NOT NULL but model allows null: ratings.created_at
+migrations NOT NULL but model allows null: ratings.updated_at
+migrations NOT NULL but model allows null: refunds.created_at
+migrations NOT NULL but model allows null: refunds.status
+migrations NOT NULL but model allows null: refunds.updated_at
+migrations NOT NULL but model allows null: reviews.created_at
+migrations NOT NULL but model allows null: reviews.updated_at
+migrations NOT NULL but model allows null: search_documents.is_active
+migrations NOT NULL but model allows null: search_documents.title
+migrations NOT NULL but model allows null: sections.is_active
+migrations NOT NULL but model allows null: sections.name
+migrations NOT NULL but model allows null: sections.slug
+migrations NOT NULL but model allows null: sections.sort_order
+migrations NOT NULL but model allows null: sections.store_id
+migrations NOT NULL but model allows null: service_bookings.created_at
+migrations NOT NULL but model allows null: service_bookings.status
+migrations NOT NULL but model allows null: service_bookings.updated_at
+migrations NOT NULL but model allows null: shipment_events.created_at
+migrations NOT NULL but model allows null: shipments.created_at
+migrations NOT NULL but model allows null: shipments.status
+migrations NOT NULL but model allows null: shipments.updated_at
+migrations NOT NULL but model allows null: slug_redirects.created_at
+migrations NOT NULL but model allows null: stores.name
+migrations NOT NULL but model allows null: stores.slug
+migrations NOT NULL but model allows null: tags.created_at
+migrations NOT NULL but model allows null: tags.updated_at
+migrations NOT NULL but model allows null: user_vendor_role_permissions.permission_id
+migrations NOT NULL but model allows null: user_vendor_role_permissions.user_vendor_role_id
+migrations NOT NULL but model allows null: user_vendor_roles.role_id
+migrations NOT NULL but model allows null: user_vendor_roles.user_id
+migrations NOT NULL but model allows null: user_vendor_roles.vendor_id
+migrations NOT NULL but model allows null: vendor_documents.created_at
+migrations NOT NULL but model allows null: vendor_documents.updated_at
+migrations NOT NULL but model allows null: vendor_ledger_entries.created_at
+migrations NOT NULL but model allows null: vendors.created_at
+migrations NOT NULL but model allows null: vendors.updated_at
+migrations NOT NULL but model allows null: vendors.user_id
+type differs: cart_items.item_type models=enum null migrations=varchar null
+type differs: carts.status models=enum null migrations=varchar not null
+type differs: permissions.description models=text null migrations=varchar null
+type differs: roles.description models=text null migrations=varchar null
+type differs: sections.description models=varchar null migrations=text null
+type differs: sections.meta_description models=varchar null migrations=text null
+type differs: vendors.business_type models=varchar null migrations=enum null
+type differs: vendors.document_type models=varchar null migrations=enum null
+unique only in migrations: countries(code)
+unique only in migrations: countries(name)
+unique only in migrations: fulfillment_items(tracking_number)
+unique only in migrations: fulfillments(tracking_number)
+unique only in migrations: product_reports(product_id,user_id) WHERE ((status)::text = 'open'::text)
+unique only in migrations: products(slug,store_id,vendor_id)
+unique only in migrations: user_vendor_roles(user_id,vendor_id)
+unique only in migrations: users(phone_number)
+unique only in migrations: vendor_payouts(vendor_id) WHERE ((status)::text = ANY ((ARRAY['requested'::character varying, 'processing'::character varying])::text[]))
+unique only in migrations: vendors(slug)
+unique only in models: carts(session_token)
+unique only in models: user_store_roles(role_id,store_id)
+unique only in models: user_store_roles(user_id)
+unique only in models: user_vendor_roles(role_id,vendor_id)
+unique only in models: user_vendor_roles(user_id)
+unique only in models: vendor_payouts(vendor_id) WHERE ((status)::text = ANY (ARRAY[('requested'::character varying)::text, ('processing'::character varying)::text]))
