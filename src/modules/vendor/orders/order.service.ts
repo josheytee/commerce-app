@@ -2216,8 +2216,14 @@ export class OrderService {
     item: OrderItemModel,
     t: Transaction,
   ): Promise<void> {
+    // variant_id is required: without it, confirming the payment failed and
+    // the whole payment was rolled back
     await this.digitalDeliveryRepo.createWithTransaction(
-      { order_item_id: item.id, status: 'pending' } as any,
+      {
+        order_item_id: item.id,
+        variant_id: item.variant_id,
+        status: 'pending',
+      } as any,
       t,
     );
   }

@@ -58,6 +58,38 @@ describe('order flow against Postgres', () => {
     expect(await stock(item.inventory.id)).toEqual({ stock: 3, reserved: 0 });
   });
 
+  it('confirms payment for a digital product and records its delivery', async () => {
+    const buyer = await makeCustomer(t.sequelize);
+    const item = await makeProduct(t.sequelize, { price: 5000 });
+    await item.product.update({ product_type: 'digital' });
+    await cart.addToCart(buyer.customer.id, {
+      product_id: item.product.id,
+      product_variant_id: item.variant.id,
+      store_id: item.store.id,
+      quantity: 1,
+    } as any);
+    await orders.createCheckoutFromCart(
+      buyer.customer.id,
+      buyer.address.id,
+      randomUUID(),
+    );
+
+    const status = await payments.handleWebhook(
+      t.flutterwave.pay('successful').id,
+    );
+    expect(status.outcome).toBe(PaymentOutcome.CONFIRMED);
+
+    const m = t.sequelize.models as any;
+    const orderItem = await m.OrderItemModel.findOne({
+      where: { variant_id: item.variant.id },
+    });
+    expect(orderItem.fulfillment_type).toBe('digital');
+    const delivery = await m.DigitalDeliveryModel.findOne({
+      where: { order_item_id: orderItem.id },
+    });
+    expect(delivery).toMatchObject({ variant_id: item.variant.id });
+  });
+
   it('does not confirm an underpayment', async () => {
     const { item } = await checkout(1, { stock: 5 });
     const tx = t.flutterwave.pay('successful', { amount: 1 });
