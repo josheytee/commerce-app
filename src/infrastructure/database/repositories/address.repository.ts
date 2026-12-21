@@ -283,18 +283,20 @@ export class AddressRepository extends BaseRepository<AddressModel> {
             );
         }
 
-        // Validate zip code format if provided
+        // Postal code if provided: letters, digits, spaces and dashes
+        // (Nigerian codes are 6 digits, e.g. 101245).
         if (addressData.postal_code) {
-            const zipCodeRegex = /^[0-9]{5}(-[0-9]{4})?$/; // US zip code format
-            if (!zipCodeRegex.test(addressData.postal_code.toString())) {
-                throw new BadRequestException('Invalid zip code format');
+            const postalCodeRegex = /^[A-Za-z0-9][A-Za-z0-9 -]{2,9}$/;
+            if (!postalCodeRegex.test(addressData.postal_code.toString().trim())) {
+                throw new BadRequestException('Invalid postal code format');
             }
         }
 
-        // Validate phone number if provided
+        // Phone if provided: international (+234...) or local (080...) digits;
+        // spaces and dashes are ignored.
         if (addressData.contact_phone) {
-            const phoneRegex = /^\+?[1-9]\d{1,14}$/; // E.164 format
-            if (!phoneRegex.test(addressData.contact_phone.toString())) {
+            const phone = addressData.contact_phone.toString().replace(/[\s-]/g, '');
+            if (!/^\+?[0-9]{7,15}$/.test(phone)) {
                 throw new BadRequestException('Invalid phone number format');
             }
         }
