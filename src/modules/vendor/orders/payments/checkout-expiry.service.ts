@@ -8,7 +8,7 @@ import {
 import { FlutterwavePaymentProvider } from 'src/infrastructure/payment/providers/flutterwave.provider';
 import { InventoryReservationService } from 'src/modules/vendor/inventory/inventory-reservation.service';
 import { OrderService } from '../order.service';
-import { CheckoutPaymentService, PaymentOutcome } from './checkout-payment.service';
+import { CheckoutPaymentService, PAID_OUTCOMES } from './checkout-payment.service';
 import { toTxRef } from './tx-ref';
 
 const DEFAULT_INTERVAL_MS = 60_000;
@@ -105,7 +105,7 @@ export class CheckoutExpiryService
       const tx = await this.flutterwave.findTransactionByReference(toTxRef(reference, attempt));
       if (tx?.status === 'successful') {
         const { outcome } = await this.payments.apply(tx, 'sweep');
-        if (outcome === PaymentOutcome.CONFIRMED || outcome === PaymentOutcome.ALREADY_PAID) {
+        if (PAID_OUTCOMES.has(outcome)) {
           return true;
         }
       }

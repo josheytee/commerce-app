@@ -453,8 +453,8 @@ export class OrderService {
     paymentReference: string,
     provider: PaymentProviderEnum,
     providerPayload?: Record<string, unknown>,
-  ): Promise<void> {
-    await this.sequelize.transaction(
+  ): Promise<{ confirmed: boolean; payment_reference: string | null }> {
+    const result = await this.sequelize.transaction(
       { isolationLevel: Transaction.ISOLATION_LEVELS.REPEATABLE_READ },
       async (t) => {
         const session = await this.checkoutSessionRepo.findById(
@@ -484,8 +484,10 @@ export class OrderService {
         if (!session) throw new NotFoundException('Checkout session not found');
 
         if (session.payment_status === PaymentStatusEnum.PAID) {
+          // Paid meanwhile (e.g. a concurrent payment won the lock). The
+          // caller compares references: another transaction is a duplicate.
           this.logger.warn(`Session ${checkoutSessionId} already paid`);
-          return;
+          return { confirmed: false, payment_reference: session.payment_reference ?? null };
         }
         if (
           session.payment_status === PaymentStatusEnum.FAILED ||
@@ -566,10 +568,12 @@ export class OrderService {
             await this.completeDigitalOrder(order, t);
           }
         }
+        return { confirmed: true, payment_reference: paymentReference };
       },
     );
 
-    this.logger.log(`Checkout ${checkoutSessionId} confirmed`);
+    if (result.confirmed) this.logger.log(`Checkout ${checkoutSessionId} confirmed`);
+    return result;
   }
 
   async handlePaymentFailure(
