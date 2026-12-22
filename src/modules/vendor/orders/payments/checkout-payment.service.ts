@@ -24,6 +24,14 @@ export enum PaymentOutcome {
   /** Paid after the checkout had failed/expired/cancelled. Needs refund or review. */
   PAID_AFTER_CLOSE = 'paid_after_close',
   UNKNOWN_REFERENCE = 'unknown_reference',
+  /**
+   * A second successful transaction for a checkout another transaction
+   * already paid. Not applied (no order or ledger change); needs a refund
+   * or review.
+   */
+  DUPLICATE_PAYMENT = 'duplicate_payment',
+  /** Paid more than the checkout total: the checkout is confirmed, the excess needs review. */
+  OVERPAID = 'overpaid',
 }
 
 /** Outcomes that need a person to look at them. */
@@ -31,6 +39,15 @@ export const NEEDS_REVIEW = new Set<string>([
   PaymentOutcome.AMOUNT_MISMATCH,
   PaymentOutcome.PAID_AFTER_CLOSE,
   PaymentOutcome.UNKNOWN_REFERENCE,
+  PaymentOutcome.DUPLICATE_PAYMENT,
+  PaymentOutcome.OVERPAID,
+]);
+
+/** Outcomes after which the checkout is paid by this transaction (or already was). */
+export const PAID_OUTCOMES = new Set<string>([
+  PaymentOutcome.CONFIRMED,
+  PaymentOutcome.ALREADY_PAID,
+  PaymentOutcome.OVERPAID,
 ]);
 
 export interface CheckoutPaymentStatus {
@@ -140,7 +157,7 @@ export class CheckoutPaymentService {
       try {
         const tx = await this.flutterwave.getTransaction(event.transaction_id!);
         const { outcome } = await this.apply(tx, event.source as PaymentSource);
-        if (outcome === PaymentOutcome.CONFIRMED || outcome === PaymentOutcome.ALREADY_PAID) paid++;
+        if (PAID_OUTCOMES.has(outcome)) paid++;
       } catch (err) {
         this.logger.warn(`Payment event ${event.id} still not applied: ${(err as Error).message}`);
       }
@@ -162,7 +179,7 @@ export class CheckoutPaymentService {
     }
 
     try {
-      const { outcome, sessionId } = await this.decide(tx);
+      const { outcome, sessionId } = await this.decideRetryingConflicts(tx);
       await event.update({
         outcome,
         checkout_session_id: sessionId,
@@ -182,6 +199,20 @@ export class CheckoutPaymentService {
     }
   }
 
+  /**
+   * Two payments for one checkout at the same moment: the one that loses the
+   * checkout's row lock gets a serialization failure (repeatable read).
+   * Decide again, once: it then sees the checkout paid by the other.
+   */
+  private async decideRetryingConflicts(tx: FlutterwaveTransaction) {
+    try {
+      return await this.decide(tx);
+    } catch (err) {
+      if ((err as any)?.parent?.code !== '40001' && (err as any)?.original?.code !== '40001') throw err;
+      return this.decide(tx);
+    }
+  }
+
   private async decide(
     tx: FlutterwaveTransaction,
   ): Promise<{ outcome: PaymentOutcome; sessionId: number | null }> {
@@ -191,8 +222,15 @@ export class CheckoutPaymentService {
     if (!session) return { outcome: PaymentOutcome.UNKNOWN_REFERENCE, sessionId: null };
 
     if (tx.status === 'successful') {
-      if (session.payment_status === PaymentStatusEnum.PAID) {
+      const txId = String(tx.id);
+      // The transaction that paid this checkout, seen again: nothing to do,
+      // even if the checkout has since been (partly) refunded.
+      if (session.payment_reference && session.payment_reference === txId) {
         return { outcome: PaymentOutcome.ALREADY_PAID, sessionId: session.id };
+      }
+      // Another transaction already paid it: this is a second charge.
+      if (session.payment_status === PaymentStatusEnum.PAID) {
+        return { outcome: PaymentOutcome.DUPLICATE_PAYMENT, sessionId: session.id };
       }
       if (!coversCheckout(tx, session)) {
         return { outcome: PaymentOutcome.AMOUNT_MISMATCH, sessionId: session.id };
@@ -200,13 +238,23 @@ export class CheckoutPaymentService {
       if (!isOpen(session.payment_status)) {
         return { outcome: PaymentOutcome.PAID_AFTER_CLOSE, sessionId: session.id };
       }
-      await this.orderService.confirmCheckoutPayment(
+      const result = await this.orderService.confirmCheckoutPayment(
         session.id,
-        String(tx.id),
+        txId,
         PROVIDER,
         summarize(tx),
       );
-      return { outcome: PaymentOutcome.CONFIRMED, sessionId: session.id };
+      if (!result.confirmed) {
+        // Lost a race with another payment for the same checkout.
+        return {
+          outcome: result.payment_reference === txId ? PaymentOutcome.ALREADY_PAID : PaymentOutcome.DUPLICATE_PAYMENT,
+          sessionId: session.id,
+        };
+      }
+      return {
+        outcome: overpays(tx, session) ? PaymentOutcome.OVERPAID : PaymentOutcome.CONFIRMED,
+        sessionId: session.id,
+      };
     }
 
     if (tx.status === 'failed') {
@@ -295,6 +343,14 @@ export function coversCheckout(
     tx.currency?.toUpperCase() === String(session.currency).toUpperCase() &&
     paid >= due
   );
+}
+
+/** Paid more than the checkout total (the excess is kept on the payment event). */
+export function overpays(
+  tx: Pick<FlutterwaveTransaction, 'amount'>,
+  session: Pick<CheckoutSessionModel, 'total_amount'>,
+): boolean {
+  return Math.round(Number(tx.amount) * 100) > Math.round(Number(session.total_amount) * 100);
 }
 
 function summarize(tx: FlutterwaveTransaction): Record<string, unknown> {

@@ -4,6 +4,7 @@ import { CheckoutExpiryService } from './checkout-expiry.service';
 import { PaymentOutcome } from './checkout-payment.service';
 import { OrderService } from '../order.service';
 import { OrderStatusEnum, PaymentStatusEnum } from 'src/shared';
+import { jobReports, resetJobsForTests, runJob, scheduleJob } from 'src/shared/background-jobs';
 
 const REF = 'MKT-20261217-ABCDEFGH';
 
@@ -20,6 +21,24 @@ function setup(sessions: any[]) {
 }
 
 describe('CheckoutExpiryService.sweep', () => {
+  it('a failing sweep fails its job run, so the heartbeat (and /health) sees it', async () => {
+    const s = setup([]);
+    s.payments.retryFailed.mockRejectedValue(new Error('db down'));
+    await expect(s.sweep.sweep()).rejects.toThrow('db down');
+
+    resetJobsForTests();
+    clearInterval(scheduleJob('checkout-expiry', 60_000, () => s.sweep.sweep()));
+    await runJob('checkout-expiry', () => s.sweep.sweep());
+    expect(jobReports()[0]).toMatchObject({ failures_in_a_row: 1, last_error: 'db down', last_succeeded_at: null });
+    expect(jobReports(Date.now() + 4 * 60_000)[0].stale).toBe(true);
+
+    // and the next run is not skipped as "still running"
+    s.payments.retryFailed.mockResolvedValue(0);
+    await runJob('checkout-expiry', () => s.sweep.sweep());
+    expect(jobReports()[0].failures_in_a_row).toBe(0);
+    resetJobsForTests();
+  });
+
   it('expires an unpaid checkout after checking every attempt', async () => {
     const s = setup([{ id: 9, checkout_reference: REF, metadata: { payment_attempts: 2 } }]);
     const res = await s.sweep.sweep();

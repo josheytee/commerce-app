@@ -38,20 +38,29 @@ export async function vendorCanSell(
 }
 
 /**
- * Products where condition: the product's store is not suspended by the
- * platform. ('inactive' is the vendor's own setting and is not enforced.)
+ * A store sells only while its status is 'active'. 'inactive' is the
+ * vendor's own "Closed for now" switch; 'suspended' is set by the platform.
+ * Either way its products are hidden and can't be bought or booked.
+ */
+export const SELLING_STORE_STATUS = 'active';
+
+/**
+ * Products where condition: the product's store is open (active and not
+ * deleted).
  */
 export function sellingStoreIds(only?: number): Record<symbol, unknown> {
-  const notSuspended = {
-    [Op.notIn]: literal(`(SELECT "id" FROM "stores" WHERE "status" = 'suspended')`),
+  const open = {
+    [Op.in]: literal(
+      `(SELECT "id" FROM "stores" WHERE "status" = '${SELLING_STORE_STATUS}' AND "deleted_at" IS NULL)`,
+    ),
   };
-  return only === undefined ? notSuspended : { ...notSuspended, [Op.eq]: only };
+  return only === undefined ? open : { ...open, [Op.eq]: only };
 }
 
 /** The product-level part of "can be sold": not taken down by staff. */
 export const NOT_REMOVED = { removed_at: null } as const;
 
-/** False when the platform suspended this store. */
+/** False unless the store is open (active): not closed by the vendor or suspended. */
 export async function storeCanSell(
   storeId: number | null | undefined,
   transaction?: Transaction,
@@ -61,12 +70,12 @@ export async function storeCanSell(
     `SELECT "status" FROM "stores" WHERE "id" = :id AND "deleted_at" IS NULL`,
     { replacements: { id: storeId }, type: 'SELECT', transaction } as any,
   )) as unknown as Array<{ status: string }>;
-  return !!rows[0] && rows[0].status !== 'suspended';
+  return !!rows[0] && rows[0].status === SELLING_STORE_STATUS;
 }
 
 /**
  * Everything the platform decides about whether a product can be bought:
- * its vendor sells, its store isn't suspended and staff haven't taken it
+ * its vendor sells, its store is open and staff haven't taken it
  * down. (Published/active is the vendor's own choice, checked by callers.)
  */
 export async function productCanSell(

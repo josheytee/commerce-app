@@ -10,6 +10,8 @@ import {
   IsEmail,
   IsOptional,
   IsNumber,
+  IsInt,
+  IsPositive,
   IsEnum,
   IsArray,
   IsBoolean,
@@ -202,13 +204,15 @@ export class CreateVendorDto {
   @ApiHideProperty()
   user_id: number;
 
-  @ApiPropertyOptional({
+  // Required: vendors.category_id is NOT NULL once categories are seeded
+  // (a business without one failed with a 500). Must be a listed category.
+  @ApiProperty({
     example: 2,
-    description: 'CategoryModel ID',
+    description: 'Category ID (one of the listed categories)',
   })
-  @IsNumber()
-  @IsOptional()
-  category_id?: number;
+  @IsInt()
+  @IsPositive()
+  category_id: number;
 }
 
 /**

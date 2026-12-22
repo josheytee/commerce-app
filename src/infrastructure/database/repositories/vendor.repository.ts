@@ -2,7 +2,7 @@ import { resolveOldSlug, vendorPublicPath } from 'src/modules/public-links/publi
 // repositories/vendor.repository.ts
 import { Injectable } from '@nestjs/common';
 import { categoryAndChildrenSql } from '../category-scope';
-import { SELLING_VENDOR_STATUS } from '../selling-vendor';
+import { SELLING_STORE_STATUS, SELLING_VENDOR_STATUS } from '../selling-vendor';
 import { clientVendorScope } from 'src/shared/logging/request-context';
 import { InjectModel } from '@nestjs/sequelize';
 import { BaseRepository } from 'src/infrastructure/database/repositories/base.repository';
@@ -212,6 +212,8 @@ export class VendorRepository extends BaseRepository<VendorModel> {
                 model: StoreModel,
                 as: 'stores',
                 required: false,
+                // Open stores only: not closed by the vendor or suspended
+                where: { status: SELLING_STORE_STATUS },
                 attributes: ['id', 'name', 'slug', 'status', 'is_verified'],
             },
             {
@@ -404,8 +406,8 @@ export class VendorRepository extends BaseRepository<VendorModel> {
                     model: StoreModel,
                     as: 'stores',
                     required: false,
-                    // Stores the platform suspended are not shown
-                    where: { status: { [Op.ne]: 'suspended' } },
+                    // Open stores only: not closed by the vendor or suspended
+                    where: { status: SELLING_STORE_STATUS },
                     attributes: ['id', 'name', 'slug', 'description', 'status', 'is_verified'],
                     include: [
                         // Where the store is: its city and state, never the street address

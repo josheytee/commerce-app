@@ -9,7 +9,7 @@ import { readdirSync } from 'fs';
 import { join } from 'path';
 import * as request from 'supertest';
 import { startTestApp, TestApp } from './app';
-import { login, makeProduct } from './fixtures';
+import { login, makeCategory, makeProduct } from './fixtures';
 
 const MIGRATIONS = join(__dirname, '../../src/infrastructure/database/migrations');
 const catalogue = require('src/infrastructure/database/system-roles.js');
@@ -49,7 +49,7 @@ describe('migrations build a working database', () => {
       const res = await http()
         .post('/api/v1/vendors')
         .set('Authorization', `Bearer ${reg.body.data.access_token}`)
-        .send({ business_name: 'Fresh Goods', slug: 'fresh-goods', business_phone: '+2348030000000' });
+        .send({ business_name: 'Fresh Goods', slug: 'fresh-goods', business_phone: '+2348030000000', category_id: (await makeCategory(t.sequelize)).id });
       expect(res.status).toBe(201);
       const [membership] = await select(
         'SELECT r.name FROM user_vendor_roles uvr JOIN roles r ON r.id = uvr.role_id WHERE uvr.vendor_id = :v',

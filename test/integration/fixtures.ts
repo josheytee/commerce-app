@@ -60,7 +60,8 @@ export async function makeProduct(
     status: 'active',
   }, { validate: false });
   const store = await m.StoreModel.create(
-    { vendor_id: vendor.id, name: `Store ${u}`, slug: `store-${u}` },
+    // Open for business (the model's default is 'inactive', which doesn't sell)
+    { vendor_id: vendor.id, name: `Store ${u}`, slug: `store-${u}`, status: 'active' },
     { validate: false },
   );
   const product = await m.ProductModel.create({
@@ -185,4 +186,10 @@ export async function makeService(
 /** A local (Lagos) date `days` from today, YYYY-MM-DD. */
 export function lagosDate(days: number): string {
   return new Date(Date.now() + 3600_000 + days * 86_400_000).toISOString().slice(0, 10);
+}
+
+/** A shown (active) category a business can pick at onboarding. */
+export async function makeCategory(sequelize: Sequelize) {
+  const u = uniq();
+  return (sequelize.models as any).CategoryModel.create({ name: `Category ${u}`, slug: `category-${u}` });
 }

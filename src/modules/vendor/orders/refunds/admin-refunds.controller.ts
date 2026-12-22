@@ -21,9 +21,9 @@ export class CreateRefundDto {
 }
 
 export class RefundQueryDto extends PageQueryDto {
-  @ApiPropertyOptional({ enum: ['pending', 'processing', 'completed', 'failed'] })
+  @ApiPropertyOptional({ enum: ['pending', 'processing', 'completed', 'failed', 'cancelled'] })
   @IsOptional()
-  @IsIn(['pending', 'processing', 'completed', 'failed'])
+  @IsIn(['pending', 'processing', 'completed', 'failed', 'cancelled'])
   status?: RefundStatus;
 }
 
@@ -33,6 +33,14 @@ export class ResolveRefundDto {
   outcome: 'completed' | 'failed';
 
   @ApiProperty({ example: 'Confirmed on the Flutterwave dashboard' })
+  @IsString()
+  @MinLength(3)
+  @MaxLength(500)
+  note: string;
+}
+
+export class CancelRefundDto {
+  @ApiProperty({ example: 'Duplicate of the cancellation refund' })
   @IsString()
   @MinLength(3)
   @MaxLength(500)
@@ -78,6 +86,16 @@ export class AdminRefundsController {
   @ApiOperation({ summary: 'Re-check a processing refund with Flutterwave' })
   refresh(@Param('id', ParseIntPipe) id: number, @Req() req: any) {
     return this.refunds.refresh(id, req.user.id);
+  }
+
+  @Post('refunds/:id/cancel')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Void a pending or failed refund that moved no money (audited; note required)',
+    description: '409 for a processing or completed refund.',
+  })
+  cancel(@Param('id', ParseIntPipe) id: number, @Body() dto: CancelRefundDto, @Req() req: any) {
+    return this.refunds.cancel(id, dto.note, req.user.id);
   }
 
   @Post('refunds/:id/resolve')

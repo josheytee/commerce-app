@@ -177,7 +177,8 @@ export class AddressService {
       );
     }
 
-    // Don't allow changing addressable_type or addressable_id
+    // Don't allow changing the primary key, addressable_type or addressable_id
+    delete updateAddressDto.id;
     delete updateAddressDto.addressable_type;
     delete updateAddressDto.addressable_id;
 

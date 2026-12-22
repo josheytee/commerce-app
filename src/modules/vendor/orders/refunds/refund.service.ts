@@ -16,10 +16,10 @@ import {
 } from 'src/infrastructure/payment/providers/flutterwave.provider';
 import { OrderStatusEnum } from 'src/shared';
 import { pageMeta } from 'src/modules/money/ledger.service';
-import { OrderService } from '../order.service';
+import { lockVendorForRefund, OrderService } from '../order.service';
 import { NotificationService } from 'src/modules/notifications/notification.service';
 
-export type RefundStatus = 'pending' | 'processing' | 'completed' | 'failed';
+export type RefundStatus = 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled';
 const IN_FLIGHT: RefundStatus[] = ['pending', 'processing'];
 
 /** Paid and still with the store: a full refund here should be a cancellation. */
@@ -27,12 +27,20 @@ const UNSHIPPED = [OrderStatusEnum.CONFIRMED, OrderStatusEnum.PROCESSING, OrderS
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
+/** The order (and its checkout's payment) staff see with each refund (contract C3). */
+const ORDER_VIEW = {
+  model: OrderModel,
+  attributes: ['id', 'order_reference', 'vendor_id', 'status', 'total_amount', 'amount_paid', 'amount_refunded', 'checkout_session_id'],
+  include: [{ model: CheckoutSessionModel, attributes: ['id', 'payment_reference', 'payment_provider'] }],
+};
+
 /**
  * Refunds go back to the card or account that paid, through Flutterwave.
  * A refund is pending until an admin sends it (cancelled orders create
  * pending refunds), processing while Flutterwave handles it, then
  * completed or failed. Only completed refunds change the order's
  * amount_refunded and the vendor's ledger. A failed refund can be sent again.
+ * Staff can cancel (void) a pending or failed one, which moved no money.
  */
 @Injectable()
 export class RefundService {
@@ -71,6 +79,7 @@ export class RefundService {
         );
       }
 
+      await lockVendorForRefund(order.vendor_id, t);
       const r = await RefundModel.create(
         {
           order_id: orderId,
@@ -100,18 +109,30 @@ export class RefundService {
       }
       const order = await OrderModel.findByPk(r.order_id, { transaction: t, lock: t.LOCK.UPDATE });
       if (!order) throw new NotFoundException('Order not found');
-      if (r.status === 'failed') {
-        // A retry must still fit in what is left to refund.
-        const others = Number(
-          (await RefundModel.sum('amount', {
-            where: { order_id: order.id, id: { [Op.ne]: r.id }, status: { [Op.in]: IN_FLIGHT } },
-            transaction: t,
-          })) ?? 0,
+      // It must still fit in what is left to refund: paid, less refunds
+      // completed and the order's other refunds in flight. The order row is
+      // locked, so two sends cannot both pass this check.
+      // - A pending refund counts only others already sent (processing):
+      //   among pending ones (e.g. old duplicates) the first sent wins.
+      // - A failed retry also counts other pending refunds: one created
+      //   after it failed (e.g. the cancellation refund) already covers what
+      //   is left, and must not be the one stranded.
+      const others = Number(
+        (await RefundModel.sum('amount', {
+          where: {
+            order_id: order.id,
+            id: { [Op.ne]: r.id },
+            status: r.status === 'failed' ? { [Op.in]: IN_FLIGHT } : 'processing',
+          },
+          transaction: t,
+        })) ?? 0,
+      );
+      const left = round2(Number(order.amount_paid ?? 0) - Number(order.amount_refunded ?? 0) - others);
+      if (Number(r.amount) > left + 0.005) {
+        throw new ConflictException(
+          `Only ${Math.max(0, left).toFixed(2)} is left to refund on this order` +
+            (others > 0 ? ` (${others.toFixed(2)} is already being refunded)` : ''),
         );
-        const left = round2(Number(order.amount_paid ?? 0) - Number(order.amount_refunded ?? 0) - others);
-        if (Number(r.amount) > left + 0.005) {
-          throw new ConflictException(`Only ${left.toFixed(2)} is left to refund on this order`);
-        }
       }
       const session = await CheckoutSessionModel.findByPk(order.checkout_session_id, {
         attributes: ['id', 'payment_reference', 'payment_provider'],
@@ -177,10 +198,41 @@ export class RefundService {
     return this.complete(refundId, adminId, note, true);
   }
 
+  /**
+   * Admin: void a refund that never moved money (pending, or failed at the
+   * provider), e.g. a duplicate or one the customer and staff replaced with
+   * another amount. It no longer counts as in flight. Audited; a note is
+   * required. Processing and completed refunds can't be voided.
+   */
+  async cancel(refundId: number, note: string, adminId: number) {
+    return this.sequelize.transaction(async (t) => {
+      const refund = await this.lock(refundId, t);
+      if (refund.status !== 'pending' && refund.status !== 'failed') {
+        throw new ConflictException(`A ${refund.status} refund cannot be cancelled`);
+      }
+      const from = refund.status;
+      await refund.update(
+        {
+          status: 'cancelled',
+          metadata: {
+            ...(refund.metadata ?? {}),
+            cancelled_by: adminId,
+            cancelled_at: new Date().toISOString(),
+            cancel_note: note.slice(0, 500),
+            cancelled_from: from,
+          },
+        },
+        { transaction: t },
+      );
+      await this.audit(adminId, 'refund.cancel', refund, t, { note, from });
+      return present(refund);
+    });
+  }
+
   async list(status: RefundStatus | undefined, page = 1, limit = 50) {
     const { rows, count } = await RefundModel.findAndCountAll({
       where: status ? { status } : {},
-      include: [{ model: OrderModel, attributes: ['id', 'order_reference', 'vendor_id', 'status', 'amount_paid', 'amount_refunded'] }],
+      include: [ORDER_VIEW],
       order: [['id', 'DESC']],
       offset: (page - 1) * limit,
       limit,
@@ -189,7 +241,11 @@ export class RefundService {
   }
 
   async forOrder(orderId: number) {
-    const rows = await RefundModel.findAll({ where: { order_id: orderId }, order: [['id', 'ASC']] });
+    const rows = await RefundModel.findAll({
+      where: { order_id: orderId },
+      include: [ORDER_VIEW],
+      order: [['id', 'ASC']],
+    });
     return rows.map(present);
   }
 
@@ -259,6 +315,7 @@ export class RefundService {
 
 export function present(r: RefundModel) {
   const m = r.metadata ?? {};
+  const order = (r as any).order as OrderModel | undefined;
   return {
     id: r.id,
     order_id: r.order_id,
@@ -269,7 +326,20 @@ export function present(r: RefundModel) {
     provider_refund_id: r.transaction_id ?? null,
     failure: m.failure ?? null,
     note: m.note ?? null,
-    order: (r as any).order ?? undefined,
+    cancel_note: m.cancel_note ?? null,
+    order: order
+      ? {
+          id: order.id,
+          order_reference: order.order_reference,
+          vendor_id: order.vendor_id,
+          status: order.status,
+          total_amount: order.total_amount,
+          amount_paid: order.amount_paid,
+          amount_refunded: order.amount_refunded,
+        }
+      : undefined,
+    // The Flutterwave transaction the refund goes back against
+    payment_reference: order?.checkout_session?.payment_reference ?? null,
     created_at: r.created_at ?? (r as any).createdAt,
     updated_at: r.updated_at ?? (r as any).updatedAt,
   };

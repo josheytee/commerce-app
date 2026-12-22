@@ -8,8 +8,9 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  NotImplementedException,
 } from '@nestjs/common';
-import { Transaction, Op, WhereOptions } from 'sequelize';
+import { Transaction, Op, WhereOptions, literal } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 import { nanoid } from 'nanoid';
 
@@ -22,6 +23,7 @@ import { lagosInstant, toClock, toMinutes } from 'src/modules/bookings/booking-t
 import { LedgerService } from 'src/modules/money/ledger.service';
 import { NotificationService } from 'src/modules/notifications/notification.service';
 import { RefundModel } from 'src/infrastructure/database/models/refund.model';
+import { SELLING_STORE_STATUS } from 'src/infrastructure/database/selling-vendor';
 import { CustomerService } from 'src/modules/user/customer/customer.service';
 import { AddressService } from 'src/modules/user/addresses/address.service';
 
@@ -149,6 +151,36 @@ const HANDOVER_RESEND_SECONDS = 60;
 export const handoverHash = (orderId: number, code: string) =>
   createHash('sha256').update(`${orderId}:${code}`).digest('hex');
 
+/** POST /orders/checkout/quote (contract C1): money as strings with 2 decimals. */
+export interface CheckoutQuote {
+  currency: string;
+  subtotal: string;
+  tax: string;
+  shipping: string;
+  total: string;
+  orders: Array<{
+    vendor_id: number;
+    vendor_name: string;
+    fulfillment_mode: string;
+    subtotal: string;
+    tax: string;
+    shipping: string;
+    total: string;
+  }>;
+}
+
+/**
+ * Take the vendor row lock before creating a refund for one of its orders.
+ * Lock order: order -> vendor (refunds), payout -> vendor (approval); no
+ * other row lock is taken after the vendor's, so this can't deadlock.
+ * FOR NO KEY UPDATE: it excludes the other refund/approval/payout-request
+ * locks but not the key-share lock inserting an order for the vendor takes,
+ * so checkouts are not held up.
+ */
+export async function lockVendorForRefund(vendorId: number, t: Transaction): Promise<void> {
+  await VendorModel.findByPk(vendorId, { attributes: ['id'], paranoid: false, transaction: t, lock: t.LOCK.NO_KEY_UPDATE });
+}
+
 @Injectable()
 export class OrderService {
   private readonly logger = new Logger(OrderService.name);
@@ -221,13 +253,7 @@ export class OrderService {
       { isolationLevel: Transaction.ISOLATION_LEVELS.REPEATABLE_READ },
       async (t) => {
         const cart = await this.loadActiveCartForCheckout(customerId, t);
-        if (
-          !shippingAddress &&
-          cart.items.some((i: any) => this.resolveFulfillmentType(i.variant) !== FulfillmentTypeEnum.SERVICE)
-        ) {
-          throw new BadRequestException('Choose a delivery address: some items in your cart are delivered');
-        }
-        this.validateCartReservations(cart.items);
+        this.assertCartCanCheckOut(cart, shippingAddress);
 
         const session = await this.checkoutSessionRepo.createWithTransaction(
           {
@@ -319,6 +345,64 @@ export class OrderService {
     });
 
     return { checkout_session: session, orders, payment_url: paymentUrl };
+  }
+
+  /**
+   * What checking out the active cart would charge now, per vendor order and
+   * in total, using the same checks and calculation as
+   * createCheckoutFromCart. Reserves and writes nothing.
+   */
+  async quoteCheckoutFromCart(
+    customerId: number,
+    shippingAddressId?: number,
+  ): Promise<CheckoutQuote> {
+    const shippingAddress = shippingAddressId
+      ? await this.addressService.getCustomerSnapshotOrThrow(shippingAddressId, customerId)
+      : null;
+    return this.sequelize.transaction(
+      { isolationLevel: Transaction.ISOLATION_LEVELS.REPEATABLE_READ, readOnly: true } as any,
+      async (t) => {
+        const cart = await this.loadActiveCartForCheckout(customerId, t, false);
+        this.assertCartCanCheckOut(cart, shippingAddress);
+        const totals = { subtotal: 0, tax: 0, shipping: 0 };
+        const orders: CheckoutQuote['orders'] = [];
+        for (const group of this.groupCartItemsByVendorAndStore(cart.items)) {
+          const p = await this.priceGroup(group, t);
+          // Summed as stored (2 decimals), as the checkout session sums its orders
+          totals.subtotal += toMoney(moneyStr(p.subtotal));
+          totals.tax += toMoney(moneyStr(p.taxAmount));
+          totals.shipping += toMoney(moneyStr(p.shippingCost));
+          orders.push({
+            vendor_id: p.vendor.id,
+            vendor_name: p.vendor.business_name ?? 'Vendor',
+            fulfillment_mode: p.fulfillmentMode,
+            subtotal: moneyStr(p.subtotal),
+            tax: moneyStr(p.taxAmount),
+            shipping: moneyStr(p.shippingCost),
+            total: moneyStr(p.total),
+          });
+        }
+        return {
+          currency: CURRENCY,
+          subtotal: moneyStr(totals.subtotal),
+          tax: moneyStr(totals.tax),
+          shipping: moneyStr(totals.shipping),
+          total: moneyStr(totals.subtotal + totals.tax + totals.shipping),
+          orders,
+        };
+      },
+    );
+  }
+
+  /** The cart can be checked out as it is: an address if anything is delivered, live holds. */
+  private assertCartCanCheckOut(cart: CartModel, shippingAddress: AddressSnapshot | null): void {
+    if (
+      !shippingAddress &&
+      cart.items.some((i: any) => this.resolveFulfillmentType(i.variant) !== FulfillmentTypeEnum.SERVICE)
+    ) {
+      throw new BadRequestException('Choose a delivery address: some items in your cart are delivered');
+    }
+    this.validateCartReservations(cart.items);
   }
 
   async createCheckoutFromItems(dto: CreateOrderDto): Promise<{
@@ -453,8 +537,8 @@ export class OrderService {
     paymentReference: string,
     provider: PaymentProviderEnum,
     providerPayload?: Record<string, unknown>,
-  ): Promise<void> {
-    await this.sequelize.transaction(
+  ): Promise<{ confirmed: boolean; payment_reference: string | null }> {
+    const result = await this.sequelize.transaction(
       { isolationLevel: Transaction.ISOLATION_LEVELS.REPEATABLE_READ },
       async (t) => {
         const session = await this.checkoutSessionRepo.findById(
@@ -484,8 +568,10 @@ export class OrderService {
         if (!session) throw new NotFoundException('Checkout session not found');
 
         if (session.payment_status === PaymentStatusEnum.PAID) {
+          // Paid meanwhile (e.g. a concurrent payment won the lock). The
+          // caller compares references: another transaction is a duplicate.
           this.logger.warn(`Session ${checkoutSessionId} already paid`);
-          return;
+          return { confirmed: false, payment_reference: session.payment_reference ?? null };
         }
         if (
           session.payment_status === PaymentStatusEnum.FAILED ||
@@ -566,10 +652,12 @@ export class OrderService {
             await this.completeDigitalOrder(order, t);
           }
         }
+        return { confirmed: true, payment_reference: paymentReference };
       },
     );
 
-    this.logger.log(`Checkout ${checkoutSessionId} confirmed`);
+    if (result.confirmed) this.logger.log(`Checkout ${checkoutSessionId} confirmed`);
+    return result;
   }
 
   async handlePaymentFailure(
@@ -1079,10 +1167,23 @@ export class OrderService {
         t,
       );
 
-      const refundDue = round2(
-        toMoney(order.amount_paid) - toMoney(order.amount_refunded),
+      // What is left to refund: paid, less refunds completed (amount_refunded)
+      // and refunds still pending or being sent. The order row is locked, so
+      // this and any other refund on the order cannot interleave.
+      const inFlight = toMoney(
+        await RefundModel.sum('amount', {
+          where: { order_id: orderId, status: { [Op.in]: ['pending', 'processing'] } },
+          transaction: t,
+        }),
+      );
+      const refundDue = Math.max(
+        0,
+        round2(toMoney(order.amount_paid) - toMoney(order.amount_refunded) - inFlight),
       );
       if (refundDue > 0) {
+        // Vendor lock, after the order's (see PayoutService.approve): a payout
+        // approval can't miss this refund.
+        await lockVendorForRefund(order.vendor_id, t);
         await RefundModel.create(
           {
             order_id: orderId,
@@ -1246,7 +1347,10 @@ export class OrderService {
   /** Release the stock and bookings an unpaid order was holding. */
   private async releaseOrderHolds(order: OrderModel, t: Transaction): Promise<void> {
     for (const item of order.items ?? []) {
-      if (item.fulfillment_type === FulfillmentTypeEnum.PHYSICAL) {
+      if (
+        item.fulfillment_type === FulfillmentTypeEnum.PHYSICAL ||
+        item.fulfillment_type === FulfillmentTypeEnum.DIGITAL
+      ) {
         if (item.inventory_reservation_id) {
           await this.reservationService.releaseReservation(
             item.inventory_reservation_id,
@@ -1308,11 +1412,40 @@ export class OrderService {
     quantity?: number,
   ): Promise<OrderItemModel> {
     await this.sequelize.transaction(async (t) => {
-      const item = await this.orderItemRepo.findById(itemId, {
+      const found = await this.orderItemRepo.findById(itemId, { transaction: t });
+      if (!found) throw new NotFoundException(`Item ${itemId} not found`);
+      // Order first, then item: the same order as cancelling takes its locks.
+      const order = await this.orderRepo.findById(found.order_id, {
         transaction: t,
         lock: t.LOCK.UPDATE,
       });
-      if (!item) throw new NotFoundException(`Item ${itemId} not found`);
+      if (!order) throw new NotFoundException(`Order ${found.order_id} not found`);
+      const item = (await this.orderItemRepo.findById(itemId, {
+        transaction: t,
+        lock: t.LOCK.UPDATE,
+      }))!;
+      // Only goods that are paid for and still with the store are packed.
+      if (order.fulfillment_mode !== 'delivery' && order.fulfillment_mode !== 'pickup') {
+        throw new BadRequestException(
+          order.fulfillment_mode === 'appointment'
+            ? 'An appointment starts when the customer checks in with their code'
+            : 'Digital orders are delivered as downloads when paid',
+        );
+      }
+      if (
+        order.status !== OrderStatusEnum.CONFIRMED &&
+        order.status !== OrderStatusEnum.PROCESSING
+      ) {
+        throw new BadRequestException(
+          `Items can only be fulfilled on a paid order that has not left the store (status: ${order.status})`,
+        );
+      }
+      if (
+        item.status === OrderItemStatusEnum.CANCELLED ||
+        item.status === OrderItemStatusEnum.REFUNDED
+      ) {
+        throw new BadRequestException(`This item is ${item.status}`);
+      }
 
       const qty = quantity ?? item.remaining_quantity;
       if (qty <= 0) throw new BadRequestException('Invalid quantity');
@@ -1333,7 +1466,7 @@ export class OrderService {
         { transaction: t },
       );
 
-      await this.checkOrderFulfillmentStatus(item.order_id, t);
+      await this.checkOrderFulfillmentStatus(order, t);
     });
 
     return (await this.orderItemRepo.findById(itemId))!;
@@ -1415,6 +1548,7 @@ export class OrderService {
     status?: OrderStatusEnum,
     page = 1,
     limit = 20,
+    search?: string,
   ): Promise<{ rows: OrderModel[]; count: number }> {
     const sessionIds = await this.getCustomerSessionIds(customerId);
     if (!sessionIds.length) return { rows: [], count: 0 };
@@ -1424,6 +1558,29 @@ export class OrderService {
       ...clientVendorWhere(),
     };
     if (status) (where as any).status = status;
+    const text = search?.trim();
+    if (text) {
+      // Order reference, or the name of any item (product or option) as bought
+      const like = `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      const pattern = this.sequelize.escape(like);
+      (where as any)[Op.and] = [
+        {
+          [Op.or]: [
+            { order_reference: { [Op.iLike]: like } },
+            {
+              id: {
+                [Op.in]: literal(
+                  `(SELECT oi.order_id FROM order_items oi WHERE ` +
+                    `oi.product_variant_snapshot->'product'->>'name' ILIKE ${pattern} OR ` +
+                    `oi.product_variant_snapshot->>'product_name' ILIKE ${pattern} OR ` +
+                    `oi.product_variant_snapshot->>'variant_name' ILIKE ${pattern})`,
+                ),
+              },
+            },
+          ],
+        },
+      ];
+    }
 
     return this.orderRepo.findAndCountAll({
       where,
@@ -1970,6 +2127,70 @@ export class OrderService {
     billingAddress: AddressSnapshot | null,
     t: Transaction,
   ): Promise<OrderModel> {
+    const {
+      vendor,
+      store,
+      orderItemPayloads,
+      subtotal,
+      taxAmount,
+      shippingCost,
+      platformFee,
+      commissionRate,
+      total,
+      fulfillmentMode,
+    } = await this.priceGroup(group, t);
+    const { vendorId, storeId } = group;
+    const buyer = await this.customerContact(customerId, shippingAddress, t);
+
+    const order = await this.orderRepo.createWithTransaction(
+      {
+        checkout_session_id: checkoutSessionId,
+        customer_id: customerId,
+        vendor_id: vendorId,
+        store_id: storeId,
+        order_reference: this.generateOrderReference(),
+        status: OrderStatusEnum.PENDING_PAYMENT,
+        subtotal: moneyStr(subtotal),
+        tax_amount: moneyStr(taxAmount),
+        shipping_amount: moneyStr(shippingCost),
+        handling_fee: '0.00',
+        discount_amount: '0.00',
+        platform_fee: moneyStr(platformFee),
+        commission_rate: String(commissionRate),
+        total_amount: moneyStr(total),
+        amount_paid: '0.00',
+        amount_refunded: '0.00',
+        currency: CURRENCY,
+        customer_snapshot: { id: customerId, ...buyer },
+        store_snapshot: {
+          id: store.id,
+          name: store.name ?? 'Store',
+          vendor_name: vendor.business_name ?? 'Vendor',
+          vendor_id: vendor.id,
+        },
+        shipping_address_snapshot: shippingAddress,
+        billing_address_snapshot: billingAddress,
+        fulfillment_mode: fulfillmentMode,
+        version: 0,
+      } as any,
+      t,
+    );
+
+    for (const payload of orderItemPayloads) payload.order_id = order.id;
+    await this.orderItemRepo.bulkCreateWithTransaction(orderItemPayloads, t);
+
+    return order;
+  }
+
+  /**
+   * Check that one vendor+store group of lines can be sold, and price it:
+   * the single calculation behind both the checkout quote and the order
+   * the checkout creates (so the quote is what is charged). Writes nothing.
+   */
+  private async priceGroup(
+    group: { vendorId: number; storeId: number; items: any[] },
+    t: Transaction,
+  ) {
     const { vendorId, storeId, items } = group;
 
     const [vendor, store] = await Promise.all([
@@ -1989,7 +2210,9 @@ export class OrderService {
       );
     }
     if (!store) throw new NotFoundException(`Store ${storeId} not found`);
-    if (store.status === 'suspended') {
+    // Only an open (active) store sells; inactive or suspended ones don't
+    // (orders already paid are still fulfilled: this runs at checkout only).
+    if (store.status !== SELLING_STORE_STATUS) {
       throw new BadRequestException(`${store.name ?? 'This store'} is not accepting orders`);
     }
     if (store.vendor_id !== vendorId) {
@@ -2111,46 +2334,19 @@ export class OrderService {
     const commissionRate = commissionRateFor(vendor);
     const platformFee = round2(subtotal * commissionRate);
     const total = round2(subtotal + taxAmount + shippingCost);
-    const buyer = await this.customerContact(customerId, shippingAddress, t);
 
-    const order = await this.orderRepo.createWithTransaction(
-      {
-        checkout_session_id: checkoutSessionId,
-        customer_id: customerId,
-        vendor_id: vendorId,
-        store_id: storeId,
-        order_reference: this.generateOrderReference(),
-        status: OrderStatusEnum.PENDING_PAYMENT,
-        subtotal: moneyStr(subtotal),
-        tax_amount: moneyStr(taxAmount),
-        shipping_amount: moneyStr(shippingCost),
-        handling_fee: '0.00',
-        discount_amount: '0.00',
-        platform_fee: moneyStr(platformFee),
-        commission_rate: String(commissionRate),
-        total_amount: moneyStr(total),
-        amount_paid: '0.00',
-        amount_refunded: '0.00',
-        currency: CURRENCY,
-        customer_snapshot: { id: customerId, ...buyer },
-        store_snapshot: {
-          id: store.id,
-          name: store.name ?? 'Store',
-          vendor_name: vendor.business_name ?? 'Vendor',
-          vendor_id: vendor.id,
-        },
-        shipping_address_snapshot: shippingAddress,
-        billing_address_snapshot: billingAddress,
-        fulfillment_mode: fulfillmentMode,
-        version: 0,
-      } as any,
-      t,
-    );
-
-    for (const payload of orderItemPayloads) payload.order_id = order.id;
-    await this.orderItemRepo.bulkCreateWithTransaction(orderItemPayloads, t);
-
-    return order;
+    return {
+      vendor,
+      store,
+      orderItemPayloads,
+      subtotal,
+      taxAmount,
+      shippingCost,
+      platformFee,
+      commissionRate,
+      total,
+      fulfillmentMode,
+    };
   }
 
   // ============================================================
@@ -2174,6 +2370,11 @@ export class OrderService {
         await this.confirmServiceBooking(item, t);
         return;
       case FulfillmentTypeEnum.DIGITAL:
+        // Digital lines hold no stock; a hold from before that (or from a
+        // cart line typed physical) is released, not kept forever.
+        if (item.inventory_reservation_id) {
+          await this.reservationService.releaseReservation(item.inventory_reservation_id, t);
+        }
         await this.createDigitalDelivery(item, t);
         return;
     }
@@ -2307,28 +2508,27 @@ export class OrderService {
     }
   }
 
+  /**
+   * After an item is fulfilled (packed), a confirmed order moves to
+   * processing through the normal, checked transition. Item progress never
+   * sets any other order status: the vendor marks the order ready for
+   * pickup, or ships it, with the order-level actions.
+   */
   private async checkOrderFulfillmentStatus(
-    orderId: number,
+    order: OrderModel,
     t: Transaction,
   ): Promise<void> {
-    const items = await this.orderItemRepo.findAll({
-      where: { order_id: orderId },
-      transaction: t,
-    });
-
-    const allDone = items.every(
-      (i) =>
-        i.fulfilled_quantity >= i.quantity ||
-        i.status === OrderItemStatusEnum.CANCELLED,
+    if (order.status !== OrderStatusEnum.CONFIRMED) return;
+    assertTransition(order.status, OrderStatusEnum.PROCESSING, order.fulfillment_mode);
+    await order.update({ status: OrderStatusEnum.PROCESSING }, { transaction: t });
+    await this.logStatusHistory(
+      order.id,
+      OrderStatusEnum.PROCESSING,
+      'Order processing started (item packed)',
+      'vendor',
+      order.vendor_id,
+      t,
     );
-
-    if (allDone) {
-      await this.orderRepo.updateWithTransaction(
-        orderId,
-        { status: OrderStatusEnum.READY_FOR_PICKUP },
-        t,
-      );
-    }
   }
 
   // ============================================================
@@ -2361,8 +2561,11 @@ export class OrderService {
   private async loadActiveCartForCheckout(
     customerId: number,
     t: Transaction,
+    lock = true,
   ): Promise<CartModel> {
-    const cart = await this.cartRepo.lockActiveCart(customerId, t);
+    const cart = lock
+      ? await this.cartRepo.lockActiveCart(customerId, t)
+      : await this.cartRepo.activeCartId(customerId, t).then((id) => (id ? { id } : null));
     if (!cart) {
       throw new BadRequestException('Cart is empty or already converted');
     }
@@ -2398,9 +2601,22 @@ export class OrderService {
   private validateCartReservations(cartItems: CartItemModel[]): void {
     const now = new Date();
     for (const item of cartItems) {
-      const itemType =
-        item.item_type ??
-        (item.service_booking_id ? FulfillmentTypeEnum.SERVICE : FulfillmentTypeEnum.PHYSICAL);
+      // What the product is now (it decides the order item's type), not what
+      // the line was stored as: a line added as digital (no stock held)
+      // whose product has since become physical must not be sold unreserved.
+      const itemType = item.variant
+        ? this.resolveFulfillmentType(item.variant as any)
+        : (item.item_type ??
+          (item.service_booking_id ? FulfillmentTypeEnum.SERVICE : FulfillmentTypeEnum.PHYSICAL));
+      if (
+        itemType !== FulfillmentTypeEnum.DIGITAL &&
+        item.item_type === FulfillmentTypeEnum.DIGITAL
+      ) {
+        const name = orderItemName({ product: (item.variant as any)?.product }, `Item ${item.variant_id}`);
+        throw new BadRequestException(
+          `${name} has changed since it was added to your cart; remove it and add it again`,
+        );
+      }
       if (itemType === FulfillmentTypeEnum.PHYSICAL) {
         const r = item.inventory_reservation;
         if (!r) {
@@ -2621,35 +2837,20 @@ export class OrderService {
   }
 
   // ============================================================
-  // REVIEWS (stub)
+  // REVIEWS (not built)
   // ============================================================
 
+  /**
+   * Reviews are not built yet (V1): say so rather than pretend to save one.
+   * The order and item checks above stay, so a customer still gets 404 for
+   * someone else's order.
+   */
   async addOrderItemReview(
-    itemId: number,
-    customerId: number,
-    review: { rating: number; title?: string; content?: string },
-  ): Promise<{ message: string }> {
-    const item = await this.orderItemRepo.findById(itemId);
-    if (!item) {
-      throw new NotFoundException(`Order item ${itemId} not found`);
-    }
-
-    const order = await this.orderRepo.findById(item.order_id);
-    if (!order) {
-      throw new NotFoundException(`Order ${item.order_id} not found`);
-    }
-    const session = await this.checkoutSessionRepo.findById(
-      order.checkout_session_id,
-    );
-    if (!session || session.customer_id !== customerId) {
-      throw new NotFoundException(`Order item ${itemId} not found`);
-    }
-
-    this.logger.log(
-      `Review received for item ${itemId} by customer ${customerId}: ${JSON.stringify(review)}`,
-    );
-
-    return { message: 'Review added successfully' };
+    _itemId: number,
+    _customerId: number,
+    _review: { rating: number; title?: string; content?: string },
+  ): Promise<never> {
+    throw new NotImplementedException('Reviews are not available yet; your review was not saved');
   }
 
   // ============================================================

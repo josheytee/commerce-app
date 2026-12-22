@@ -12,7 +12,14 @@ import {
     IsInt,
     MinLength,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, TransformFnParams, Type } from 'class-transformer';
+
+/**
+ * Query flags: only 'true' is true and only 'false' is false; anything else
+ * fails @IsBoolean. (@Type(() => Boolean) turned the string 'false' into true.)
+ */
+const strictBoolean = ({ value }: TransformFnParams) =>
+    value === true || value === 'true' ? true : value === false || value === 'false' ? false : value;
 
 export enum VendorStatus {
     PENDING = 'pending',
@@ -86,13 +93,13 @@ export class VendorFilterDto {
 
     @ApiPropertyOptional({ description: 'Filter by verification status' })
     @IsOptional()
-    @Type(() => Boolean)
+    @Transform(strictBoolean)
     @IsBoolean()
     isVerified?: boolean;
 
     @ApiPropertyOptional({ description: 'Filter by featured status' })
     @IsOptional()
-    @Type(() => Boolean)
+    @Transform(strictBoolean)
     @IsBoolean()
     isFeatured?: boolean;
 
@@ -121,7 +128,7 @@ export class VendorFilterDto {
     })
     @IsOptional()
     @Type(() => Number)
-    @IsInt()
+    @IsNumber({ allowNaN: false, allowInfinity: false })
     @Min(0)
     @Max(5)
     minRating?: number;
@@ -133,7 +140,7 @@ export class VendorFilterDto {
     })
     @IsOptional()
     @Type(() => Number)
-    @IsInt()
+    @IsNumber({ allowNaN: false, allowInfinity: false })
     @Min(0)
     @Max(5)
     maxRating?: number;
@@ -159,19 +166,19 @@ export class VendorFilterDto {
 
     @ApiPropertyOptional({ description: 'Filter vendors with stores' })
     @IsOptional()
-    @Type(() => Boolean)
+    @Transform(strictBoolean)
     @IsBoolean()
     hasStores?: boolean;
 
     @ApiPropertyOptional({ description: 'Filter vendors with orders' })
     @IsOptional()
-    @Type(() => Boolean)
+    @Transform(strictBoolean)
     @IsBoolean()
     hasOrders?: boolean;
 
     @ApiPropertyOptional({ description: 'Best selling vendors (by order count)' })
     @IsOptional()
-    @Type(() => Boolean)
+    @Transform(strictBoolean)
     @IsBoolean()
     bestSellers?: boolean;
 
@@ -179,19 +186,19 @@ export class VendorFilterDto {
         description: 'Most active vendors (recently updated)',
     })
     @IsOptional()
-    @Type(() => Boolean)
+    @Transform(strictBoolean)
     @IsBoolean()
     mostActive?: boolean;
 
     @ApiPropertyOptional({ description: 'New vendors (created in last 30 days)' })
     @IsOptional()
-    @Type(() => Boolean)
+    @Transform(strictBoolean)
     @IsBoolean()
     newVendors?: boolean;
 
     @ApiPropertyOptional({ description: 'Featured vendors' })
     @IsOptional()
-    @Type(() => Boolean)
+    @Transform(strictBoolean)
     @IsBoolean()
     featured?: boolean;
 }

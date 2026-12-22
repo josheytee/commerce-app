@@ -14,11 +14,11 @@ export class AdminPayoutsController {
   constructor(private readonly payouts: PayoutService) {}
 
   @Get()
-  @ApiOperation({ summary: 'Payouts by status (default: waiting for approval)' })
+  @ApiOperation({ summary: 'Payouts by status (default: waiting for approval), with approval_blockers' })
   list(@Query() q: AdminPayoutQueryDto) {
     const where: Record<string, unknown> = { status: q.status ?? PayoutStatus.REQUESTED };
     if (q.vendor_id) where.vendor_id = q.vendor_id;
-    return this.payouts.list(where, q.page ?? 1, q.limit ?? 50);
+    return this.payouts.listForAdmin(where, q.page ?? 1, q.limit ?? 50);
   }
 
   @Get(':id')
@@ -29,7 +29,7 @@ export class AdminPayoutsController {
 
   @Post(':id/approve')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Approve and send via Flutterwave (audited)' })
+  @ApiOperation({ summary: 'Approve and send via Flutterwave (audited); 409 with the approval_blockers text if any' })
   approve(@Param('id', ParseIntPipe) id: number, @Req() req: any) {
     return this.payouts.approve(id, req.user.id);
   }
