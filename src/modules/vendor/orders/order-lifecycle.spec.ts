@@ -70,6 +70,7 @@ describe('cancelOrder', () => {
   afterEach(() => jest.restoreAllMocks());
 
   it('restocks and records a pending refund for a paid order', async () => {
+    jest.spyOn(RefundModel, 'sum').mockResolvedValue(0 as any);
     const create = jest.spyOn(RefundModel, 'create').mockResolvedValue({} as any);
     const o = order(S.CONFIRMED);
     const svc = makeService(o);
@@ -83,10 +84,28 @@ describe('cancelOrder', () => {
   });
 
   it('refunds only what has not been refunded yet', async () => {
+    jest.spyOn(RefundModel, 'sum').mockResolvedValue(0 as any);
     const create = jest.spyOn(RefundModel, 'create').mockResolvedValue({} as any);
     const svc = makeService(order(S.PROCESSING, { amount_refunded: '750.00' }));
     await svc.cancelOrder(1, undefined, 'customer', 3);
     expect(create.mock.calls[0][0]).toMatchObject({ amount: '10000.00' });
+  });
+
+  it('leaves out refunds still pending or being sent (FIN-1)', async () => {
+    const sum = jest.spyOn(RefundModel, 'sum').mockResolvedValue('3000.00' as any);
+    const create = jest.spyOn(RefundModel, 'create').mockResolvedValue({} as any);
+    const svc = makeService(order(S.PROCESSING, { amount_refunded: '750.00' }));
+    await svc.cancelOrder(1, undefined, 'customer', 3);
+    expect(sum.mock.calls[0][1]).toMatchObject({ where: { order_id: 1 } });
+    expect(create.mock.calls[0][0]).toMatchObject({ amount: '7000.00' });
+  });
+
+  it('records no refund when refunds in flight already cover the payment', async () => {
+    jest.spyOn(RefundModel, 'sum').mockResolvedValue('10750.00' as any);
+    const create = jest.spyOn(RefundModel, 'create').mockResolvedValue({} as any);
+    const svc = makeService(order(S.CONFIRMED));
+    await svc.cancelOrder(1, undefined, 'customer', 3);
+    expect(create).not.toHaveBeenCalled();
   });
 
   it('will not cancel a shipped order', async () => {
