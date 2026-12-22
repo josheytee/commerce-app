@@ -19,7 +19,7 @@ import { pageMeta } from 'src/modules/money/ledger.service';
 import { OrderService } from '../order.service';
 import { NotificationService } from 'src/modules/notifications/notification.service';
 
-export type RefundStatus = 'pending' | 'processing' | 'completed' | 'failed';
+export type RefundStatus = 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled';
 const IN_FLIGHT: RefundStatus[] = ['pending', 'processing'];
 
 /** Paid and still with the store: a full refund here should be a cancellation. */
@@ -40,6 +40,7 @@ const ORDER_VIEW = {
  * pending refunds), processing while Flutterwave handles it, then
  * completed or failed. Only completed refunds change the order's
  * amount_refunded and the vendor's ledger. A failed refund can be sent again.
+ * Staff can cancel (void) a pending or failed one, which moved no money.
  */
 @Injectable()
 export class RefundService {
@@ -196,6 +197,37 @@ export class RefundService {
     return this.complete(refundId, adminId, note, true);
   }
 
+  /**
+   * Admin: void a refund that never moved money (pending, or failed at the
+   * provider), e.g. a duplicate or one the customer and staff replaced with
+   * another amount. It no longer counts as in flight. Audited; a note is
+   * required. Processing and completed refunds can't be voided.
+   */
+  async cancel(refundId: number, note: string, adminId: number) {
+    return this.sequelize.transaction(async (t) => {
+      const refund = await this.lock(refundId, t);
+      if (refund.status !== 'pending' && refund.status !== 'failed') {
+        throw new ConflictException(`A ${refund.status} refund cannot be cancelled`);
+      }
+      const from = refund.status;
+      await refund.update(
+        {
+          status: 'cancelled',
+          metadata: {
+            ...(refund.metadata ?? {}),
+            cancelled_by: adminId,
+            cancelled_at: new Date().toISOString(),
+            cancel_note: note.slice(0, 500),
+            cancelled_from: from,
+          },
+        },
+        { transaction: t },
+      );
+      await this.audit(adminId, 'refund.cancel', refund, t, { note, from });
+      return present(refund);
+    });
+  }
+
   async list(status: RefundStatus | undefined, page = 1, limit = 50) {
     const { rows, count } = await RefundModel.findAndCountAll({
       where: status ? { status } : {},
@@ -293,6 +325,7 @@ export function present(r: RefundModel) {
     provider_refund_id: r.transaction_id ?? null,
     failure: m.failure ?? null,
     note: m.note ?? null,
+    cancel_note: m.cancel_note ?? null,
     order: order
       ? {
           id: order.id,
