@@ -7,17 +7,19 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { randomBytes } from 'crypto';
-import { Transaction, UniqueConstraintError, WhereOptions } from 'sequelize';
+import { Op, Transaction, UniqueConstraintError, WhereOptions } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 import {
   AuditLogModel,
   LedgerEntryType,
+  OrderModel,
   OPEN_PAYOUT_STATUSES,
   PayoutStatus,
   UserVendorRoleModel,
   VendorModel,
   VendorPayoutModel,
 } from 'src/infrastructure';
+import { RefundModel } from 'src/infrastructure/database/models/refund.model';
 import {
   FlutterwavePaymentProvider,
   FlutterwaveTransfer,
@@ -153,6 +155,22 @@ export class PayoutService {
     return { items: rows.map(present), meta: pageMeta(page, limit, count) };
   }
 
+  /** Staff list: each payout with its vendor and why it can't be approved now. */
+  async listForAdmin(where: WhereOptions<VendorPayoutModel>, page = 1, limit = 50) {
+    const { rows, count } = await VendorPayoutModel.findAndCountAll({
+      where,
+      include: [{ model: VendorModel, attributes: ['id', 'business_name', 'status'] }],
+      order: [['id', 'DESC']],
+      offset: (page - 1) * limit,
+      limit,
+    });
+    const items = [];
+    for (const p of rows) {
+      items.push({ ...present(p), vendor: p.vendor, approval_blockers: await this.approvalBlockers(p) });
+    }
+    return { items, meta: pageMeta(page, limit, count) };
+  }
+
   async getForAdmin(payoutId: number) {
     const payout = await VendorPayoutModel.findByPk(payoutId, {
       include: [{ model: VendorModel, attributes: ['id', 'business_name', 'status'] }],
@@ -166,7 +184,38 @@ export class PayoutService {
       transfer_id: payout.transfer_id,
       vendor: payout.vendor,
       vendor_balance: balance,
+      approval_blockers: await this.approvalBlockers(payout),
     };
+  }
+
+  /**
+   * Why a payout can't be approved now; empty means it can. The amount was
+   * taken from the vendor's balance when requested, so a balance below zero
+   * means refunds or corrections since then have used part of it. A refund
+   * still pending or being sent may yet take back more of the vendor's share.
+   */
+  async approvalBlockers(payout: VendorPayoutModel, t?: Transaction): Promise<string[]> {
+    if (payout.status !== PayoutStatus.REQUESTED) {
+      return [`This payout is ${payout.status}; only a requested payout can be approved`];
+    }
+    const blockers: string[] = [];
+    const { available } = await this.ledger.balance(payout.vendor_id, t);
+    if (Number(available) < 0) {
+      blockers.push(
+        `Insufficient available balance: the vendor's balance after this payout is NGN ${available} (refunds or adjustments since it was requested)`,
+      );
+    }
+    const inFlight = await RefundModel.count({
+      where: { status: { [Op.in]: ['pending', 'processing'] } },
+      include: [{ model: OrderModel, attributes: [], where: { vendor_id: payout.vendor_id }, required: true }],
+      transaction: t,
+    });
+    if (inFlight > 0) {
+      blockers.push(
+        `The vendor has ${inFlight} refund${inFlight === 1 ? '' : 's'} pending or processing: send or resolve ${inFlight === 1 ? 'it' : 'them'} first`,
+      );
+    }
+    return blockers;
   }
 
   async reject(payoutId: number, adminId: number, reason: string): Promise<PayoutView> {
@@ -200,6 +249,8 @@ export class PayoutService {
         throw new ConflictException(`A ${p.status} payout cannot be approved`);
       }
       await this.assertNotOwnVendor(adminId, p.vendor_id, t);
+      const blockers = await this.approvalBlockers(p, t);
+      if (blockers.length) throw new ConflictException(blockers.join('. '));
       await p.update(
         { status: PayoutStatus.PROCESSING, reviewed_by: adminId, reviewed_at: new Date() },
         { transaction: t },
