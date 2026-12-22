@@ -23,6 +23,7 @@ import { lagosInstant, toClock, toMinutes } from 'src/modules/bookings/booking-t
 import { LedgerService } from 'src/modules/money/ledger.service';
 import { NotificationService } from 'src/modules/notifications/notification.service';
 import { RefundModel } from 'src/infrastructure/database/models/refund.model';
+import { SELLING_STORE_STATUS } from 'src/infrastructure/database/selling-vendor';
 import { CustomerService } from 'src/modules/user/customer/customer.service';
 import { AddressService } from 'src/modules/user/addresses/address.service';
 
@@ -2196,7 +2197,7 @@ export class OrderService {
     if (!store) throw new NotFoundException(`Store ${storeId} not found`);
     // Only an open (active) store sells; inactive or suspended ones don't
     // (orders already paid are still fulfilled: this runs at checkout only).
-    if (store.status !== 'active') {
+    if (store.status !== SELLING_STORE_STATUS) {
       throw new BadRequestException(`${store.name ?? 'This store'} is not accepting orders`);
     }
     if (store.vendor_id !== vendorId) {
