@@ -6,7 +6,7 @@
 import * as request from 'supertest';
 import { randomUUID } from 'crypto';
 import { startTestApp, TestApp } from './app';
-import { login, makeCustomer, makeProduct, makeService, lagosDate } from './fixtures';
+import { deliver, login, makeCustomer, makeProduct, makeService, lagosDate, paidOrder } from './fixtures';
 import { CartService } from 'src/modules/storefront/cart/cart.service';
 
 describe('checkout quote', () => {
@@ -93,6 +93,33 @@ describe('checkout quote', () => {
     const unavailable = await as(token).post('/orders/checkout/quote', { shipping_address_id: buyer.address.id });
     expect(unavailable.status).toBe(400);
     expect(unavailable.body.message).toMatch(/no longer available/);
+  });
+
+  it('a store closed after the item went in the cart: quote and checkout 400 (WF-10)', async () => {
+    const shop = await makeProduct(t.sequelize, { price: 1000, stock: 5 });
+    await shop.store.update({ status: 'active' }); // explicit, whatever the fixture default
+    const buyer = await makeCustomer(t.sequelize);
+    await add(buyer.customer.id, shop);
+    const token = await login(t.app, buyer.user.email);
+    expect((await as(token).post('/orders/checkout/quote', { shipping_address_id: buyer.address.id })).status).toBe(200);
+
+    for (const status of ['inactive', 'suspended']) {
+      await shop.store.update({ status });
+      const q = await as(token).post('/orders/checkout/quote', { shipping_address_id: buyer.address.id });
+      expect(q.status).toBe(400);
+      expect(q.body.message).toMatch(/not accepting orders/);
+      const c = await as(token).post('/orders/checkout/from-cart', { idempotency_key: randomUUID(), shipping_address_id: buyer.address.id });
+      expect(c.status).toBe(400);
+    }
+    expect(await m().OrderModel.count({ where: { store_id: shop.store.id } })).toBe(0);
+  });
+
+  it('a paid order of a store that then closes is still fulfilled', async () => {
+    const { order, shop, orders } = await paidOrder(t, { price: 1000 });
+    await shop.store.update({ status: 'inactive' });
+    await deliver(orders, order.id);
+    await order.reload();
+    expect(order.status).toBe('delivered');
   });
 
   it("refuses another customer's address", async () => {

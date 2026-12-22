@@ -2194,7 +2194,9 @@ export class OrderService {
       );
     }
     if (!store) throw new NotFoundException(`Store ${storeId} not found`);
-    if (store.status === 'suspended') {
+    // Only an open (active) store sells; inactive or suspended ones don't
+    // (orders already paid are still fulfilled: this runs at checkout only).
+    if (store.status !== 'active') {
       throw new BadRequestException(`${store.name ?? 'This store'} is not accepting orders`);
     }
     if (store.vendor_id !== vendorId) {

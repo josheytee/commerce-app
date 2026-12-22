@@ -60,7 +60,8 @@ export async function makeProduct(
     status: 'active',
   }, { validate: false });
   const store = await m.StoreModel.create(
-    { vendor_id: vendor.id, name: `Store ${u}`, slug: `store-${u}` },
+    // Open for business (the model's default is 'inactive', which doesn't sell)
+    { vendor_id: vendor.id, name: `Store ${u}`, slug: `store-${u}`, status: 'active' },
     { validate: false },
   );
   const product = await m.ProductModel.create({
