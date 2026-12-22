@@ -1260,7 +1260,10 @@ export class OrderService {
   /** Release the stock and bookings an unpaid order was holding. */
   private async releaseOrderHolds(order: OrderModel, t: Transaction): Promise<void> {
     for (const item of order.items ?? []) {
-      if (item.fulfillment_type === FulfillmentTypeEnum.PHYSICAL) {
+      if (
+        item.fulfillment_type === FulfillmentTypeEnum.PHYSICAL ||
+        item.fulfillment_type === FulfillmentTypeEnum.DIGITAL
+      ) {
         if (item.inventory_reservation_id) {
           await this.reservationService.releaseReservation(
             item.inventory_reservation_id,
@@ -2217,6 +2220,11 @@ export class OrderService {
         await this.confirmServiceBooking(item, t);
         return;
       case FulfillmentTypeEnum.DIGITAL:
+        // Digital lines hold no stock; a hold from before that (or from a
+        // cart line typed physical) is released, not kept forever.
+        if (item.inventory_reservation_id) {
+          await this.reservationService.releaseReservation(item.inventory_reservation_id, t);
+        }
         await this.createDigitalDelivery(item, t);
         return;
     }
