@@ -27,6 +27,13 @@ const UNSHIPPED = [OrderStatusEnum.CONFIRMED, OrderStatusEnum.PROCESSING, OrderS
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
+/** The order (and its checkout's payment) staff see with each refund (contract C3). */
+const ORDER_VIEW = {
+  model: OrderModel,
+  attributes: ['id', 'order_reference', 'vendor_id', 'status', 'total_amount', 'amount_paid', 'amount_refunded', 'checkout_session_id'],
+  include: [{ model: CheckoutSessionModel, attributes: ['id', 'payment_reference', 'payment_provider'] }],
+};
+
 /**
  * Refunds go back to the card or account that paid, through Flutterwave.
  * A refund is pending until an admin sends it (cancelled orders create
@@ -185,7 +192,7 @@ export class RefundService {
   async list(status: RefundStatus | undefined, page = 1, limit = 50) {
     const { rows, count } = await RefundModel.findAndCountAll({
       where: status ? { status } : {},
-      include: [{ model: OrderModel, attributes: ['id', 'order_reference', 'vendor_id', 'status', 'amount_paid', 'amount_refunded'] }],
+      include: [ORDER_VIEW],
       order: [['id', 'DESC']],
       offset: (page - 1) * limit,
       limit,
@@ -194,7 +201,11 @@ export class RefundService {
   }
 
   async forOrder(orderId: number) {
-    const rows = await RefundModel.findAll({ where: { order_id: orderId }, order: [['id', 'ASC']] });
+    const rows = await RefundModel.findAll({
+      where: { order_id: orderId },
+      include: [ORDER_VIEW],
+      order: [['id', 'ASC']],
+    });
     return rows.map(present);
   }
 
@@ -264,6 +275,7 @@ export class RefundService {
 
 export function present(r: RefundModel) {
   const m = r.metadata ?? {};
+  const order = (r as any).order as OrderModel | undefined;
   return {
     id: r.id,
     order_id: r.order_id,
@@ -274,7 +286,19 @@ export function present(r: RefundModel) {
     provider_refund_id: r.transaction_id ?? null,
     failure: m.failure ?? null,
     note: m.note ?? null,
-    order: (r as any).order ?? undefined,
+    order: order
+      ? {
+          id: order.id,
+          order_reference: order.order_reference,
+          vendor_id: order.vendor_id,
+          status: order.status,
+          total_amount: order.total_amount,
+          amount_paid: order.amount_paid,
+          amount_refunded: order.amount_refunded,
+        }
+      : undefined,
+    // The Flutterwave transaction the refund goes back against
+    payment_reference: order?.checkout_session?.payment_reference ?? null,
     created_at: r.created_at ?? (r as any).createdAt,
     updated_at: r.updated_at ?? (r as any).updatedAt,
   };
