@@ -1,3 +1,4 @@
+import { VendorDocumentsModule } from './documents/vendor-documents.module';
 import { forwardRef, Module } from '@nestjs/common';
 import { RoleModule } from '../user/role/role.module';
 import { MediaModule } from './media/media.module';
@@ -24,6 +25,7 @@ import { MediaRepository } from 'src/infrastructure/database/repositories';
 
 @Module({
   imports: [
+    VendorDocumentsModule,
     forwardRef(() => RoleModule),
     forwardRef(() => StoreSectionModule),
     forwardRef(() => StoreModule),

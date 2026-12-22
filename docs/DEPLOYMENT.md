@@ -1,0 +1,128 @@
+# Deploying the Ojalanta API
+
+The API runs as one always-on Render web service (`render.yaml`). It uses
+Postgres (Supabase) and S3-compatible object storage, and sends email over
+SMTP.
+
+## Before the first production deploy
+
+1. **Use freshly issued credentials.** Rotate the Flutterwave keys and the
+   database password before going live, and keep them only in the host's
+   secret settings.
+2. **Identify the production database.** Confirm the host and database name
+   with the owner. Never point `DB_*` at a database you can't name.
+3. **Check its roles:**
+
+   ```sql
+   SELECT id, name FROM roles WHERE id = 10 OR name = 'vendor_owner';
+   ```
+
+   Role 10 must be `vendor_owner`, or absent. If role 10 has any other
+   name, migration `20261229000002-system-roles` stops the deploy on purpose.
+   Fix that role first.
+4. **Check stores that point at addresses they don't own.** Keep the result
+   for the incident record; migration `20261229000001` unlinks them.
+
+   ```sql
+   SELECT s.id, s.vendor_id FROM stores s
+   WHERE s.address_id IS NOT NULL AND NOT EXISTS (
+     SELECT 1 FROM addresses a WHERE a.id = s.address_id
+       AND a.addressable_type = 'store' AND a.addressable_id = s.id);
+   ```
+
+5. **Create the two buckets** (see Storage below).
+6. **Fill in every `sync: false` value** in the Render dashboard. The app
+   lists anything missing at boot and refuses to start.
+
+## Build, migrate, start
+
+| Step | Command | Notes |
+|---|---|---|
+| Build | `npm ci --include=dev && npm run build` | Dev dependencies are needed for the Nest CLI, `sequelize-cli` and `ts-node` |
+| Pre-deploy | `npm run db:migrate:deploy` | Runs before the new version goes live. A failure stops the deploy, and the old version keeps serving |
+| Start | `node dist/main.js` | |
+| Health | `GET /api/health` | Returns 503 if the database is unreachable; `status: degraded` if a background job has gone stale |
+
+- Migrations are idempotent, and CI proves they build an empty database (see
+  `.github/workflows/ci.yml`).
+- `sequelize-cli` prints the target as `host/db` before it runs, and refuses
+  to run without `DB_HOST`, `DB_NAME` and `DB_USER`.
+- Never run demo seeders in production. They skip themselves there, and
+  anywhere `ALLOW_DEMO_SEED` isn't `true`.
+- These seeders are safe in production if you need them:
+  - `20260302000000-location-data` (countries, states, cities)
+  - `20260302000001-categories-data`
+  - the attribute seeders
+
+## Environment
+
+`src/config/env.validation.ts` is the source of truth. With
+`NODE_ENV=production`, the app refuses to boot unless all of these are set:
+
+| Variable | Why |
+|---|---|
+| `DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` (+ `DB_SSL=true`) | Database |
+| `APP_URL` | Storefront URL: payment return pages, email links |
+| `CORS_ORIGINS` | Storefront and Shop Admin origins, comma-separated |
+| `TRUST_PROXY` (`1` on Render) | Without it, every user shares one IP for rate limits, so sign-in is limited platform-wide |
+| `FLUTTERWAVE_SECRET_KEY`, `FLUTTERWAVE_SECRET_HASH` | Payments and webhook verification |
+| `MEDIA_STORAGE=s3`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | Uploads (the disk isn't persistent) |
+| `S3_PRIVATE_BUCKET` (≠ `S3_BUCKET`) | KYC documents and digital products |
+| `SMTP_HOST`, `MAIL_FROM` (+ `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_PORT`) | Password reset, order and booking emails |
+
+Recommended:
+- `VENDOR_APP_URL` (Shop Admin links in emails)
+- `PLATFORM_ADMIN_USER_IDS` (platform staff)
+- `S3_ENDPOINT` and `S3_PUBLIC_BASE_URL` for non-AWS storage (Supabase
+  Storage, Cloudflare R2)
+
+## Storage
+
+- **Media bucket (`S3_BUCKET`):** product images, logos and covers. Public
+  reads are allowed; files are served from `S3_PUBLIC_BASE_URL`.
+- **Private bucket (`S3_PRIVATE_BUCKET`):** vendor KYC documents and digital
+  product files.
+  - Block all public access, with no bucket policy that grants reads.
+  - The API is the only reader. It checks who is asking, then streams the
+    file (documents only to the vendor's owner and platform staff; digital
+    files through short-lived download links).
+  - Boot refuses the media bucket as the private bucket.
+- **Credentials:** one access key, limited to these two buckets.
+
+Local disk (`MEDIA_STORAGE=local`, `PRIVATE_FILES_DIR`) is for development
+only. Render's disk is wiped on every deploy and restart.
+
+## Background jobs
+
+These run inside the API process, on timers:
+
+| Job | Every | Does |
+|---|---|---|
+| `email-outbox` | 15 s | Sends queued emails; retries with backoff up to 6 attempts |
+| `checkout-expiry` | 60 s | Expires unpaid checkouts, releases stock, recovers late payments |
+| `booking-reminders` | 10 min | Day-ahead appointment reminders, once each |
+| `delivery-auto-confirm` | 1 h | Confirms deliveries the customer never confirmed |
+
+- A failed run is logged (`Jobs` logger) and retried on the next tick; it no
+  longer crashes the API.
+- `/api/health` shows each job's last success. A job is marked `stale` after
+  three intervals without one.
+- The instance must stay on (`plan: starter`): a free instance sleeps, and
+  the jobs stop.
+- **Keep `numInstances: 1`.** The email outbox is safe on several instances,
+  but the other sweeps haven't been checked for that yet. To scale the web
+  tier, first move the jobs to a separate Render worker.
+
+## Logs
+
+- Logs are JSON on stdout, one line per request, with `X-Request-Id`.
+- Query strings and download tokens are never logged (`loggablePath`).
+- 5xx errors are logged with their stack trace.
+- SQL isn't logged unless `DB_LOG_SQL=true`.
+
+## Not covered here
+
+- Hosting for the storefront (Next.js) and Shop Admin (Nuxt). They need the
+  API URL, `NEXT_PUBLIC_CLIENT_KEY` / `NUXT_PUBLIC_CLIENT_KEY` (publishable
+  `pk_` keys only), and their own `.env.example` values.
+- Error tracking (for example Sentry) and uptime alerts on `/api/health`.

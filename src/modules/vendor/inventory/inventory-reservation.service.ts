@@ -4,7 +4,7 @@ import {
     Logger,
     NotFoundException,
 } from '@nestjs/common';
-import { Op, Transaction } from 'sequelize';
+import { literal, Op, Transaction } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 
 import {
@@ -87,7 +87,15 @@ export class InventoryReservationService {
 
         // ---- 3. Sort by variant_id to establish a global lock order ----
         // Both the *lock* and the *reservation creation* must follow this order.
-        const sorted = [...items].sort((a, b) => a.variant_id - b.variant_id);
+        // Repeated variants are merged so each gets exactly one reservation
+        // (the result map is keyed by variant).
+        const merged = new Map<number, number>();
+        for (const i of items) {
+            merged.set(i.variant_id, (merged.get(i.variant_id) ?? 0) + i.quantity);
+        }
+        const sorted = [...merged.entries()]
+            .map(([variant_id, quantity]) => ({ variant_id, quantity }))
+            .sort((a, b) => a.variant_id - b.variant_id);
 
         // ---- 4. Lock all inventories in variant_id order ----
         const inventories = await this.inventoryRepo.findAll({
@@ -136,6 +144,7 @@ export class InventoryReservationService {
             const reservation = await this.reservationRepo.createWithTransaction(
                 {
                     variant_id: item.variant_id,
+                    inventory_id: inventory.id,
                     cart_item_id: null,
                     quantity: item.quantity,
                     status: ReservationStatusEnum.HELD,
@@ -254,7 +263,7 @@ export class InventoryReservationService {
                 `while releasing reservation ${reservationId} — marking released`,
             );
             await this.reservationRepo.updateWithTransaction(
-                inventory.id,
+                reservation.id,
                 { status: ReservationStatusEnum.RELEASED },
                 t,
             );
@@ -283,7 +292,55 @@ export class InventoryReservationService {
     }
 
     /**
-     * Expire stale HELD reservations. Called by a cron job.
+     * Undo a reservation for a cancelled order, whatever stage it reached:
+     * a HELD one is released; a COMMITTED one (paid, stock already taken)
+     * puts its quantity back into stock. Idempotent: anything else is a
+     * no-op.
+     */
+    async restockReservation(
+        reservationId: number,
+        t: Transaction,
+    ): Promise<void> {
+        const reservation = await this.reservationRepo.findById(reservationId, {
+            transaction: t,
+            lock: t.LOCK.UPDATE,
+        });
+        if (!reservation) return;
+        if (reservation.status === ReservationStatusEnum.HELD) {
+            return this.releaseReservation(reservationId, t);
+        }
+        if (reservation.status !== ReservationStatusEnum.COMMITTED) return;
+
+        const inventory = await this.inventoryRepo.findOne({
+            where: { variant_id: reservation.variant_id },
+            lock: t.LOCK.UPDATE,
+            transaction: t,
+        });
+        if (inventory) {
+            await inventory.update(
+                {
+                    stock_quantity:
+                        Number(inventory.stock_quantity) + Number(reservation.quantity),
+                },
+                { transaction: t },
+            );
+        } else {
+            this.logger.error(
+                `Inventory row missing for variant ${reservation.variant_id} ` +
+                `while restocking reservation ${reservationId}`,
+            );
+        }
+        await reservation.update(
+            { status: ReservationStatusEnum.RELEASED },
+            { transaction: t },
+        );
+    }
+
+    /**
+     * Expire stale HELD cart reservations. Called by the checkout sweep.
+     * Reservations that belong to an order are left alone: their checkout
+     * owns them and releases them when it closes, so a customer who is
+     * still paying never loses the stock.
      * Returns the number of reservations expired.
      */
     async expireStaleReservations(): Promise<number> {
@@ -293,6 +350,11 @@ export class InventoryReservationService {
                 where: {
                     status: ReservationStatusEnum.HELD,
                     expires_at: { [Op.lt]: new Date() },
+                    id: {
+                        [Op.notIn]: literal(
+                            '(SELECT inventory_reservation_id FROM order_items WHERE inventory_reservation_id IS NOT NULL)',
+                        ),
+                    },
                 },
                 lock: t.LOCK.UPDATE,
                 transaction: t,

@@ -119,26 +119,18 @@ module.exports = {
       },
 
       // ---- Polymorphic Feature Links ----
+      // These tables are created in 2026-11 migrations, which add the keys.
       service_booking_id: {
         type: DataTypes.INTEGER,
         allowNull: true,
-        references: { model: 'service_bookings', key: 'id' },
-        onDelete: 'SET NULL',
-        onUpdate: 'CASCADE',
       },
       digital_delivery_id: {
         type: DataTypes.INTEGER,
         allowNull: true,
-        references: { model: 'digital_deliveries', key: 'id' },
-        onDelete: 'SET NULL',
-        onUpdate: 'CASCADE',
       },
       inventory_reservation_id: {
         type: DataTypes.INTEGER,
         allowNull: true,
-        references: { model: 'inventory_reservations', key: 'id' },
-        onDelete: 'SET NULL',
-        onUpdate: 'CASCADE',
       },
 
       // ---- Extra Properties ----

@@ -1,3 +1,7 @@
+import { claimSlug, recordSlugChange, releaseOldSlug } from 'src/modules/public-links/public-slug';
+import { AuditLogModel } from 'src/infrastructure';
+import { pageMeta } from 'src/modules/money/ledger.service';
+import { VendorProductQueryDto } from '../dto/vendor-product-query.dto';
 import {
   Injectable,
   ForbiddenException,
@@ -47,6 +51,9 @@ interface VariantInventoryPayload {
 
 @Injectable()
 export class ProductService extends ProductFormat {
+  /** Vendors see their own cost prices and stock counts. */
+  protected readonly exposeInternalFields = true;
+
   private readonly logger = new Logger(ProductService.name);
 
   constructor(
@@ -109,8 +116,11 @@ export class ProductService extends ProductFormat {
     return product;
   }
 
-  async findAllByVendor(vendorId: number) {
-    return this.productRepo.findByVendorId(vendorId);
+  async findAllByVendor(vendorId: number, query: VendorProductQueryDto = {}) {
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 20;
+    const { rows, count } = await this.productRepo.findByVendorId(vendorId, { ...query, page, limit });
+    return { items: rows, meta: pageMeta(page, limit, count) };
   }
 
   async findAllByStore(storeId: number) {
@@ -125,14 +135,14 @@ export class ProductService extends ProductFormat {
     const { variants, ...productData } = data;
 
     return this.sequelize.transaction(async (t) => {
+      const slug = await claimSlug('product', productData.slug, productData.name, { transaction: t });
+      await releaseOldSlug('product', slug, t);
       const product = await this.productRepo.createWithTransaction(
         {
           ...productData,
+          slug,
           vendor_id: vendorId,
-          product_type:
-            variants?.length && variants.length > 1
-              ? ProductTypeEnum.VARIABLE
-              : ProductTypeEnum.SIMPLE,
+          product_type: resolveProductType(productData.product_type, variants?.length ?? 1),
           status: productData.status ?? ProductStatusEnum.DRAFT,
         },
         t,
@@ -166,7 +176,7 @@ export class ProductService extends ProductFormat {
 
       const created = await this.variantRepo.createWithTransaction(
         {
-          ...variantData,
+          ...serviceFieldsFor(product.product_type, variantData),
           product_id: product.id,
           store_id: product.store_id,
           vendor_id: product.vendor_id,
@@ -366,15 +376,59 @@ export class ProductService extends ProductFormat {
   // UPDATE
   // ============================================================
 
+  /**
+   * The vendor fixed a product the platform took down and asks for another
+   * look. It stays hidden until staff restore it.
+   */
+  async requestReview(vendorId: number, id: number, userId: number) {
+    const product = await this.findOneByVendor(vendorId, id);
+    if (!product.removed_at) {
+      throw new BadRequestException('Only a product Ojalanta took down can be sent for review');
+    }
+    if (product.review_requested_at) {
+      throw new BadRequestException('You already asked for a review. We will email you when it is done.');
+    }
+    await this.sequelize.transaction(async (transaction) => {
+      await product.update({ review_requested_at: new Date() }, { transaction });
+      await AuditLogModel.create(
+        {
+          user_id: userId,
+          action: 'product.review_requested',
+          entity: 'product',
+          entity_id: product.id,
+          old_values: { review_requested_at: null },
+          new_values: { review_requested_at: product.review_requested_at },
+        } as any,
+        { transaction },
+      );
+    });
+    return product;
+  }
+
   async update(vendorId: number, id: number, data: UpdateProductDto) {
     const { variants, ...productData } = data;
     const product = await this.findOneByVendor(vendorId, id);
 
-    const patch = this.compact(productData);
+    const patch: Record<string, unknown> = this.compact(productData);
+    if (productData.product_type !== undefined) {
+      // Physical goods are simple or variable by how many variants they end up with
+      const count = variants?.length ?? (await this.variantRepo.findByProductId(product.id)).length;
+      patch.product_type = resolveProductType(productData.product_type, count);
+    }
 
     return this.sequelize.transaction(async (t) => {
+      // A new web address: the old one keeps leading here
+      if (patch.slug !== undefined) {
+        const slug = await claimSlug('product', String(patch.slug), product.name, { excludeId: product.id, transaction: t });
+        if (slug === product.slug) delete patch.slug;
+        else {
+          patch.slug = slug;
+          await recordSlugChange('product', product.id, product.slug, slug, t);
+        }
+      }
       if (Object.keys(patch).length) {
         await this.productRepo.updateWithTransaction(product.id, patch, t);
+        if (patch.product_type) product.product_type = patch.product_type as ProductTypeEnum;
       }
       if (variants?.length) {
         await this.syncVariants(product, variants, vendorId, t);
@@ -419,7 +473,7 @@ export class ProductService extends ProductFormat {
       if (id && existingById.has(id)) {
         finalKeptIds.add(id);
 
-        const variantPatch = this.compact(variantData);
+        const variantPatch = this.compact(serviceFieldsFor(product.product_type, variantData));
         if (Object.keys(variantPatch).length) {
           await this.variantRepo.updateWithTransaction(id, variantPatch, t);
         }
@@ -441,7 +495,7 @@ export class ProductService extends ProductFormat {
       } else {
         const created = await this.variantRepo.createWithTransaction(
           {
-            ...variantData,
+            ...serviceFieldsFor(product.product_type, variantData),
             product_id: product.id,
             store_id: product.store_id,
             vendor_id: product.vendor_id,
@@ -570,7 +624,9 @@ export class ProductService extends ProductFormat {
         await this.inventoryRepo.zeroOutByVariants(ids, t);
         await this.variantRepo.softDeleteMany(ids, t);
       }
-      await this.productRepo.deleteById(id);
+      // Inside the transaction: outside it, this waits on the locks the
+      // variant updates above hold, and the request never returns.
+      await this.productRepo.delete({ where: { id }, transaction: t });
 
       return { success: true, message: 'Product deleted successfully' };
     });
@@ -772,4 +828,17 @@ export class ProductService extends ProductFormat {
     }
     return out;
   }
+}
+
+/** service and digital stay as sent; anything else is physical goods: variable with several variants, else simple. */
+export function resolveProductType(requested: string | undefined | null, variantCount: number): ProductTypeEnum {
+  if (requested === ProductTypeEnum.SERVICE || requested === ProductTypeEnum.DIGITAL) return requested;
+  return variantCount > 1 ? ProductTypeEnum.VARIABLE : ProductTypeEnum.SIMPLE;
+}
+
+/** Booking length and capacity belong to services; other products never store them. */
+export function serviceFieldsFor<T extends Record<string, unknown>>(type: string, data: T): T {
+  if (type === ProductTypeEnum.SERVICE) return data;
+  const { service_duration_minutes: _d, service_capacity: _c, ...rest } = data as any;
+  return rest as T;
 }

@@ -1,3 +1,6 @@
+import { VendorScope } from 'src/modules/user/permission/vendor-scope.decorator';
+import { Permissions } from 'src/modules/user/permission/permissions.decorator';
+import { MediaModel } from 'src/infrastructure';
 // product-media.controller.ts
 import {
     Controller,
@@ -10,8 +13,11 @@ import {
     Req,
     UploadedFiles,
     ParseIntPipe,
+    Delete,
+    NotFoundException,
 } from '@nestjs/common';
 import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
+import { imageUploadOptions } from '../media/image-upload';
 import {
     ApiBearerAuth,
     ApiTags,
@@ -30,6 +36,7 @@ import { MediaUploadService } from '../media/services';
 @ApiTags('Vendor - Products Media')
 @Controller('/products')
 @UseGuards(TokenAuthGuard, PermissionsGuard)
+@VendorScope('product', 'id')
 export class ProductMediaController {
     constructor(
         private productService: ProductService,
@@ -52,7 +59,7 @@ export class ProductMediaController {
     //         },
     //     },
     // })
-    // @UseInterceptors(FileInterceptor('gallery'))
+    // @UseInterceptors(FileInterceptor('gallery', imageUploadOptions()))
     // async uploadLogo(
     //     @Param('id') id: number,
     //     @UploadedFile() file: Express.Multer.File,
@@ -94,7 +101,7 @@ export class ProductMediaController {
             },
         },
     })
-    @UseInterceptors(FileInterceptor('featured'))
+    @UseInterceptors(FileInterceptor('featured', imageUploadOptions()))
     async uploadCover(
         @Param('id', ParseIntPipe) id: string,
         // @Param('vendorId', ParseIntPipe) vendorId: number,
@@ -138,7 +145,7 @@ export class ProductMediaController {
             },
         },
     })
-    @UseInterceptors(FilesInterceptor('images', 10))
+    @UseInterceptors(FilesInterceptor('images', 10, imageUploadOptions(10)))
     async uploadGallery(
         @Param('id') id: string,
         @UploadedFiles() files: Express.Multer.File[],
@@ -165,5 +172,18 @@ export class ProductMediaController {
             data: media,
             message: `${media.length} images uploaded successfully`,
         };
+    }
+
+    @Delete(':id/gallery/:mediaId')
+    @Permissions('product:update')
+    @ApiOperation({ summary: "Remove one of the product's photos (the file is deleted too)" })
+    async removeGalleryImage(
+        @Param('id', ParseIntPipe) id: number,
+        @Param('mediaId', ParseIntPipe) mediaId: number,
+    ) {
+        const media = await MediaModel.findOne({ where: { id: mediaId, entity_type: 'product', entity_id: id } });
+        if (!media) throw new NotFoundException('Photo not found');
+        await this.mediaUploadService.remove(media);
+        return { removed: mediaId };
     }
 }

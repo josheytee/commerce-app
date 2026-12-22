@@ -9,6 +9,8 @@ import {
   ParseIntPipe,
   Patch,
   Post,
+  HttpCode,
+  HttpStatus,
   Query,
   Req,
   UseGuards,
@@ -23,6 +25,7 @@ import {
 } from '@nestjs/swagger';
 
 import { OrderService } from '../order.service';
+import { customerOrderView } from '../order-views';
 import {
   CheckoutSessionModel,
   OrderItemModel,
@@ -39,16 +42,21 @@ import {
   RequestCancellationDto,
   SearchOrdersQueryDto,
 } from '../dto';
-import { CustomerJwtGuard } from 'src/shared/guards';
 import { AuthenticatedRequest, requireCustomerId } from 'src/modules/auth';
-import { CustomerJwtAuthGuard } from 'src/modules/auth/jwt-auth.guard';
+import { SensitiveRateLimit } from 'src/shared/rate-limit/rate-limit';
+import { CheckoutPaymentService, CheckoutPaymentStatus } from '../payments/checkout-payment.service';
+import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
 
 @ApiTags('Customer · Orders')
 @ApiBearerAuth()
-@UseGuards(CustomerJwtAuthGuard)
+// Session-checked, so logout and revocation take effect at once.
+@UseGuards(TokenAuthGuard)
 @Controller('orders')
 export class CustomerOrderController {
-  constructor(private readonly orderService: OrderService) { }
+  constructor(
+    private readonly orderService: OrderService,
+    private readonly checkoutPayments: CheckoutPaymentService,
+  ) { }
 
   // ============================================================
   // CHECKOUT CREATION
@@ -70,11 +78,11 @@ export class CustomerOrderController {
     payment_url: string | null;
   }> {
     const customerId = requireCustomerId(req);
-    console.log(customerId, dto, 'customerId')
     return this.orderService.createCheckoutFromCart(
       customerId,
       dto.shipping_address_id,
       dto.idempotency_key,
+      dto.attribution,
     );
   }
 
@@ -112,7 +120,7 @@ export class CustomerOrderController {
     @Req() req: AuthenticatedRequest,
     @Query() query: PaginationQueryDto,
   ): Promise<{
-    orders: OrderModel[];
+    orders: unknown[];
     total: number;
     page: number;
     limit: number;
@@ -130,7 +138,7 @@ export class CustomerOrderController {
     );
 
     return {
-      orders: result.rows,
+      orders: result.rows.map(customerOrderView),
       total: result.count,
       page,
       limit,
@@ -144,12 +152,13 @@ export class CustomerOrderController {
   async search(
     @Req() req: AuthenticatedRequest,
     @Query() query: SearchOrdersQueryDto,
-  ): Promise<OrderModel[]> {
+  ): Promise<unknown[]> {
     const customerId = requireCustomerId(req);
-    return this.orderService.searchCustomerOrders(customerId, {
+    const rows = await this.orderService.searchCustomerOrders(customerId, {
       status: query.status,
       orderReference: query.order_reference,
     });
+    return rows.map(customerOrderView);
   }
 
   @Get('summary')
@@ -170,10 +179,23 @@ export class CustomerOrderController {
   async findOne(
     @Req() req: AuthenticatedRequest,
     @Param('id', ParseIntPipe) id: number,
-  ): Promise<OrderModel> {
+  ): Promise<unknown> {
     const customerId = requireCustomerId(req);
     // findOneByCustomerId enforces ownership — no extra check needed
-    return this.orderService.findOneByCustomerId(customerId, id);
+    return customerOrderView(await this.orderService.findOneByCustomerId(customerId, id));
+  }
+
+  @Get(':id/invoice')
+  @ApiOperation({
+    summary: 'Invoice for a paid order',
+    description: 'Issued by the vendor to the customer. 409 until the order is paid.',
+  })
+  @ApiResponse({ status: 409, description: 'The order is not paid yet' })
+  async getInvoice(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    return this.orderService.getInvoice(id, { customerId: requireCustomerId(req) });
   }
 
   @Get(':id/tracking')
@@ -221,6 +243,24 @@ export class CustomerOrderController {
     );
   }
 
+  @Post(':id/handover-code')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Email a new handover code',
+    description: 'For orders out for delivery or ready for pickup; at most once a minute. The old code stops working.',
+  })
+  resendHandoverCode(@Req() req: AuthenticatedRequest, @Param('id', ParseIntPipe) id: number) {
+    return this.orderService.resendHandoverCode(id, requireCustomerId(req));
+  }
+
+  @Post(':id/confirm-received')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Confirm you have the order (delivered, or collected for pickup)' })
+  @ApiOkResponse({ type: OrderModel })
+  confirmReceived(@Req() req: AuthenticatedRequest, @Param('id', ParseIntPipe) id: number) {
+    return this.orderService.confirmReceived(id, requireCustomerId(req));
+  }
+
   @Patch(':id/request-cancel')
   @ApiOperation({
     summary: 'Request cancellation for vendor approval',
@@ -247,6 +287,21 @@ export class CustomerOrderController {
       customerId,
       dto.reason,
     );
+  }
+
+  @Post(':id/check-payment')
+  @SensitiveRateLimit()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Ask Flutterwave now whether an unpaid order was paid, and confirm it if so',
+  })
+  async checkPayment(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseIntPipe) id: number,
+  ): Promise<CheckoutPaymentStatus> {
+    const order = await this.orderService.findOneByCustomerId(requireCustomerId(req), id);
+    if (!order) throw new NotFoundException(`Order ${id} not found`);
+    return this.checkoutPayments.checkNow(order.checkout_session_id);
   }
 
   @Post(':id/retry-payment')

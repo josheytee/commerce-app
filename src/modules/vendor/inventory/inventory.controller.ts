@@ -1,3 +1,5 @@
+import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
+import { PlatformAdminGuard } from 'src/shared/guards/platform-admin.guard';
 // src/modules/inventory/controllers/inventory.controller.ts
 import {
   Body,
@@ -37,6 +39,8 @@ import {
 @ApiBearerAuth()
 // @UseGuards(AdminJwtGuard)
 @Controller('admin/inventories')
+// Platform-admin only until a proper admin module exists.
+@UseGuards(TokenAuthGuard, PlatformAdminGuard)
 export class InventoryController {
   constructor(private readonly inventoryService: InventoryService) { }
 

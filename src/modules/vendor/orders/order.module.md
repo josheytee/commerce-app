@@ -353,9 +353,11 @@ Every vendor endpoint:
 
 **Ship**
 `PATCH /vendors/:vendorId/orders/:orderId/ship`
-→ `OrderService.shipOrder(orderId, trackingNumber, carrier)`
+→ `OrderService.shipOrder(orderId, trackingNumber, carrier, riderId?)`
 
 - Guard: `CONFIRMED` or `PROCESSING`.
+- Guard: if a rider is assigned, only that rider's pickup (`RiderService.pickup`
+  passes `riderId`) ships it. A courier ship gets 409 until the rider is removed.
 - Move order to `OUT_FOR_DELIVERY`, set `shipped_at`.
 - Insert `ShipmentModel`.
 - Move all items to `SHIPPED`. Log history.
@@ -419,7 +421,8 @@ Every vendor endpoint:
 
 | Method | Path                                                              | Purpose                         |
 | ------ | ----------------------------------------------------------------- | ------------------------------- |
-| GET    | `/vendors/:vendorId/orders/stats`                                 | Aggregate stats                 |
+| GET    | `/vendors/:vendorId/orders/stats`                                 | Counts by status; money over sold orders |
+| GET    | `/vendors/:vendorId/orders/sales?days=30`                         | Sales per Lagos day, best sellers |
 | GET    | `/vendors/:vendorId/orders`                                       | List vendor orders              |
 | GET    | `/vendors/:vendorId/orders/:orderId`                              | Order details                   |
 | PATCH  | `/vendors/:vendorId/orders/:orderId/status`                       | Update status (validated)       |
@@ -549,7 +552,7 @@ Closes the return window and prevents stale pending orders.
 11. **Partial refunds** — an order item can be refunded independently.
 12. **Order splitting** — a single order shipped from multiple warehouses (once locations exist).
 13. **Digital deliverables** — `createDigitalDelivery` creates a placeholder row; actual file/URL resolution belongs in a `DigitalDeliveryService`.
-14. **Analytics** — `getVendorStats` works, but daily/weekly aggregations for dashboards are not implemented.
+14. **Analytics** — `VendorSalesService`: `stats` (counts by status; money over sold orders, valued as the ledger values them: amount paid less refunds) and `sales` (per Lagos day, the period before, top 5 products). "Sold" = `SOLD_STATUSES`: paid and not cancelled or fully refunded. The ledger stays the record of what is owed.
 
 ---
 

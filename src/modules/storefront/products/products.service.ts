@@ -1,6 +1,7 @@
 // services/product.service.ts
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { ProductRepository } from 'src/infrastructure/database/repositories';
+import { productCanSell } from 'src/infrastructure/database/selling-vendor';
 import {
     CreateProductDto,
     ProductResponseDto,
@@ -42,6 +43,7 @@ export class ProductService extends ProductFormat {
             minRating,
             inStock,
             include,
+            vendorCategoryId,
         } = query;
 
         // Build filter conditions
@@ -68,6 +70,11 @@ export class ProductService extends ProductFormat {
             where.vendor_id = vendorId;
         }
 
+        // Vendors in a business category
+        if (vendorCategoryId) {
+            where.vendorCategoryId = vendorCategoryId;
+        }
+
         // Apply store filter
         if (storeId) {
             where.store_id = storeId;
@@ -83,10 +90,10 @@ export class ProductService extends ProductFormat {
             where.minRating = minRating;
         }
 
-        // Apply stock filter
-        // if (inStock !== undefined) {
-        //     where.inStock = inStock;
-        // }
+        // Apply stock filter (services and digital items are always available)
+        if (inStock !== undefined) {
+            where.inStock = inStock;
+        }
 
         // Parse fields selection
         const selectedFields = fields?.split(',').map((f) => f.trim()) || [];
@@ -138,6 +145,23 @@ export class ProductService extends ProductFormat {
         };
     }
 
+    /**
+     * The given products that the storefront may show (published, active,
+     * from a selling vendor), formatted like list items, in the order given.
+     */
+    async getVisibleByIds(ids: number[]): Promise<ProductResponseDto[]> {
+        if (ids.length === 0) return [];
+        const { rows } = await this.productRepository.findProductsWithFilters({
+            where: { ids },
+            sortBy: 'created_at',
+            sortOrder: 'DESC',
+            limit: ids.length,
+            offset: 0,
+        });
+        const byId = new Map(rows.map((p) => [p.id, this.formatProductResponse(p)]));
+        return ids.map((id) => byId.get(id)).filter((p): p is ProductResponseDto => !!p);
+    }
+
     // ==================== FILTER HELPER METHODS ====================
 
     private applyFilterConditions(where: any, filter?: ProductFilterType): void {
@@ -180,7 +204,7 @@ export class ProductService extends ProductFormat {
             include: includeRelations,
         });
 
-        if (!product) {
+        if (!product || !(await isPubliclyVisible(product))) {
             throw new NotFoundException(`Product with ID ${id} not found`);
         }
 
@@ -198,7 +222,7 @@ export class ProductService extends ProductFormat {
             include: includeRelations,
         });
 
-        if (!product) {
+        if (!product || !(await isPubliclyVisible(product))) {
             throw new NotFoundException(`Product with slug "${slug}" not found`);
         }
 
@@ -237,4 +261,23 @@ export class ProductService extends ProductFormat {
             throw new NotFoundException(`Product with ID ${id} not found`);
         }
     }
+}
+
+/**
+ * Only published, active products of a selling (verified, not suspended)
+ * vendor, in a store the platform hasn't suspended, and not taken down by
+ * staff, are shown.
+ */
+async function isPubliclyVisible(product: {
+    status?: string;
+    is_active?: boolean;
+    vendor_id?: number;
+    store_id?: number;
+    removed_at?: Date | null;
+}): Promise<boolean> {
+    return (
+        product.status === 'published' &&
+        product.is_active !== false &&
+        (await productCanSell(product))
+    );
 }

@@ -28,6 +28,7 @@ lerna-debug.log*
 .settings/
 *.sublime-workspace
 uploads/*
+storage/private/
 
 # IDE - VSCode
 .vscode/*
@@ -38,11 +39,8 @@ uploads/*
 
 # dotenv environment variable files
 .env
-.env.development.local
-.env.test.local
-.env.production.local
-.env.local
-.env.prod
+.env.*
+!.env.example
 
 # temp directory
 .temp

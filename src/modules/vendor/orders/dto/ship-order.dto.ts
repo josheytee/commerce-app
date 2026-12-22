@@ -5,6 +5,7 @@ import {
     IsNumber,
     IsOptional,
     IsString,
+    Matches,
     MaxLength,
     Min,
 } from 'class-validator';
@@ -44,4 +45,18 @@ export class ShipOrderDto {
     @IsNumber()
     @Min(0)
     weight?: number;
+}
+export class HandoverCodeDto {
+    @ApiProperty({ example: '048213', description: "The 6-digit code from the customer's email" })
+    @IsString()
+    @Matches(/^\d{6}$/, { message: 'code must be 6 digits' })
+    code: string;
+}
+
+export class OptionalHandoverCodeDto {
+    @ApiProperty({ required: false, example: '048213', description: 'Needed when the customer collects a pickup order' })
+    @IsOptional()
+    @IsString()
+    @Matches(/^\d{6}$/, { message: 'code must be 6 digits' })
+    code?: string;
 }

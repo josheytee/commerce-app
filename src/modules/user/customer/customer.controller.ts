@@ -1,3 +1,5 @@
+import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
+import { PlatformAdminGuard } from 'src/shared/guards/platform-admin.guard';
 import {
   Controller,
   Get,
@@ -6,6 +8,7 @@ import {
   Param,
   Patch,
   Delete,
+  UseGuards,
 } from '@nestjs/common';
 import { CustomerService } from './customer.service';
 import { CustomerModel } from 'src/infrastructure';
@@ -13,6 +16,8 @@ import { ApiTags } from '@nestjs/swagger';
 
 @Controller('customers')
 @ApiTags('Customers')
+// Platform-admin only until a proper admin module exists.
+@UseGuards(TokenAuthGuard, PlatformAdminGuard)
 export class CustomerController {
   constructor(private readonly customerService: CustomerService) { }
 

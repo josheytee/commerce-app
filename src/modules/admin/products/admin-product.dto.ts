@@ -1,0 +1,82 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import {
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+} from 'class-validator';
+
+export const PRODUCT_VIEWS = [
+  'reported',
+  'review_requested',
+  'removed',
+  'all',
+] as const;
+export type ProductView = (typeof PRODUCT_VIEWS)[number];
+
+export class AdminProductQueryDto {
+  @ApiPropertyOptional({
+    enum: PRODUCT_VIEWS,
+    description:
+      'reported: open reports (most reported first); review_requested: taken down, vendor asked for another look; removed: taken down; all: every product. Default reported.',
+  })
+  @IsOptional()
+  @IsIn(PRODUCT_VIEWS as unknown as string[])
+  view?: ProductView;
+
+  @ApiPropertyOptional({ description: 'Product name or web address' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  search?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  vendor_id?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  store_id?: number;
+
+  @ApiPropertyOptional({ default: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @ApiPropertyOptional({ default: 20 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+}
+
+export class ProductNoteDto {
+  @ApiPropertyOptional({ description: 'Optional note kept in the audit log' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  reason?: string;
+}
+
+export class ProductReasonDto {
+  @ApiProperty({
+    description: 'Why; the vendor sees it and it is kept in the audit log',
+  })
+  @IsString()
+  @MinLength(3)
+  @MaxLength(1000)
+  reason: string;
+}

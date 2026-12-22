@@ -1,5 +1,10 @@
+import { vendorPublicLink } from 'src/modules/public-links/public-status';
+import { checkVendorSlug, claimSlug, recordSlugChange, releaseOldSlug } from 'src/modules/public-links/public-slug';
+import { AuditLogModel } from 'src/infrastructure';
+import { OWNER_ROLE_ID } from 'src/modules/user/permission/permissions.guard';
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -10,11 +15,19 @@ import {
   MediaModel,
   UserModel,
   CategoryModel,
+  ProductModel,
+  StoreModel,
 } from 'src/infrastructure';
 import { Sequelize } from 'sequelize-typescript';
 import { RoleRepository } from '../../user/role/role.repository';
 import { UserVendorRoleRepository } from '../../user/user-vendor-role/user-vendor-role.repository';
-import { CreateVendorDto, VendorFilterDto, VendorListResponseDto } from './dto';
+import {
+  CreateVendorDto,
+  stripVendorProtectedFields,
+  VendorFilterDto,
+  VendorListResponseDto,
+} from './dto';
+import { VendorStatusEnum } from 'src/shared';
 import { MediaRepository } from 'src/infrastructure/database/repositories';
 
 @Injectable()
@@ -30,6 +43,7 @@ export class VendorService {
   async create(
     createVendorDto: Partial<CreateVendorDto>,
   ): Promise<VendorModel> {
+    await this.assertCategory(createVendorDto.category_id);
     // Check if vendor already exists
     const transaction = await this._sequelize.transaction();
     try {
@@ -41,6 +55,7 @@ export class VendorService {
       //   throw new Error('User already has a vendor account');
       // }
       const vendorData = {
+        // Protected fields are stripped below, then set to safe defaults.
         //   business_name: createVendorDto.business_name,
         //   business_phone: createVendorDto.business_phone,
         //   business_email: createVendorDto.business_email,
@@ -66,7 +81,10 @@ export class VendorService {
         //   metadata: createVendorDto.metadata || {},
         //   user_id: createVendorDto.user_id,
         //   category_id: createVendorDto.category_id,
-        ...createVendorDto,
+        ...stripVendorProtectedFields(createVendorDto),
+        user_id: createVendorDto.user_id,
+        status: VendorStatusEnum.PENDING,
+        is_verified: false,
       };
 
       // Remove undefined values
@@ -76,7 +94,14 @@ export class VendorService {
         }
       });
 
-      console.log('Creating vendor with data:', vendorData);
+
+      (vendorData as any).slug = await claimSlug(
+        'vendor',
+        createVendorDto.slug,
+        createVendorDto.business_name ?? '',
+        { transaction },
+      );
+      await releaseOldSlug('vendor', (vendorData as any).slug, transaction);
 
       const vendor = await this.vendorRepository.createWithTransaction(
         vendorData,
@@ -84,7 +109,10 @@ export class VendorService {
       );
 
       // 3. 🔑 ATTACH OWNER ROLE - This is where it belongs!
-      const ownerRole = await this.roleRepository.findById(1);
+      const ownerRole = await this.roleRepository.findOne({
+        where: { id: OWNER_ROLE_ID },
+        transaction,
+      });
 
       if (!ownerRole) {
         throw new BadRequestException(
@@ -125,9 +153,36 @@ export class VendorService {
   }
 
   async getVendor(id: number): Promise<VendorModel> {
-    const vendor = await this.vendorRepository.findWithFullDetails(id);
+    const vendor = await this.vendorRepository.findPublicProfile(id);
     if (!vendor) {
-      throw new NotFoundException('VendorModel not found');
+      throw new NotFoundException('Vendor not found');
+    }
+    return vendor;
+  }
+
+  /** The business for its own members (any status, with contact details). */
+  async getMemberProfile(id: number): Promise<VendorModel> {
+    const vendor = await this.vendorRepository.findMemberProfile(id);
+    if (!vendor) {
+      throw new NotFoundException('Vendor not found');
+    }
+    // Why Ojalanta rejected or suspended it, so the business knows what to fix
+    if (vendor.status === 'rejected' || vendor.status === 'suspended') {
+      const decision = await AuditLogModel.findOne({
+        where: { entity: 'vendor', entity_id: id, action: vendor.status === 'rejected' ? 'vendor.reject' : 'vendor.suspend' },
+        order: [['created_at', 'DESC'], ['id', 'DESC']],
+      });
+      vendor.setDataValue('status_reason' as any, (decision?.new_values as any)?.reason ?? null);
+    }
+    // The shop's storefront link, and whether shoppers can open it yet
+    vendor.setDataValue('public_link' as any, vendorPublicLink(vendor));
+    return vendor;
+  }
+
+  async getVendorBySlug(slug: string): Promise<VendorModel> {
+    const vendor = await this.vendorRepository.findPublicProfileBySlug(slug);
+    if (!vendor) {
+      throw new NotFoundException('Vendor not found');
     }
     return vendor;
   }
@@ -192,21 +247,68 @@ export class VendorService {
   }
 
   async update(id: number, data: Partial<VendorModel>): Promise<VendorModel> {
-    const [affectedCount, [updatedVendor]] = await this.vendorRepository.update(
-      id,
-      data,
-    );
-    if (affectedCount === 0) {
-      throw new NotFoundException('VendorModel not found');
+    if (data.category_id !== undefined && data.category_id !== null) {
+      const current = await VendorModel.findByPk(id, { attributes: ['id', 'category_id'] });
+      // Keeping a category staff have since hidden is fine; moving to one is not
+      if (current?.category_id !== Number(data.category_id)) await this.assertCategory(data.category_id);
     }
-    return updatedVendor;
+    const changes = stripVendorProtectedFields(data) as Partial<VendorModel>;
+    return this._sequelize.transaction(async (transaction) => {
+      // A new web address: links to the old one keep working
+      if (changes.slug !== undefined) {
+        const current = await VendorModel.findByPk(id, { attributes: ['id', 'slug', 'business_name'], transaction });
+        if (!current) throw new NotFoundException('VendorModel not found');
+        // The vendor picked it: say so when it can't be had, rather than add "-2"
+        const check = await checkVendorSlug(id, String(changes.slug ?? ''), transaction);
+        if (!check.available) {
+          const message = check.suggestion
+            ? `${check.reason} Try "${check.suggestion}".`
+            : (check.reason as string);
+          const errors = [{ field: 'slug', message, suggestion: check.suggestion }];
+          if (check.suggestion) throw new ConflictException({ message, errors });
+          throw new BadRequestException({ message, errors });
+        }
+        if (check.is_current) delete changes.slug;
+        else {
+          changes.slug = check.slug;
+          await recordSlugChange('vendor', id, current.slug, check.slug, transaction);
+        }
+      }
+      const [affectedCount, [updatedVendor]] = await VendorModel.update(changes as any, {
+        where: { id },
+        returning: true,
+        transaction,
+      });
+      if (affectedCount === 0) {
+        throw new NotFoundException('VendorModel not found');
+      }
+      return updatedVendor;
+    });
   }
 
+  /** A business can only pick a category that exists and is shown. */
+  private async assertCategory(categoryId: number | null | undefined): Promise<void> {
+    if (categoryId === undefined || categoryId === null) return;
+    const category = await CategoryModel.findOne({
+      where: { id: Number(categoryId), is_active: true },
+      attributes: ['id'],
+    });
+    if (!category) throw new BadRequestException('Choose one of the listed categories');
+  }
+
+  /**
+   * Closes a vendor: its products leave the storefront and it and its
+   * stores are soft-deleted. Nothing is erased, so orders, payouts and
+   * the audit trail keep their vendor.
+   */
   async delete(id: number): Promise<void> {
-    const affectedCount = await this.vendorRepository.deleteById(id);
-    if (affectedCount === 0) {
-      throw new NotFoundException('VendorModel not found');
-    }
+    await this._sequelize.transaction(async (transaction) => {
+      const vendor = await VendorModel.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!vendor) throw new NotFoundException('Vendor not found');
+      await ProductModel.update({ is_active: false }, { where: { vendor_id: id }, transaction });
+      await StoreModel.destroy({ where: { vendor_id: id }, transaction });
+      await vendor.destroy({ transaction });
+    });
   }
 
   // Transaction example

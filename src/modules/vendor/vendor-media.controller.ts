@@ -1,3 +1,4 @@
+import { VendorScope } from 'src/modules/user/permission/vendor-scope.decorator';
 // vendor-media.controller.ts
 import {
     Controller,
@@ -10,6 +11,7 @@ import {
     Req,
 } from '@nestjs/common';
 import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
+import { imageUploadOptions } from './media/image-upload';
 import { MediaUploadService } from 'src/modules/vendor/media/services/media-upload.service';
 import {
     ApiBearerAuth,
@@ -23,11 +25,30 @@ import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
 import { PermissionsGuard } from 'src/modules/user/permission/permissions.guard';
 import { VendorService } from './onboarding/vendor.service';
 import { MediaTypeEnum } from 'src/shared';
+import { Op } from 'sequelize';
+import { MediaModel } from 'src/infrastructure/database/models/media.model';
+
+/**
+ * A vendor has one logo and one cover. The new image becomes the primary one
+ * (the vendor's `logo` / `cover_image` associations only read primary media)
+ * and earlier ones of this type are dropped, so an old image can't come back.
+ * (The stored files stay; only the records go.)
+ */
+async function keepOnly(vendorId: number, type: MediaTypeEnum, keepId: number) {
+    await MediaModel.sequelize!.transaction(async (transaction) => {
+        await MediaModel.destroy({
+            where: { entity_type: 'vendor', entity_id: vendorId, type, id: { [Op.ne]: keepId } },
+            transaction,
+        });
+        await MediaModel.update({ is_primary: true }, { where: { id: keepId }, transaction });
+    });
+}
 
 @ApiBearerAuth()
 @ApiTags('Vendor Management')
 @Controller('vendors')
 @UseGuards(TokenAuthGuard, PermissionsGuard)
+@VendorScope('vendor', 'id')
 export class VendorMediaController {
     constructor(
         private vendorService: VendorService,
@@ -50,7 +71,7 @@ export class VendorMediaController {
             },
         },
     })
-    @UseInterceptors(FileInterceptor('logo'))
+    @UseInterceptors(FileInterceptor('logo', imageUploadOptions()))
     async uploadLogo(
         @Param('id') id: number,
         @UploadedFile() file: Express.Multer.File,
@@ -72,6 +93,7 @@ export class VendorMediaController {
             MediaTypeEnum.VENDOR_LOGO,
             req.user.id,
         );
+        await keepOnly(+id, MediaTypeEnum.VENDOR_LOGO, media.id);
 
         return media;
     }
@@ -92,7 +114,7 @@ export class VendorMediaController {
             },
         },
     })
-    @UseInterceptors(FileInterceptor('cover'))
+    @UseInterceptors(FileInterceptor('cover', imageUploadOptions()))
     async uploadCover(
         @Param('id') id: string,
         @UploadedFile() file: Express.Multer.File,
@@ -109,6 +131,7 @@ export class VendorMediaController {
             MediaTypeEnum.VENDOR_COVER,
             req.user.id,
         );
+        await keepOnly(+id, MediaTypeEnum.VENDOR_COVER, media.id);
 
         return {
             media,
@@ -134,7 +157,7 @@ export class VendorMediaController {
     //         },
     //     },
     // })
-    // @UseInterceptors(FilesInterceptor('images', 10))
+    // @UseInterceptors(FilesInterceptor('images', 10, imageUploadOptions(10)))
     // async uploadGallery(
     //     @Param('id') id: string,
     //     @UploadedFiles() files: Express.Multer.File[],

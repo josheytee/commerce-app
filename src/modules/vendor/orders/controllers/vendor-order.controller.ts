@@ -1,3 +1,6 @@
+import { pageMeta } from 'src/modules/money/ledger.service';
+import { VendorSalesService } from '../vendor-sales.service';
+import { SalesQueryDto } from '../dto/sales-query.dto';
 // src/modules/order/controllers/vendor-order.controller.ts
 import {
   BadRequestException,
@@ -26,18 +29,19 @@ import {
 import { OrderService } from '../order.service';
 import { OrderItemModel, OrderModel } from 'src/infrastructure';
 import { OrderStatusEnum } from 'src/shared';
-import { VendorRepository } from 'src/infrastructure/database/repositories';
 
 import {
   AddShipmentEventDto,
   FulfillOrderItemDto,
+  HandoverCodeDto,
+  OptionalHandoverCodeDto,
   ShipOrderDto,
   UpdateOrderStatusDto,
   VendorCancelOrderDto,
   VendorOrdersQueryDto,
 } from '../dto';
-import { assertUserOwnsVendor, AuthenticatedRequest } from 'src/modules/auth';
-import { VendorJwtGuard } from 'src/shared/guards';
+import { AuthenticatedRequest } from 'src/modules/auth';
+import { Permissions } from 'src/modules/user/permission/permissions.decorator';
 import { PermissionsGuard } from 'src/modules/user/permission/permissions.guard';
 import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
 
@@ -45,15 +49,15 @@ import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
 // VENDOR ORDER CONTROLLER
 // ============================================================
 // Notes:
-//   - A user can own multiple vendors. The path vendorId is verified
-//     against ownership on every request.
-//   - Ownership failures return 404 (not 403) to prevent ID enumeration.
+//   - PermissionsGuard checks the path vendorId: owners pass; staff need
+//     order:view to read, order:update to process and hand over, and
+//     order:cancel to cancel (it refunds the customer). Non-members get 404.
+//   - Orders of another vendor return 404 (not 403) to prevent ID enumeration.
 //   - Status transitions are validated at the controller AND in the service.
 // ============================================================
 
 @ApiTags('Vendor · Orders')
 @ApiBearerAuth()
-// @UseGuards(VendorJwtGuard)
 @UseGuards(TokenAuthGuard, PermissionsGuard)
 @ApiParam({
   name: 'vendorId',
@@ -64,7 +68,7 @@ import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
 export class VendorOrderController {
   constructor(
     private readonly orderService: OrderService,
-    private readonly vendorRepo: VendorRepository,
+    private readonly sales: VendorSalesService,
   ) { }
 
   // ============================================================
@@ -72,14 +76,26 @@ export class VendorOrderController {
   // ============================================================
 
   @Get('stats')
-  @ApiOperation({ summary: 'Aggregate stats for the vendor' })
+  @Permissions('order:view')
+  @ApiOperation({
+    summary: 'Order counts by status, and sales over paid orders',
+    description:
+      'Counts cover every order. Money (total_revenue, platform_fees, net_earnings, average_order_value) covers only ' +
+      'orders that were paid and not cancelled or fully refunded, valued as the ledger values them: amount paid less refunds.',
+  })
   @ApiOkResponse({ description: 'Order statistics for the vendor' })
-  async getStats(
-    @Req() req: AuthenticatedRequest,
-    @Param('vendorId', ParseIntPipe) vendorId: number,
-  ) {
-    await assertUserOwnsVendor(req, vendorId, this.vendorRepo);
-    return this.orderService.getVendorStats(vendorId);
+  async getStats(@Param('vendorId', ParseIntPipe) vendorId: number) {
+    return this.sales.stats(vendorId);
+  }
+
+  @Get('sales')
+  @Permissions('order:view')
+  @ApiOperation({
+    summary: 'Sales per day and best sellers',
+    description: 'Paid orders (not cancelled or fully refunded) per Lagos day over the last `days` days, the period before for comparison, and the top 5 products by units.',
+  })
+  async getSales(@Param('vendorId', ParseIntPipe) vendorId: number, @Query() q: SalesQueryDto) {
+    return this.sales.sales(vendorId, q.days ?? 30);
   }
 
   // ============================================================
@@ -87,6 +103,7 @@ export class VendorOrderController {
   // ============================================================
 
   @Get()
+  @Permissions('order:view')
   @ApiOperation({ summary: 'List orders for the vendor' })
   @ApiQuery({ name: 'status', required: false, enum: OrderStatusEnum })
   @ApiOkResponse({ type: [OrderModel] })
@@ -95,8 +112,6 @@ export class VendorOrderController {
     @Param('vendorId', ParseIntPipe) vendorId: number,
     @Query() query: VendorOrdersQueryDto,
   ) {
-    await assertUserOwnsVendor(req, vendorId, this.vendorRepo);
-
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
 
@@ -106,23 +121,11 @@ export class VendorOrderController {
       page,
       limit,
     );
-    return {
-      items: result.rows,
-
-      meta: {
-        count: result.count,
-      },
-    };
-    // return {
-    //   orders: result.rows,
-    //   total: result.count,
-    //   page,
-    //   limit,
-    //   total_pages: Math.ceil(result.count / limit),
-    // };
+    return { items: result.rows, meta: pageMeta(page, limit, result.count) };
   }
 
   @Get(':orderId')
+  @Permissions('order:view')
   @ApiOperation({ summary: 'Get a single order' })
   @ApiOkResponse({ type: OrderModel })
   @ApiResponse({ status: 404, description: 'Order not found for this vendor' })
@@ -131,11 +134,20 @@ export class VendorOrderController {
     @Param('vendorId', ParseIntPipe) vendorId: number,
     @Param('orderId', ParseIntPipe) orderId: number,
   ): Promise<OrderModel> {
-    await assertUserOwnsVendor(req, vendorId, this.vendorRepo);
-
     const order = await this.orderService.findOrderById(orderId);
     this.assertOrderBelongsToVendor(order, vendorId);
     return order;
+  }
+
+  @Get(':orderId/invoice')
+  @Permissions('order:view')
+  @ApiOperation({ summary: 'Invoice for a paid order (409 until it is paid)' })
+  @ApiResponse({ status: 409, description: 'The order is not paid yet' })
+  async getInvoice(
+    @Param('vendorId', ParseIntPipe) vendorId: number,
+    @Param('orderId', ParseIntPipe) orderId: number,
+  ) {
+    return this.orderService.getInvoice(orderId, { vendorId });
   }
 
   // ============================================================
@@ -143,6 +155,7 @@ export class VendorOrderController {
   // ============================================================
 
   @Patch(':orderId/status')
+  @Permissions('order:update')
   @ApiOperation({ summary: 'Update order status (validated transition)' })
   @ApiOkResponse({ type: OrderModel })
   async updateStatus(
@@ -151,16 +164,17 @@ export class VendorOrderController {
     @Param('orderId', ParseIntPipe) orderId: number,
     @Body() dto: UpdateOrderStatusDto,
   ): Promise<OrderModel> {
-    await assertUserOwnsVendor(req, vendorId, this.vendorRepo);
-
+    if (dto.status === OrderStatusEnum.CANCELLED) {
+      // Cancelling refunds the customer and needs order:cancel.
+      throw new BadRequestException('Use the cancel endpoint to cancel an order');
+    }
     const order = await this.orderService.findOrderById(orderId);
     this.assertOrderBelongsToVendor(order, vendorId);
-    this.assertStatusTransition(order.status, dto.status);
-
-    return this.orderService.updateOrderStatus(orderId, dto.status);
+    return this.orderService.updateOrderStatus(orderId, dto.status, vendorId);
   }
 
   @Patch(':orderId/fulfill')
+  @Permissions('order:update')
   @ApiOperation({ summary: 'Start fulfillment (CONFIRMED → PROCESSING)' })
   @ApiOkResponse({ type: OrderModel })
   async fulfillOrder(
@@ -168,8 +182,6 @@ export class VendorOrderController {
     @Param('vendorId', ParseIntPipe) vendorId: number,
     @Param('orderId', ParseIntPipe) orderId: number,
   ): Promise<OrderModel> {
-    await assertUserOwnsVendor(req, vendorId, this.vendorRepo);
-
     const order = await this.orderService.findOrderById(orderId);
     this.assertOrderBelongsToVendor(order, vendorId);
 
@@ -177,6 +189,7 @@ export class VendorOrderController {
   }
 
   @Patch(':orderId/ship')
+  @Permissions('order:update')
   @ApiOperation({ summary: 'Mark shipped (PROCESSING → OUT_FOR_DELIVERY)' })
   @ApiOkResponse({ type: OrderModel })
   async shipOrder(
@@ -185,8 +198,6 @@ export class VendorOrderController {
     @Param('orderId', ParseIntPipe) orderId: number,
     @Body() dto: ShipOrderDto,
   ): Promise<OrderModel> {
-    await assertUserOwnsVendor(req, vendorId, this.vendorRepo);
-
     const order = await this.orderService.findOrderById(orderId);
     this.assertOrderBelongsToVendor(order, vendorId);
 
@@ -198,38 +209,45 @@ export class VendorOrderController {
   }
 
   @Patch(':orderId/deliver')
-  @ApiOperation({ summary: 'Mark delivered (OUT_FOR_DELIVERY → DELIVERED)' })
+  @Permissions('order:update')
+  @ApiOperation({
+    summary: "Mark delivered with the customer's handover code (OUT_FOR_DELIVERY → DELIVERED)",
+    description: 'The customer gets the code by email when the order ships. Five wrong codes lock it until the customer resends.',
+  })
   @ApiOkResponse({ type: OrderModel })
   async deliverOrder(
     @Req() req: AuthenticatedRequest,
     @Param('vendorId', ParseIntPipe) vendorId: number,
     @Param('orderId', ParseIntPipe) orderId: number,
+    @Body() dto: HandoverCodeDto,
   ): Promise<OrderModel> {
-    await assertUserOwnsVendor(req, vendorId, this.vendorRepo);
-
     const order = await this.orderService.findOrderById(orderId);
     this.assertOrderBelongsToVendor(order, vendorId);
 
-    return this.orderService.deliverOrder(orderId);
+    return this.orderService.deliverOrder(orderId, { by: 'vendor', code: dto.code, actorId: req.user?.id ?? null });
   }
 
   @Patch(':orderId/complete')
-  @ApiOperation({ summary: 'Mark completed (DELIVERED → COMPLETED)' })
+  @Permissions('order:update')
+  @ApiOperation({
+    summary: 'Mark completed (DELIVERED or READY_FOR_PICKUP → COMPLETED)',
+    description: "A pickup order needs the customer's handover code.",
+  })
   @ApiOkResponse({ type: OrderModel })
   async completeOrder(
     @Req() req: AuthenticatedRequest,
     @Param('vendorId', ParseIntPipe) vendorId: number,
     @Param('orderId', ParseIntPipe) orderId: number,
+    @Body() dto: OptionalHandoverCodeDto,
   ): Promise<OrderModel> {
-    await assertUserOwnsVendor(req, vendorId, this.vendorRepo);
-
     const order = await this.orderService.findOrderById(orderId);
     this.assertOrderBelongsToVendor(order, vendorId);
 
-    return this.orderService.completeOrder(orderId);
+    return this.orderService.completeOrder(orderId, { by: 'vendor', code: dto.code ?? '', actorId: req.user?.id ?? null });
   }
 
   @Patch(':orderId/cancel')
+  @Permissions('order:cancel')
   @ApiOperation({ summary: 'Cancel an order' })
   @ApiOkResponse({ type: OrderModel })
   async cancelOrder(
@@ -238,8 +256,6 @@ export class VendorOrderController {
     @Param('orderId', ParseIntPipe) orderId: number,
     @Body() dto: VendorCancelOrderDto,
   ): Promise<OrderModel> {
-    await assertUserOwnsVendor(req, vendorId, this.vendorRepo);
-
     const order = await this.orderService.findOrderById(orderId);
     this.assertOrderBelongsToVendor(order, vendorId);
 
@@ -256,6 +272,7 @@ export class VendorOrderController {
   // ============================================================
 
   @Get(':orderId/items')
+  @Permissions('order:view')
   @ApiOperation({ summary: 'List items in an order' })
   @ApiOkResponse({ type: [OrderItemModel] })
   async getOrderItems(
@@ -263,8 +280,6 @@ export class VendorOrderController {
     @Param('vendorId', ParseIntPipe) vendorId: number,
     @Param('orderId', ParseIntPipe) orderId: number,
   ): Promise<OrderItemModel[]> {
-    await assertUserOwnsVendor(req, vendorId, this.vendorRepo);
-
     const order = await this.orderService.findOrderById(orderId);
     this.assertOrderBelongsToVendor(order, vendorId);
 
@@ -272,6 +287,7 @@ export class VendorOrderController {
   }
 
   @Patch(':orderId/items/:itemId/fulfill')
+  @Permissions('order:update')
   @ApiOperation({ summary: 'Fulfill a single order item (partial or full)' })
   @ApiOkResponse({ type: OrderItemModel })
   async fulfillOrderItem(
@@ -281,8 +297,6 @@ export class VendorOrderController {
     @Param('itemId', ParseIntPipe) itemId: number,
     @Body() dto: FulfillOrderItemDto,
   ): Promise<OrderItemModel> {
-    await assertUserOwnsVendor(req, vendorId, this.vendorRepo);
-
     const order = await this.orderService.findOrderById(orderId);
     this.assertOrderBelongsToVendor(order, vendorId);
 
@@ -302,6 +316,7 @@ export class VendorOrderController {
   // ============================================================
 
   @Post(':orderId/shipments/:shipmentId/events')
+  @Permissions('order:update')
   @ApiOperation({ summary: 'Attach a tracking event to a shipment' })
   @ApiResponse({ status: 201, description: 'Tracking event added' })
   async addShipmentEvent(
@@ -311,8 +326,6 @@ export class VendorOrderController {
     @Param('shipmentId', ParseIntPipe) shipmentId: number,
     @Body() dto: AddShipmentEventDto,
   ) {
-    await assertUserOwnsVendor(req, vendorId, this.vendorRepo);
-
     const order = await this.orderService.findOrderById(orderId);
     this.assertOrderBelongsToVendor(order, vendorId);
 
@@ -347,48 +360,4 @@ export class VendorOrderController {
    * Controller-level status transition validation.
    * The service does not enforce this; it accepts any status update.
    */
-  private assertStatusTransition(
-    current: OrderStatusEnum,
-    next: OrderStatusEnum,
-  ): void {
-    const allowed: Partial<Record<OrderStatusEnum, OrderStatusEnum[]>> = {
-      [OrderStatusEnum.PENDING_PAYMENT]: [
-        OrderStatusEnum.PAYMENT_FAILED,
-        OrderStatusEnum.CANCELLED,
-      ],
-      [OrderStatusEnum.PAYMENT_FAILED]: [OrderStatusEnum.CANCELLED],
-      [OrderStatusEnum.CONFIRMED]: [
-        OrderStatusEnum.PROCESSING,
-        OrderStatusEnum.CANCELLED,
-      ],
-      [OrderStatusEnum.PROCESSING]: [
-        OrderStatusEnum.READY_FOR_PICKUP,
-        OrderStatusEnum.OUT_FOR_DELIVERY,
-        OrderStatusEnum.CANCELLED,
-      ],
-      [OrderStatusEnum.READY_FOR_PICKUP]: [
-        OrderStatusEnum.OUT_FOR_DELIVERY,
-        OrderStatusEnum.COMPLETED,
-        OrderStatusEnum.CANCELLED,
-      ],
-      [OrderStatusEnum.OUT_FOR_DELIVERY]: [
-        OrderStatusEnum.DELIVERED,
-        OrderStatusEnum.CANCELLED,
-      ],
-      [OrderStatusEnum.DELIVERED]: [
-        OrderStatusEnum.COMPLETED,
-        OrderStatusEnum.CANCELLED,
-      ],
-      [OrderStatusEnum.COMPLETED]: [],
-      [OrderStatusEnum.CANCELLED]: [],
-    };
-
-    const valid = allowed[current] ?? [];
-    if (!valid.includes(next)) {
-      throw new BadRequestException(
-        `Invalid transition from ${current} to ${next}. Allowed: ${valid.join(', ') || 'none'
-        }.`,
-      );
-    }
-  }
 }

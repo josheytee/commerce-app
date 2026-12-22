@@ -23,8 +23,14 @@ export class VendorDto {
     })
     name: string;
 
-    @ApiProperty({ example: 4.5, description: 'Vendor average rating' })
-    rating: number;
+    @ApiPropertyOptional({ example: 'tech-store', description: 'Vendor slug, for the store page link' })
+    slug?: string;
+
+    @ApiPropertyOptional({ example: 'https://cdn.example.com/logo.png', description: 'Vendor logo (details page)' })
+    logo?: string | null;
+
+    @ApiPropertyOptional({ example: 3, description: "Vendor's business category (details page), for ?vendorCategoryId=" })
+    category_id?: number;
 
     @ApiProperty({ example: true, description: 'Whether vendor is verified' })
     verified: boolean;
@@ -59,6 +65,12 @@ export class ProductStoreDto {
 
     @ApiProperty({ example: 'tech-store', description: 'Store slug' })
     slug: string;
+
+    @ApiPropertyOptional({ example: 'Ikeja', description: 'Store city (details page only; never the street address)' })
+    city?: string | null;
+
+    @ApiPropertyOptional({ example: 'Lagos', description: 'Store state (details page only)' })
+    state?: string | null;
 }
 
 
@@ -186,6 +198,12 @@ export class ProductVariantResponseDto {
     })
     discount_percentage: number;
 
+    @ApiPropertyOptional({ example: 7, description: 'Units that can be bought now (stock minus reserved)' })
+    available_quantity?: number;
+
+    @ApiPropertyOptional({ example: true })
+    is_in_stock?: boolean;
+
     @ApiPropertyOptional({
         example: 'https://cdn.example.com/variants/1024.jpg',
         description: 'Primary variant image URL',
@@ -230,6 +248,12 @@ export class ProductVariantResponseDto {
     })
     status: string;
 
+    @ApiPropertyOptional({ example: 60, description: 'Services: minutes one booking lasts', nullable: true })
+    service_duration_minutes?: number | null;
+
+    @ApiPropertyOptional({ example: 1, description: 'Services: bookings allowed at the same start time', nullable: true })
+    service_capacity?: number | null;
+
 
     @ApiPropertyOptional({
         type: VariantInventorySummaryDto,
@@ -263,6 +287,25 @@ export class ProductVariantResponseDto {
 export class ProductResponseDto {
     @ApiProperty({ example: 266, description: 'Unique product identifier' })
     id: number;
+
+    @ApiProperty({ example: '/product/wireless-headphones', description: 'Storefront path: /product/<slug>, or /service/<slug> for services' })
+    canonical_path: string;
+
+    @ApiProperty({ example: true, description: 'Whether any variant can be bought now' })
+    in_stock: boolean;
+
+    @ApiProperty({
+        example: 12,
+        nullable: true,
+        description: 'Units available across variants (stock minus reserved); null for services and digital products',
+    })
+    available_quantity: number | null;
+
+    @ApiProperty({ example: 2, nullable: true, description: 'The variant to add to cart from a product card' })
+    default_variant_id: number | null;
+
+    @ApiProperty({ example: 3, description: 'Number of live variants; more than 1 means the buyer must choose' })
+    variant_count: number;
 
     @ApiProperty({
         example: 'Premium Wireless Headphones',
@@ -361,6 +404,19 @@ export class ProductResponseDto {
         type: [String],
     })
     gallery_images: string[];
+
+    @ApiProperty({
+        example: 'https://cdn.example.com/products/123-2.jpg',
+        description: 'The second product image (a card shows it on hover), or null',
+        nullable: true,
+    })
+    secondary_image?: string | null;
+
+    @ApiProperty({ description: 'When the product was first published', nullable: true })
+    published_at?: Date | null;
+
+    @ApiProperty({ description: 'Published within the last NEW_PRODUCT_DAYS days (default 14)' })
+    is_new?: boolean;
 
     @ApiProperty({ example: 4.5, description: 'Average rating (0-5)' })
     rating: number;

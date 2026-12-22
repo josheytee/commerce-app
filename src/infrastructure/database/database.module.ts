@@ -1,6 +1,6 @@
-// src/database/database.module.ts
-import { Module } from '@nestjs/common';
-import { SequelizeModule } from '@nestjs/sequelize';
+import { Logger, Module } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { SequelizeModule, SequelizeModuleOptions } from '@nestjs/sequelize';
 import { InventoryModel } from 'src/infrastructure/database/models/inventory.model';
 
 import { SectionModel } from 'src/infrastructure/database/models/section.model';
@@ -48,79 +48,123 @@ import {
     InventoryReservationModel,
     ServiceBookingModel,
     RefundModel,
+    PaymentEventModel,
     VariantStoreModel,
+    ApiClientModel,
+    VendorLedgerEntryModel,
+    VendorPayoutAccountModel,
+    VendorPayoutModel,
+    NotificationModel,
+    RiderModel,
+    StoreHoursModel,
+    StoreClosureModel,
+    WishlistItemModel,
+    ProductReportModel,
+    SlugRedirectModel,
+    LinkEventModel,
+    DigitalFileModel,
+    DigitalDownloadLinkModel,
+    VendorDocumentModel,
 } from './models';
+
+const sqlLogger = new Logger('SQL');
+const flag = (v: unknown) => v === true || v === 'true';
+
+/**
+ * Connection settings come only from the (validated) environment:
+ * DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME, like the migration config
+ * (config.js). DATABASE_URL is deliberately not read: a stray one must
+ * not point the app, or the tests, at another database.
+ * DB_SSL=true for hosted Postgres; DB_LOG_SQL=true logs every query.
+ */
+export function databaseOptions(config: ConfigService): SequelizeModuleOptions {
+    return {
+        dialect: 'postgres',
+        host: config.get<string>('DB_HOST'),
+        port: Number(config.get('DB_PORT')),
+        username: config.get<string>('DB_USER'),
+        password: config.get<string>('DB_PASSWORD'),
+        database: config.get<string>('DB_NAME'),
+        dialectOptions: flag(config.get('DB_SSL'))
+            ? { ssl: { require: true, rejectUnauthorized: false } }
+            : undefined,
+        pool: { max: Number(config.get('DB_POOL_MAX') ?? 10) },
+        logging: flag(config.get('DB_LOG_SQL')) ? (sql: string) => sqlLogger.debug(sql) : false,
+        autoLoadModels: false,
+        synchronize: false,
+        models: [
+            CityModel,
+            StateModel,
+            CountryModel,
+            AddressModel,
+            UserModel,
+            RoleModel,
+            PermissionModel,
+            SessionModel,
+            PasswordResetModel,
+            TwoFactorAuthModel,
+            AuditLogModel,
+            CategoryModel,
+            StoreModel,
+            StoreCustomer,
+            CustomerModel,
+            SectionModel,
+            VendorModel,
+            InventoryModel,
+            MediaModel,
+            ReviewModel,
+            RatingModel,
+            ProductVariantModel,
+            ProductModel,
+            DiscountModel,
+            TagModel,
+            OrderModel,
+            CartModel,
+            CartItemModel,
+            AttributeModel,
+            AttributeValueModel,
+            ProductAttributeValueModel,
+            ProductVariantAttributeValueModel,
+            OrderItemModel,
+            UserStoreRoleModel,
+            UserVendorRoleModel,
+            UserVendorRolePermissionModel,
+            SearchDocumentModel,
+            CheckoutSessionModel,
+            ShipmentModel,
+            ShipmentEventModel,
+            OrderStatusHistoryModel,
+            DigitalDeliveryModel,
+            InventoryReservationModel,
+            ServiceBookingModel,
+            RefundModel,
+            PaymentEventModel,
+            VariantStoreModel,
+            ApiClientModel,
+            VendorLedgerEntryModel,
+            VendorPayoutAccountModel,
+            VendorPayoutModel,
+            NotificationModel,
+            RiderModel,
+            StoreHoursModel,
+            StoreClosureModel,
+            WishlistItemModel,
+            ProductReportModel,
+            SlugRedirectModel,
+            LinkEventModel,
+            DigitalFileModel,
+            DigitalDownloadLinkModel,
+            VendorDocumentModel,
+        ],
+    };
+}
 
 @Module({
     imports: [
-        SequelizeModule.forRoot({
-            dialect: 'postgres',
-            host: process.env.DB_HOST || 'localhost',
-            port: Number(process.env.DB_PORT || 5432),
-            username: process.env.DB_USER || 'macpro',
-            password: process.env.DB_PASSWORD || '12345678',
-            database: process.env.DB_NAME || 'jart',
-            // url: process.env.DATABASE_URL,
-            autoLoadModels: false,
-            synchronize: false,
-            // dialectOptions: {
-            //   ssl: {
-            //     require: process.env.ENV != 'dev',
-            //     rejectUnauthorized: false,
-            //   },
-            // },
-            // logging: console.log,
-            models: [
-                CityModel,
-                StateModel,
-                CountryModel,
-                AddressModel,
-                UserModel,
-                RoleModel,
-                PermissionModel,
-                SessionModel,
-                PasswordResetModel,
-                TwoFactorAuthModel,
-                AuditLogModel,
-                CategoryModel,
-                StoreModel,
-                StoreCustomer,
-                CustomerModel,
-                SectionModel,
-                VendorModel,
-                InventoryModel,
-                MediaModel,
-                ReviewModel,
-                RatingModel,
-                ProductVariantModel,
-                ProductModel,
-                DiscountModel,
-                TagModel,
-                OrderModel,
-                CartModel,
-                CartItemModel,
-                AttributeModel,
-                AttributeValueModel,
-                ProductAttributeValueModel,
-                ProductVariantAttributeValueModel,
-                OrderItemModel,
-                UserStoreRoleModel,
-                UserVendorRoleModel,
-                UserVendorRolePermissionModel,
-                SearchDocumentModel,
-                CheckoutSessionModel,
-                ShipmentModel,
-                ShipmentEventModel,
-                OrderStatusHistoryModel,
-                DigitalDeliveryModel,
-                InventoryReservationModel,
-                ServiceBookingModel,
-                RefundModel,
-                VariantStoreModel,
-            ],
+        SequelizeModule.forRootAsync({
+            inject: [ConfigService],
+            useFactory: databaseOptions,
         }),
     ],
-    // providers: [SectionRepository],
-    // exports: [SectionRepository],
 })
 export class DatabaseModule { }

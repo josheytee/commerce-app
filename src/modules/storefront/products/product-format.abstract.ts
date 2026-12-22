@@ -1,3 +1,4 @@
+import { productPublicPath } from 'src/modules/public-links/public-slug';
 // src/modules/vendor/products/formats/product.format.ts
 import {
     MediaModel,
@@ -13,7 +14,23 @@ import {
     ProductMediaResponseDto,
 } from './dto';
 
+const DEFAULT_CURRENCY = 'NGN';
+
+/** How long a product counts as new after it's published (NEW_PRODUCT_DAYS, default 14). */
+export function isNewProduct(publishedAt: Date | string | null | undefined, now = Date.now()): boolean {
+    if (!publishedAt) return false;
+    const days = Number(process.env.NEW_PRODUCT_DAYS ?? 14);
+    const at = new Date(publishedAt).getTime();
+    return Number.isFinite(at) && at <= now && now - at < (Number.isFinite(days) ? days : 14) * 86_400_000;
+}
+
 export abstract class ProductFormat {
+    /**
+     * Whether responses may include vendor-only fields (cost price, raw
+     * stock and hold counts). Off for the public storefront.
+     */
+    protected readonly exposeInternalFields: boolean = false;
+
     // ============================================================
     // PUBLIC ENTRY POINT
     // ============================================================
@@ -35,25 +52,39 @@ export abstract class ProductFormat {
             this.toNumber(product.max_variant_price) ??
             (prices.length ? Math.max(...prices) : 0);
 
-        // Best compare-at across variants (highest MSRP for display)
+        // The previous price of what the shown price buys: the compare-at of
+        // the variant(s) priced at the minimum. (Another variant's compare-at
+        // against the cheapest price would overstate the saving.) List
+        // queries don't load variants and carry it as `card_compare_at`.
         const compareAtCandidates = variants
+            .filter((v) => this.toNumber(v.price) === minPrice)
             .map((v) => this.toNumber(v.compare_at_price))
             .filter((n): n is number => n !== undefined && n > 0);
         const bestCompareAt = compareAtCandidates.length
             ? Math.max(...compareAtCandidates)
-            : undefined;
+            : variants.length === 0
+                ? this.toNumber(product.get?.('card_compare_at'))
+                : undefined;
 
         const hasDiscount = !!bestCompareAt && bestCompareAt > minPrice;
         const discountPercentage = hasDiscount
             ? Math.round(((bestCompareAt! - minPrice) / bestCompareAt!) * 100)
             : 0;
 
-        // Media
+        // Media (list queries carry the first product image as `card_image`)
         const featuredImage =
-            media.find((m) => m.is_primary)?.url ?? media[0]?.url ?? null;
+            media.find((m) => m.is_primary)?.url ??
+            media[0]?.url ??
+            (product.get?.('card_image') as string | null | undefined) ??
+            null;
         const galleryImages = media
             .map((m) => m.url)
             .filter((url): url is string => !!url);
+        const secondaryImage =
+            galleryImages.find((url) => url !== featuredImage) ??
+            (product.get?.('card_image_2') as string | null | undefined) ??
+            null;
+        const publishedAt = product.published_at ?? null;
 
         // Ratings
         const averageRating =
@@ -63,10 +94,15 @@ export abstract class ProductFormat {
                 : 0;
 
 
+        const formattedVariants = this.formatVariants(variants, product.product_type === 'service');
+        const stock = this.productStock(product, formattedVariants);
+
         return {
             id: product.id,
             name: product.name,
             slug: product.slug,
+            // The storefront address: /product/<slug>, or /service/<slug> for services
+            canonical_path: productPublicPath(product),
             description: product.description,
             short_description: product.short_description,
             specification: product.specification,
@@ -87,6 +123,9 @@ export abstract class ProductFormat {
             product_type: product.product_type,
             is_featured: product.is_featured,
             is_active: product.is_active,
+
+            // Availability, by the rule checkout enforces (stock - reserved)
+            ...stock,
             // is_taxable: product.is_taxable,
             // allow_backorders: product.allow_backorders,
 
@@ -98,13 +137,46 @@ export abstract class ProductFormat {
             // Media
             featured_image: featuredImage,
             gallery_images: galleryImages,
+            secondary_image: secondaryImage,
+            published_at: publishedAt,
+            is_new: isNewProduct(publishedAt),
             // published_at: product.published_at,
 
             // Relations
             section: this.formatSection(product.section),
             store: this.formatStore(product.store),
             vendor: this.formatVendor(product.vendor),
-            variants: this.formatVariants(variants),
+            variants: formattedVariants,
+        };
+    }
+
+    /**
+     * Product-level availability. List queries compute it in SQL
+     * (`available_quantity`, `default_variant_id`, `variant_count`); detail
+     * queries load the variants, so it is summed from them. Services and
+     * digital products aren't limited by stock: available_quantity is null.
+     */
+    protected productStock(
+        product: ProductModel,
+        variants: ProductVariantResponseDto[],
+    ): Pick<ProductResponseDto, 'in_stock' | 'available_quantity' | 'default_variant_id' | 'variant_count'> {
+        const raw = (key: string) => product.get?.(key) as unknown;
+        const unlimited = product.product_type === 'service' || product.product_type === 'digital';
+
+        let available: number | null;
+        if (unlimited) available = null;
+        else if (raw('available_quantity') !== undefined) available = this.toNumber(raw('available_quantity')) ?? 0;
+        else available = variants.reduce((sum, v) => sum + (v.available_quantity ?? 0), 0);
+
+        const sqlDefault = this.toNumber(raw('default_variant_id'));
+        const defaultVariant = variants.find((v) => (v as { is_default?: boolean }).is_default) ?? variants[0];
+        const variantCount = this.toNumber(raw('variant_count')) ?? variants.length;
+
+        return {
+            in_stock: available === null ? variantCount > 0 : available > 0,
+            available_quantity: available,
+            default_variant_id: sqlDefault ?? defaultVariant?.id ?? null,
+            variant_count: variantCount,
         };
     }
 
@@ -114,6 +186,7 @@ export abstract class ProductFormat {
 
     protected formatVariants(
         variants: ProductVariantModel[] | null | undefined,
+        isService = false,
     ): ProductVariantResponseDto[] {
         if (!variants?.length) return [];
 
@@ -127,7 +200,10 @@ export abstract class ProductFormat {
                 ? Math.round(((compareAt! - price) / compareAt!) * 100)
                 : 0;
 
-            const inventories = (variant as any).inventories ?? [];
+            // Repositories load the variant's inventory as `inventory` (HasOne).
+            const inventories = variant.inventory
+                ? [variant.inventory]
+                : ((variant as any).inventories ?? []);
             const quantity = inventories.reduce(
                 (sum: number, inv: any) => sum + (this.toNumber(inv.stock_quantity) ?? 0),
                 0,
@@ -153,14 +229,18 @@ export abstract class ProductFormat {
 
                 price,
                 compare_at_price: compareAt,
-                cost_price: cost,
                 discount_percentage: discountPercentage,
 
                 // Stock (aggregated from inventories)
-                stock_quantity: quantity,
-                reserved_quantity: reservedQuantity,
-                available_quantity: quantity - reservedQuantity,
+                available_quantity: Math.max(0, quantity - reservedQuantity),
                 is_in_stock: quantity - reservedQuantity > 0,
+                ...(this.exposeInternalFields
+                    ? {
+                        cost_price: cost,
+                        stock_quantity: quantity,
+                        reserved_quantity: reservedQuantity,
+                    }
+                    : {}),
 
                 // Shipping
                 weight: this.toNumber(variant.weight),
@@ -172,6 +252,11 @@ export abstract class ProductFormat {
 
                 status: variant.status,
                 is_default: variant.is_default,
+
+                // Services: how long one booking lasts and how many people
+                // can book the same start time (null for other products)
+                service_duration_minutes: isService ? this.toNumber((variant as any).service_duration_minutes) ?? null : null,
+                service_capacity: isService ? this.toNumber((variant as any).service_capacity) ?? null : null,
 
                 // Attributes
                 attribute_values: this.formatVariantAttributes(variant),
@@ -243,9 +328,9 @@ export abstract class ProductFormat {
         return Number.isNaN(num) ? undefined : num;
     }
 
-    private formatCurrency(amount: number, currency: string = 'USD'): string {
+    private formatCurrency(amount: number, currency: string = DEFAULT_CURRENCY): string {
         try {
-            return new Intl.NumberFormat('en-US', {
+            return new Intl.NumberFormat('en-NG', {
                 style: 'currency',
                 currency,
             }).format(amount);
@@ -256,8 +341,8 @@ export abstract class ProductFormat {
     }
 
     private formatPriceRange(min: number, max: number): string {
-        if (min === max) return this.formatCurrency(min, 'USD');
-        return `${this.formatCurrency(min, 'USD')} – ${this.formatCurrency(max, 'USD')}`;
+        if (min === max) return this.formatCurrency(min);
+        return `${this.formatCurrency(min)} – ${this.formatCurrency(max)}`;
     }
 
     private roundToOneDecimal(num: number): number {
@@ -266,10 +351,17 @@ export abstract class ProductFormat {
 
     private formatStore(store?: StoreModel | null) {
         if (!store?.id) return null;
+        // Where the store is, when loaded: city and state only
+        const address = (store as any).address;
+        const city = address?.city?.name ?? null;
+        const state = address?.state?.name ?? null;
         return {
             id: store.id,
             name: store.name,
             slug: store.slug,
+            // Ojalanta checked this store (the storefront's Verified badge)
+            ...(store.is_verified !== undefined ? { verified: !!store.is_verified } : {}),
+            ...(address ? { city, state } : {}),
         };
     }
 
@@ -284,10 +376,15 @@ export abstract class ProductFormat {
 
     private formatVendor(vendor?: VendorModel | null) {
         if (!vendor?.id) return null;
+        // No rating: vendor ratings aren't kept up to date by anything yet
+        const logo = (vendor as any).logo;
         return {
             id: vendor.id,
             name: vendor.business_name ?? 'Unknown',
-            rating: this.roundToOneDecimal(this.toNumber(vendor.rating_average) ?? 0),
+            ...(vendor.slug ? { slug: vendor.slug } : {}),
+            ...(logo ? { logo: logo.thumbnail_url || logo.url || null } : {}),
+            // The vendor's line of business, for "from similar stores" (?vendorCategoryId=)
+            ...(vendor.category_id ? { category_id: vendor.category_id } : {}),
             verified: vendor.is_verified ?? false,
         };
     }

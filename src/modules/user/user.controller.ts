@@ -1,3 +1,5 @@
+import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
+import { PlatformAdminGuard } from 'src/shared/guards/platform-admin.guard';
 // src/controllers/user.controller.ts
 import {
   Controller,
@@ -8,6 +10,7 @@ import {
   Body,
   Param,
   NotFoundException,
+  UseGuards,
 } from '@nestjs/common';
 import { UserService } from './user.service';
 import { CreateUserDto } from './dto/create-user.dto';
@@ -16,6 +19,8 @@ import { UserModel } from 'src/infrastructure';
 
 @ApiTags('Users')
 @Controller('users')
+// Platform-admin only until a proper admin module exists.
+@UseGuards(TokenAuthGuard, PlatformAdminGuard)
 export class UserController {
   constructor(private readonly userService: UserService) { }
 

@@ -10,7 +10,7 @@ import {
   Req,
 } from '@nestjs/common';
 import { VendorService } from '../vendor.service';
-import { CreateVendorDto } from '../dto';
+import { OnboardVendorDto } from '../dto';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { ApiSuccessResponse } from 'src/shared/dto/common/api.response';
 import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
@@ -30,7 +30,7 @@ export class VendorOnboardingController {
   // @Permissions('vendor:create')
   @ApiSuccessResponse(VendorModel)
   create(
-    @Body() data: CreateVendorDto,
+    @Body() data: OnboardVendorDto,
     @Req() req: AuthenticatedRequest,
   ): Promise<VendorModel> {
     return this.vendorService.create({ ...data, ...{ user_id: req.user.id } });

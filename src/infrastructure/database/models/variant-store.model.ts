@@ -26,7 +26,6 @@ import { StoreModel } from './store.model';
         { fields: ['store_id'], name: 'variant_stores_store_id_idx' },
         { fields: ['variant_id'], name: 'variant_stores_variant_id_idx' },
         { fields: ['is_primary'], name: 'variant_stores_primary_idx' },
-        { fields: ['stock_quantity'], name: 'variant_stores_stock_idx' },
     ],
 })
 export class VariantStoreModel extends Model {

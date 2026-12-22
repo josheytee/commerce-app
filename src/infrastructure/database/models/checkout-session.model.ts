@@ -42,6 +42,8 @@ export interface CheckoutMetadata {
     utm_source?: string;
     utm_medium?: string;
     utm_campaign?: string;
+    /** Payment pages opened for this checkout; each gets its own tx_ref. */
+    payment_attempts?: number;
 }
 
 @Table({

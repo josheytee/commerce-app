@@ -23,6 +23,8 @@ import { StoreStatusEnum } from 'src/shared';
 @Table({
   timestamps: true,
   underscored: true,
+  // Soft delete: orders keep pointing at the stores they were placed with.
+  paranoid: true,
   tableName: 'stores',
 })
 export class StoreModel extends Model<StoreModel> {
@@ -67,6 +69,10 @@ export class StoreModel extends Model<StoreModel> {
   })
   is_verified: boolean;
 
+  /** When platform staff verified the store (the storefront's badge). */
+  @Column({ type: DataType.DATE, allowNull: true })
+  verified_at: Date | null;
+
   @Column({
     type: DataType.BOOLEAN,
     defaultValue: false,
@@ -102,4 +108,8 @@ export class StoreModel extends Model<StoreModel> {
   @BelongsToMany(() => RoleModel, () => UserStoreRoleModel)
   roles: RoleModel[];
   fulfillment_types: any;
+
+  /** Customers may cancel a booking for free until this many hours before it starts. */
+  @Column({ type: DataType.INTEGER, allowNull: false, defaultValue: 24 })
+  booking_cancel_cutoff_hours: number;
 }

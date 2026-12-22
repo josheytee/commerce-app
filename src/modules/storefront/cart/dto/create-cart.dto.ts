@@ -3,7 +3,7 @@ import {
   ApiProperty,
   ApiPropertyOptional,
 } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsArray,
   IsUUID,
@@ -13,6 +13,9 @@ import {
   IsInt,
   IsPositive,
   Min,
+  Matches,
+  IsString,
+  MaxLength,
 } from 'class-validator';
 import { CartItemDto } from './cart-item.dto';
 export class CreateCartDto {
@@ -87,6 +90,29 @@ export class AddToCartDto {
   @IsInt()
   @IsPositive()
   store_id?: number;
+
+  @ApiPropertyOptional({
+    description: 'Services: the day to book (YYYY-MM-DD, Lagos time). Pick from the slots endpoint.',
+    example: '2027-01-15',
+  })
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  booking_date?: string;
+
+  @ApiPropertyOptional({ description: 'Services: the slot start (HH:MM)', example: '10:30' })
+  @IsOptional()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/)
+  start_time?: string;
+
+  @ApiPropertyOptional({
+    description: 'Services: a note for the provider (what you need, access details…). Up to 500 characters.',
+    example: 'Second floor, the gate code is 1234.',
+  })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() || undefined : value))
+  @IsString()
+  @MaxLength(500)
+  booking_note?: string;
 }
 
 export class UpdateCartQuantityDto {

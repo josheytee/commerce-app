@@ -1,7 +1,12 @@
+import { withProductPublicLinks } from 'src/modules/public-links/public-status';
+import { OwnedChildren } from 'src/modules/user/permission/vendor-scope.decorator';
 import {
   Controller,
   Get,
   Post,
+  HttpCode,
+  HttpStatus,
+  Req,
   Body,
   Param,
   Patch,
@@ -24,15 +29,15 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { Permissions } from 'src/modules/user/permission/permissions.decorator';
-import { CreateProductWithVariantsDto, UpdateProductDto } from './dto';
+import { CreateProductWithVariantsDto, UpdateProductDto, VendorProductQueryDto } from './dto';
 import { PermissionsGuard } from 'src/modules/user/permission/permissions.guard';
 import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
-import { Public } from 'src/modules/auth/decorators/public.decorator';
 
 @ApiTags('Vendor - Products')
 @Controller('vendors/:vendorId/products')
 @ApiBearerAuth()
 @UseGuards(TokenAuthGuard, PermissionsGuard)
+@OwnedChildren({ from: 'product', param: 'id' })
 export class ProductController {
   constructor(private readonly productService: ProductService) { }
 
@@ -141,7 +146,6 @@ export class ProductController {
 
   @Get('search')
   @ApiSuccessResponse(ProductModel)
-  @Public()
   async searchByAttributes(
     @Query('attributes') attributes: { attributeId: number; value: string }[],
   ) {
@@ -151,28 +155,24 @@ export class ProductController {
   @Get()
   @ApiSuccessResponse(ProductModel)
   @Permissions('product:view')
-  @Public()
-  async findAll(@Param('vendorId', ParseIntPipe) vendorId: number) {
-    const data = await this.productService.findAllByVendor(vendorId);
-
-    return {
-      items: data.rows,
-
-      meta: {
-        count: data.rows.length,
-      },
-    };
+  async findAll(
+    @Param('vendorId', ParseIntPipe) vendorId: number,
+    @Query() query: VendorProductQueryDto,
+  ) {
+    const page = await this.productService.findAllByVendor(vendorId, query);
+    // Each product's storefront link, and whether shoppers can open it
+    return { ...page, items: await withProductPublicLinks(vendorId, page.items) };
   }
 
   @Get(':id')
   @Permissions('product:view')
-  @Public()
   @ApiSuccessResponse(ProductModel)
-  findOne(
+  async findOne(
     @Param('id') id: number,
     @Param('vendorId', ParseIntPipe) vendorId: number,
-  ): Promise<ProductModel> {
-    return this.productService.findOneByVendor(vendorId, id);
+  ) {
+    const product = await this.productService.findOneByVendor(vendorId, id);
+    return (await withProductPublicLinks(vendorId, [product]))[0];
   }
 
   @Patch(':id')
@@ -184,6 +184,20 @@ export class ProductController {
     @Body() data: UpdateProductDto,
   ): Promise<ProductModel> {
     return this.productService.update(vendorId, id, data);
+  }
+
+  @Post(':id/request-review')
+  @Permissions('product:update')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Ask Ojalanta to look again at a product it took down (after fixing it)',
+  })
+  requestReview(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('vendorId', ParseIntPipe) vendorId: number,
+    @Req() req: any,
+  ): Promise<ProductModel> {
+    return this.productService.requestReview(vendorId, id, req.user.id);
   }
 
   @Delete(':id')

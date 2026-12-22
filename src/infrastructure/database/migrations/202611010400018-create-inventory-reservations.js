@@ -1,8 +1,20 @@
 'use strict';
 
+const {
+  addForeignKeyIfMissing,
+  dropForeignKeyIfExists,
+} = require('../migration-helpers');
+
 /** @type {import('sequelize-cli').Migration} */
 module.exports = {
   async up(queryInterface, Sequelize) {
+    // Some databases got this table outside migrations. Skip rather than fail;
+    // 20261217000001-money-flow-schema reconciles its enum and nullability.
+    const [[existing]] = await queryInterface.sequelize.query(
+      "SELECT to_regclass('public.inventory_reservations') AS t",
+    );
+    if (existing && existing.t) return;
+
     const { DataTypes } = Sequelize;
 
     // ------------------------------------------------------------
@@ -10,7 +22,7 @@ module.exports = {
     // ------------------------------------------------------------
     await queryInterface.sequelize.query(`
       DO $$ BEGIN
-        CREATE TYPE "enum_inventory_reservation_status" AS ENUM ('pending', 'released','held', 'completed');
+        CREATE TYPE "enum_inventory_reservation_status" AS ENUM ('pending', 'released', 'held', 'completed', 'committed', 'expired');
       EXCEPTION WHEN duplicate_object THEN null; END $$
     `);
 
@@ -69,9 +81,14 @@ module.exports = {
     await queryInterface.addIndex('inventory_reservations', ['expires_at'], {
       name: 'inv_res_expires_at_idx',
     });
+    // order_items (2024) couldn't reference this table yet.
+    await addForeignKeyIfMissing(queryInterface, {
+      table: 'order_items', column: 'inventory_reservation_id', references: 'inventory_reservations',
+    });
   },
 
   async down(queryInterface) {
+    await dropForeignKeyIfExists(queryInterface, { table: 'order_items', column: 'inventory_reservation_id' });
     await queryInterface.dropTable('inventory_reservations');
     await queryInterface.sequelize.query(
       `DROP TYPE IF EXISTS "enum_inventory_reservation_status"`,

@@ -22,7 +22,6 @@ import {
         // Common filters
         { fields: ['store_id', 'entity_type', 'is_active'] },
         { fields: ['section_id', 'is_active'] },
-        { fields: ['price_min', 'price_max'] },
     ],
 })
 export class SearchDocumentModel extends Model<SearchDocumentModel> {

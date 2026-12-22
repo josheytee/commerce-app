@@ -6,7 +6,6 @@ import {
 
 import {
   IsString,
-  IsNumber,
   IsOptional,
   IsArray,
   IsBoolean,
@@ -26,16 +25,9 @@ export class CreateStoreDto {
   @IsOptional()
   description?: string;
 
-  @ApiProperty({
-    example: null,
-    description: 'Address ID',
-  })
-  @IsNumber()
-  address_id: number;
-
-  @ApiHideProperty()
-  @IsNumber()
-  vendor_id: number;
+  // No address_id or vendor_id: the vendor comes from the route, and a
+  // store's address is created through POST /stores/:storeId/addresses,
+  // which links it. Ids sent here are stripped by the global whitelist.
 
   // 🔥 NEW FIELDS
 

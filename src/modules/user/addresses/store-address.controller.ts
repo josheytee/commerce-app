@@ -1,3 +1,6 @@
+import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
+import { PermissionsGuard } from 'src/modules/user/permission/permissions.guard';
+import { VendorScope } from 'src/modules/user/permission/vendor-scope.decorator';
 import {
     Controller,
     Get,
@@ -11,6 +14,7 @@ import {
     DefaultValuePipe,
     HttpStatus,
     HttpCode,
+  UseGuards,
 } from '@nestjs/common';
 import {
     ApiTags,
@@ -28,6 +32,8 @@ import { AddressableTypeEnum } from 'src/shared/enums';
 @ApiTags('Store Address')
 @Controller('stores/:storeId/addresses')
 @ApiBearerAuth()
+@UseGuards(TokenAuthGuard, PermissionsGuard)
+@VendorScope('store', 'storeId')
 export class StoreAddressController {
     constructor(private readonly addressService: AddressService) { }
 
@@ -62,9 +68,9 @@ export class StoreAddressController {
             addressable_id: storeId,
             addressable_type: AddressableTypeEnum.STORE,
         });
-        return {
-            ...address,
-        };
+        // The model itself (serialised by toJSON); spreading the instance
+        // copied Sequelize internals and failed with a 500.
+        return address;
     }
 
     // ==================== GET ADDRESSES ====================

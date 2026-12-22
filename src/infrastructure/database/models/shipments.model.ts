@@ -15,6 +15,7 @@ import {
     BelongsTo,
     HasMany,
 } from 'sequelize-typescript';
+import { RiderModel } from './rider.model';
 import { OrderModel } from './order.model';
 import { ShipmentEventModel } from './shipment-events.model';
 
@@ -61,6 +62,7 @@ export class ShipmentModel extends Model<ShipmentModel> {
             'out_for_delivery',
             'delivered',
             'failed',
+            'cancelled',
         ),
     })
     status: string;
@@ -70,6 +72,43 @@ export class ShipmentModel extends Model<ShipmentModel> {
 
     @Column({ type: DataType.DATE })
     actual_delivery: Date;
+
+    /** The rider delivering this shipment, if a rider does. */
+    @ForeignKey(() => RiderModel)
+    @Column({ type: DataType.INTEGER, allowNull: true })
+    rider_id: number | null;
+
+    @BelongsTo(() => RiderModel)
+    rider: RiderModel;
+
+    @Column({ type: DataType.DATE })
+    rider_assigned_at: Date | null;
+
+    /** The vendor asked for a platform rider; admins assign one. */
+    @Column({ type: DataType.DATE })
+    rider_requested_at: Date | null;
+
+    @Column({ type: DataType.DATE })
+    picked_up_at: Date | null;
+
+    /** The vendor has packed the order and it waits for the rider. */
+    @Column({ type: DataType.DATE })
+    ready_at: Date | null;
+
+    /**
+     * Six digits the vendor reads to the rider at the counter; the rider enters
+     * it to record the pickup. Kept readable: the vendor sees it on the order.
+     * Issued when a rider is assigned, cleared when unassigned.
+     */
+    @Column({ type: DataType.STRING(6) })
+    pickup_code: string | null;
+
+    @Column({ type: DataType.INTEGER, allowNull: false, defaultValue: 0 })
+    pickup_code_attempts: number;
+
+    /** Who recorded the pickup: 'rider' (with the code) or 'vendor' (handed over at the counter). */
+    @Column({ type: DataType.STRING(10) })
+    picked_up_by: 'rider' | 'vendor' | null;
 
     @Column({ type: DataType.DECIMAL(10, 2) })
     weight_g: number;

@@ -1,3 +1,4 @@
+import { loggablePath } from '../loggable-path';
 // src/shared/filters/all-exceptions.filter.ts
 import {
   ExceptionFilter,
@@ -19,6 +20,9 @@ import {
 import { BaseException, ExceptionResponse } from '../exceptions/base.exception';
 import { ResponseInterceptor } from '../interceptors/response.interceptor';
 
+/** Only local development gets internal error details in responses. */
+const isDev = () => process.env.NODE_ENV === 'development';
+
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
   private readonly logger = new Logger(AllExceptionsFilter.name);
@@ -37,7 +41,6 @@ export class AllExceptionsFilter implements ExceptionFilter {
     let details: any = null;
     let errors: any[] = [];
 
-    console.log('exception', exception);
     // 🔐 Handle Custom BaseException
     if (exception instanceof BaseException) {
       const errorResponse = exception.getResponse() as ExceptionResponse;
@@ -73,6 +76,19 @@ export class AllExceptionsFilter implements ExceptionFilter {
       }
     }
 
+    // 🔑 Unique Constraint Error (subclass of ValidationError: must come first)
+    else if (exception instanceof UniqueConstraintError) {
+      status = HttpStatus.CONFLICT;
+      message = 'Duplicate entry found';
+      errorCode = 'DUPLICATE_ENTRY';
+      // Field names only: echoing submitted values can leak other users' data.
+      errors = exception.errors.map((err) => ({
+        field: err.path,
+        message: `${err.path} already exists`,
+      }));
+      details = isDev() ? { message: exception.message, sql: exception.sql } : null;
+    }
+
     // 🧾 Sequelize Validation Error
     else if (exception instanceof ValidationError) {
       status = HttpStatus.BAD_REQUEST;
@@ -80,31 +96,10 @@ export class AllExceptionsFilter implements ExceptionFilter {
       errorCode = 'VALIDATION_ERROR';
       errors = exception.errors.map((err) => ({
         field: err.path,
-        value: err.value,
         message: err.message,
-        type: err.type,
-        validatorKey: err.validatorKey,
-        validatorArgs: err.validatorArgs,
+        ...(isDev() && { value: err.value, validatorKey: err.validatorKey }),
       }));
-      details = exception.message;
-    }
-
-    // 🔑 Unique Constraint Error
-    else if (exception instanceof UniqueConstraintError) {
-      status = HttpStatus.CONFLICT;
-      message = 'Duplicate entry found';
-      errorCode = 'DUPLICATE_ENTRY';
-      errors = exception.errors.map((err) => ({
-        field: err.path,
-        value: err.value,
-        message: err.message,
-        type: err.type,
-      }));
-      details = {
-        message: exception.message,
-        fields: exception.fields,
-        sql: process.env.NODE_ENV === 'development' ? exception.sql : undefined,
-      };
+      details = isDev() ? exception.message : null;
     }
 
     // 🧱 Foreign Key Error
@@ -112,14 +107,15 @@ export class AllExceptionsFilter implements ExceptionFilter {
       status = HttpStatus.CONFLICT;
       message = 'Related resource not found or already in use';
       errorCode = 'FOREIGN_KEY_VIOLATION';
-      details = {
-        table: exception.table,
-        fields: exception.fields,
-        value: exception.value,
-        index: exception.index,
-        message: exception.message,
-        sql: process.env.NODE_ENV === 'development' ? exception.sql : undefined,
-      };
+      details = isDev()
+        ? {
+          table: exception.table,
+          fields: exception.fields,
+          index: exception.index,
+          message: exception.message,
+          sql: exception.sql,
+        }
+        : null;
     }
 
     // 🗄 General DB Error
@@ -127,14 +123,13 @@ export class AllExceptionsFilter implements ExceptionFilter {
       status = HttpStatus.INTERNAL_SERVER_ERROR;
       message = 'Database error occurred';
       errorCode = 'DATABASE_ERROR';
-      details = {
-        message: exception.message,
-        sql: process.env.NODE_ENV === 'development' ? exception.sql : undefined,
-        parameters:
-          process.env.NODE_ENV === 'development'
-            ? exception.parameters
-            : undefined,
-      };
+      details = isDev()
+        ? {
+          message: exception.message,
+          sql: exception.sql,
+          parameters: exception.parameters,
+        }
+        : null;
     }
 
     // 🔌 Connection Error
@@ -142,10 +137,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
       status = HttpStatus.SERVICE_UNAVAILABLE;
       message = 'Database connection failed';
       errorCode = 'DB_CONNECTION_ERROR';
-      details = {
-        message: exception.message,
-        parent: exception.parent?.message,
-      };
+      details = isDev()
+        ? { message: exception.message, parent: exception.parent?.message }
+        : null;
     }
 
     // ⏱ Timeout Error
@@ -153,21 +147,23 @@ export class AllExceptionsFilter implements ExceptionFilter {
       status = HttpStatus.REQUEST_TIMEOUT;
       message = 'Request timed out';
       errorCode = 'REQUEST_TIMEOUT';
-      details = exception.message;
+      details = isDev() ? exception.message : null;
     }
 
     // 📦 Handle Unknown Errors
     else if (exception instanceof Error) {
       status = HttpStatus.INTERNAL_SERVER_ERROR;
-      message = exception.message || 'Internal server error';
+      // Internal error messages can reveal implementation details.
+      message = isDev()
+        ? exception.message || 'Internal server error'
+        : 'Internal server error';
       errorCode = 'UNKNOWN_ERROR';
-      details =
-        process.env.NODE_ENV === 'development'
-          ? {
-            name: exception.name,
-            stack: exception.stack,
-          }
-          : null;
+      details = isDev()
+        ? {
+          name: exception.name,
+          stack: exception.stack,
+        }
+        : null;
     }
 
     // 🔧 Normalize message
@@ -192,11 +188,12 @@ export class AllExceptionsFilter implements ExceptionFilter {
       },
     };
 
-    // 🔥 Smart Logging
+    // Logs never get query strings or download tokens.
+    const logUrl = loggablePath(request.originalUrl ?? request.url);
     const logContext = {
       requestId,
       method: request.method,
-      url: request.url,
+      url: logUrl,
       status,
       message,
       errorCode,
@@ -205,11 +202,10 @@ export class AllExceptionsFilter implements ExceptionFilter {
     };
 
     if (status >= 500) {
+      // Server logs always get the real error, even when the client does not.
       this.logger.error(
-        `${request.method} ${request.url} ${status} - ${message}`,
-        process.env.NODE_ENV === 'development'
-          ? (exception as any)?.stack
-          : undefined,
+        `${request.method} ${logUrl} ${status} - ${(exception as any)?.message ?? message} [requestId=${requestId ?? '-'}]`,
+        (exception as any)?.stack,
       );
 
       // Log full error details in development
@@ -222,14 +218,14 @@ export class AllExceptionsFilter implements ExceptionFilter {
       }
     } else if (status >= 400) {
       this.logger.warn(
-        `${request.method} ${request.url} ${status} - ${message}`,
+        `${request.method} ${logUrl} ${status} - ${message}`,
       );
       if (process.env.NODE_ENV === 'development') {
         this.logger.debug('Error details:', logContext);
       }
     } else {
       this.logger.log(
-        `${request.method} ${request.url} ${status} - ${message}`,
+        `${request.method} ${logUrl} ${status} - ${message}`,
       );
     }
 

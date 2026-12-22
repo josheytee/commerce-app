@@ -1,3 +1,5 @@
+import { VendorScope } from 'src/modules/user/permission/vendor-scope.decorator';
+import { UpdateVendorDto } from './onboarding/dto';
 import {
   Controller,
   Get,
@@ -32,12 +34,14 @@ import { Permissions } from 'src/modules/user/permission/permissions.decorator';
 import { VendorModel } from 'src/infrastructure';
 import { GetUser } from '../auth/decorators/get-user.decorator';
 import { Public } from '../auth/decorators/public.decorator';
+import { checkVendorSlug, ShopSlugCheck } from '../public-links/public-slug';
 import { VendorFilterDto, VendorListResponseDto } from './onboarding/dto';
 
 @ApiBearerAuth()
 @ApiTags('Vendor Management')
 @Controller('vendors')
 @UseGuards(TokenAuthGuard, PermissionsGuard)
+@VendorScope('vendor', 'id')
 export class VendorController {
   constructor(private readonly vendorService: VendorService) { }
 
@@ -70,6 +74,35 @@ export class VendorController {
     return this.vendorService.findVendorsWithFilters(filters);
   }
 
+  @Get('slug/:slug')
+  @Public()
+  @ApiOperation({ summary: "A selling vendor's public profile, by slug" })
+  @ApiSuccessResponse(VendorModel)
+  findBySlug(@Param('slug') slug: string): Promise<VendorModel> {
+    return this.vendorService.getVendorBySlug(slug);
+  }
+
+  /**
+   * The business as its members see it, whatever its status. GET with no
+   * @Permissions: any member may read it; non-members get 404 (PermissionsGuard).
+   */
+  @Get(':id/profile')
+  @ApiOperation({ summary: "Your business's own profile, including while it awaits approval" })
+  @ApiSuccessResponse(VendorModel)
+  findOwnProfile(@Param('id') id: number): Promise<VendorModel> {
+    return this.vendorService.getMemberProfile(id);
+  }
+
+  /**
+   * Can this business use a shop link? Shop Admin asks while the owner types.
+   * GET with no @Permissions: any member may ask; non-members get 404.
+   */
+  @Get(':id/slug-check')
+  @ApiOperation({ summary: 'Whether a shop link is free for this business, cleaned, with a free one when it is taken' })
+  checkSlug(@Param('id') id: number, @Query('slug') slug: string): Promise<ShopSlugCheck> {
+    return checkVendorSlug(Number(id), slug);
+  }
+
   @Get(':id')
   @Public()
   @ApiSuccessResponse(VendorModel)
@@ -81,9 +114,9 @@ export class VendorController {
   @ApiSuccessResponse(VendorModel)
   update(
     @Param('id') id: number,
-    @Body() data: Partial<VendorModel>,
+    @Body() data: UpdateVendorDto,
   ): Promise<VendorModel> {
-    return this.vendorService.update(id, data);
+    return this.vendorService.update(id, data as Partial<VendorModel>);
   }
 
   @Patch(':id/set-as-default')

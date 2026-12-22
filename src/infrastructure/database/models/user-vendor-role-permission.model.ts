@@ -12,7 +12,8 @@ import {
 import { UserVendorRoleModel } from './user-vendor-role.model';
 import { PermissionModel } from './permission.model';
 
-@Table({ tableName: 'user_vendor_role_permissions' })
+// Column names match the migration (created_at/updated_at).
+@Table({ tableName: 'user_vendor_role_permissions', timestamps: true, underscored: true })
 export class UserVendorRolePermissionModel extends Model<UserVendorRolePermissionModel> {
   @PrimaryKey
   @AutoIncrement

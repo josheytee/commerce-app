@@ -23,7 +23,7 @@ import { StockStatusEnum } from 'src/shared';
 // Source of truth: InventoryModel
 //   - stock_quantity          = physically on hand at a store
 //   - reserved_quantity = soft hold for pending carts/orders
-//   - available_quantity = stock_quantity - reserved_quantity (DB-generated)
+//   - available_quantity = stock_quantity - reserved_quantity (computed on the model)
 //   - stock_status      = derived by @BeforeSave hook on the model
 //
 // "Store" is the fulfillment location for now. When LocationModel is
@@ -225,7 +225,7 @@ export class InventoryService {
   async getAvailableStock(variantId: number, storeId: number): Promise<number> {
     const inv = await this.inventoryRepo.findOne({
       where: { variant_id: variantId, store_id: storeId },
-      attributes: ['available_quantity'],
+      attributes: ['stock_quantity', 'reserved_quantity'],
     });
     if (!inv) return 0;
     return Number(inv.available_quantity);
@@ -237,7 +237,7 @@ export class InventoryService {
   async getTotalAvailableStock(variantId: number): Promise<number> {
     const rows = await this.inventoryRepo.findAll({
       where: { variant_id: variantId },
-      attributes: ['available_quantity'],
+      attributes: ['stock_quantity', 'reserved_quantity'],
     });
     return rows.reduce((sum, r) => sum + Number(r.available_quantity), 0);
   }

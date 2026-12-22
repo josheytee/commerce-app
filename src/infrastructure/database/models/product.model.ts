@@ -40,6 +40,8 @@ import {
       unique: true,
       fields: ['store_id', 'slug'],
     },
+    // The storefront address /product/<slug> has no store in it
+    { name: 'products_slug_live_uq', unique: true, fields: ['slug'], where: { deleted_at: null } },
     { fields: ['store_id'], name: 'products_store_id_idx' },
     { fields: ['section_id'], name: 'products_section_id_idx' },
     { fields: ['vendor_id'], name: 'products_vendor_id_idx' },
@@ -105,6 +107,9 @@ export class ProductModel extends Model<ProductModel> {
   @Column({ type: DataType.TEXT })
   meta_description: string;
 
+  @Column({ type: DataType.STRING(255) })
+  meta_keywords: string;
+
   // ============ STATUS & FLAGS ============
   @Default(ProductStatusEnum.DRAFT)
   @Column({ type: DataType.ENUM(...Object.values(ProductStatusEnum)) })
@@ -125,6 +130,22 @@ export class ProductModel extends Model<ProductModel> {
   @Default(false)
   @Column({ type: DataType.BOOLEAN })
   allow_backorders: boolean;
+
+  // ============ PLATFORM REVIEW ============
+  /** Taken down by platform staff (e.g. after reports): hidden until they restore it. */
+  @Column({ type: DataType.DATE, allowNull: true })
+  removed_at: Date | null;
+
+  /** Why staff took it down; shown to the vendor. */
+  @Column({ type: DataType.TEXT, allowNull: true })
+  removed_reason: string | null;
+
+  @Column({ type: DataType.INTEGER, allowNull: true })
+  removed_by: number | null;
+
+  /** The vendor fixed a taken-down product and asked staff to look again. */
+  @Column({ type: DataType.DATE, allowNull: true })
+  review_requested_at: Date | null;
 
   // ============ DENORMALIZED METRICS (updated via events/hooks) ============
   @Default(0)

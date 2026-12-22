@@ -1,5 +1,8 @@
+import { AttributionDto } from './attribution.dto';
+import { Type } from 'class-transformer';
+import { ValidateNested } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import { IsInt, IsOptional, IsPositive, IsString, IsUUID, MaxLength } from 'class-validator';
 
 export class CreateOrderFromCartDto {
     // @ApiProperty({
@@ -21,9 +24,18 @@ export class CreateOrderFromCartDto {
     @IsUUID()
     idempotency_key: string;
 
-    @ApiProperty({
-        description: 'The ID of the shipping address for the order',
+    @ApiPropertyOptional({
+        description: 'The delivery address. Required unless the cart holds only service bookings.',
         example: 456,
     })
-    shipping_address_id: number;
+    @IsOptional()
+    @IsInt()
+    @IsPositive()
+    shipping_address_id?: number;
+
+    @ApiPropertyOptional({ type: () => AttributionDto, description: 'UTM tags from the link the shopper arrived by' })
+    @IsOptional()
+    @ValidateNested()
+    @Type(() => AttributionDto)
+    attribution?: AttributionDto;
 }

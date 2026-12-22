@@ -28,6 +28,8 @@ import { OrderModel } from './order.model';
 @Table({
   timestamps: true,
   underscored: true,
+  // Deleting a vendor keeps it (and its order history) in the database.
+  paranoid: true,
   tableName: 'vendors',
   indexes: [
     { fields: ['business_name'], name: 'vendors_business_name_idx' },
@@ -78,6 +80,10 @@ export class VendorModel extends Model<VendorModel> {
   @Column({ type: DataType.DECIMAL(3, 2) })
   rating_average: number;
 
+  /** Ojalanta's commission on this vendor's sales (0–1); null: the platform default. */
+  @Column({ type: DataType.DECIMAL(5, 4), allowNull: true })
+  commission_rate: string | null;
+
   @Default(0)
   @Column({ type: DataType.INTEGER })
   total_ratings: number;
@@ -93,7 +99,7 @@ export class VendorModel extends Model<VendorModel> {
   delivery_options: string[];
 
   @Default('pending')
-  @Column({ type: DataType.ENUM('pending', 'active', 'suspended', 'inactive') })
+  @Column({ type: DataType.ENUM('pending', 'active', 'suspended', 'inactive', 'rejected') })
   status: string;
 
   @Default(false)

@@ -162,6 +162,10 @@ export class OrderModel extends Model<OrderModel> {
   })
   platform_fee: string;
 
+  /** Commission rate applied to this order (frozen when it was placed). */
+  @Column({ type: DataType.DECIMAL(5, 4), allowNull: true })
+  commission_rate: string | null;
+
   @AllowNull(false)
   @Column({ type: DataType.DECIMAL(12, 2) })
   total_amount: string;
@@ -213,6 +217,27 @@ export class OrderModel extends Model<OrderModel> {
   @AllowNull(true) @Column({ type: DataType.DATE }) shipped_at: Date | null;
   @AllowNull(true) @Column({ type: DataType.DATE }) delivered_at: Date | null;
   @AllowNull(true) @Column({ type: DataType.DATE }) completed_at: Date | null;
+
+  /**
+   * Handover code: SHA-256 of `${id}:${code}` for the 6-digit code emailed
+   * to the customer. Whoever hands the order over (rider, vendor) enters it
+   * as proof of delivery, pickup or attendance.
+   */
+  @AllowNull(true) @Column({ type: DataType.STRING(64) }) handover_code_hash: string | null;
+  @AllowNull(false) @Default(0) @Column({ type: DataType.INTEGER }) handover_code_attempts: number;
+  @AllowNull(true) @Column({ type: DataType.DATE }) handover_code_sent_at: Date | null;
+
+  /**
+   * Never send the code hash: a 6-digit code is quick to brute-force from
+   * it. Clients see only whether a code is waiting to be used.
+   */
+  toJSON() {
+    const values: Record<string, any> = { ...this.get() };
+    values.handover_code_active = !!values.handover_code_hash;
+    delete values.handover_code_hash;
+    delete values.handover_code_attempts;
+    return values;
+  }
   @AllowNull(true) @Column({ type: DataType.DATE }) cancelled_at: Date | null;
   @AllowNull(true)
   @Column({ type: DataType.DATE })
@@ -237,8 +262,8 @@ export class OrderModel extends Model<OrderModel> {
   @HasMany(() => OrderItemModel, { foreignKey: 'order_id', as: 'items' })
   items: OrderItemModel[];
 
-  // @HasMany(() => ShipmentModel, { foreignKey: 'order_id', as: 'shipments' })
-  // shipments: ShipmentModel[];
+  @HasMany(() => ShipmentModel, { foreignKey: 'order_id', as: 'shipments' })
+  shipments: ShipmentModel[];
 
   // @HasMany(() => RefundModel, { foreignKey: 'order_id', as: 'refunds' })
   // refunds: RefundModel[];

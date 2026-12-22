@@ -20,6 +20,7 @@ import { Type } from 'class-transformer';
 import {
   IsArray,
   IsEnum,
+  IsIn,
   IsInt,
   IsNumber,
   IsOptional,
@@ -28,7 +29,7 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
-import { ProductStatusEnum } from 'src/shared';
+import { ProductStatusEnum, ProductTypeEnum } from 'src/shared';
 import { CreateVariantDto } from './create-variant.dto';
 
 export class CreateProductWithVariantsDto {
@@ -37,10 +38,14 @@ export class CreateProductWithVariantsDto {
   @MaxLength(255)
   name: string;
 
-  @ApiProperty({ example: 'running-shoes' })
+  @ApiPropertyOptional({
+    example: 'running-shoes',
+    description: 'Web address on the storefront. Made from the name when left out; made unique if taken.',
+  })
+  @IsOptional()
   @IsString()
   @MaxLength(255)
-  slug: string;
+  slug?: string;
 
   @ApiPropertyOptional({ example: 'Long description...' })
   @IsOptional()
@@ -101,6 +106,15 @@ export class CreateProductWithVariantsDto {
   @IsOptional()
   @IsEnum(ProductStatusEnum)
   status?: ProductStatusEnum;
+
+  @ApiPropertyOptional({
+    enum: ['physical', 'service', 'digital'],
+    description:
+      'service (bookable), digital, or physical goods. Physical goods are stored as simple/variable by their variant count (sending simple or variable means physical too).',
+  })
+  @IsOptional()
+  @IsIn(['physical', ProductTypeEnum.SERVICE, ProductTypeEnum.DIGITAL, ProductTypeEnum.SIMPLE, ProductTypeEnum.VARIABLE])
+  product_type?: 'physical' | ProductTypeEnum;
 
   @ApiPropertyOptional()
   @IsOptional()

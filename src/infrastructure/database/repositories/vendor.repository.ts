@@ -1,10 +1,18 @@
+import { resolveOldSlug, vendorPublicPath } from 'src/modules/public-links/public-slug';
 // repositories/vendor.repository.ts
 import { Injectable } from '@nestjs/common';
+import { categoryAndChildrenSql } from '../category-scope';
+import { SELLING_VENDOR_STATUS } from '../selling-vendor';
+import { clientVendorScope } from 'src/shared/logging/request-context';
 import { InjectModel } from '@nestjs/sequelize';
 import { BaseRepository } from 'src/infrastructure/database/repositories/base.repository';
 import {
+    AddressModel,
     CategoryModel,
+    CityModel,
     MediaModel,
+    SectionModel,
+    StateModel,
     StoreModel,
     UserModel,
     VendorModel,
@@ -20,6 +28,39 @@ import {
     VendorListResponseDto,
     VendorSortBy,
 } from '../../../modules/vendor/onboarding/dto';
+
+/** Vendor fields anyone may see. */
+export const PUBLIC_VENDOR_ATTRIBUTES = [
+    'id',
+    'business_name',
+    'slug',
+    'business_type',
+    'business_description',
+    'business_short_description',
+    'rating_average',
+    'total_ratings',
+    'total_reviews',
+    'delivery_options',
+    'status',
+    'is_verified',
+    'verified_at',
+    'category_id',
+    'created_at',
+];
+
+/**
+ * How many products a section shows on the storefront: the vendor's own,
+ * published, active and not deleted — what GET /products?vendorId=&categoryId=
+ * lists for a selling vendor.
+ */
+const PUBLISHED_IN_SECTION_SQL = `(
+    SELECT COUNT(*)::int FROM "products" AS "p"
+    WHERE "p"."section_id" = "stores->sections"."id"
+      AND "p"."vendor_id" = "stores"."vendor_id"
+      AND "p"."status" = 'published'
+      AND "p"."is_active" = true
+      AND "p"."deleted_at" IS NULL
+)`;
 
 @Injectable()
 export class VendorRepository extends BaseRepository<VendorModel> {
@@ -91,21 +132,18 @@ export class VendorRepository extends BaseRepository<VendorModel> {
             featured,
         } = filters;
 
-        // Build where clause
-        const where: any = {};
+        // Public listing: only vendors that are selling (verified, not
+        // suspended or closed), and only public fields. A vendor's API
+        // client sees only that vendor.
+        const where: any = { status: SELLING_VENDOR_STATUS };
+        const scope = clientVendorScope();
+        if (scope !== undefined) where.id = scope;
+        void status;
+        void userId;
 
-        // Status filter
-        if (userId) {
-            where.user_id = userId;
-        }
-        // Status filter
-        if (status) {
-            where.status = status;
-        }
-
-        // Category filter
+        // Category filter: the category and its subcategories
         if (categoryId) {
-            where.category_id = categoryId;
+            where.category_id = { [Op.in]: Sequelize.literal(categoryAndChildrenSql(categoryId)) };
         }
 
         // Verification filter
@@ -113,10 +151,8 @@ export class VendorRepository extends BaseRepository<VendorModel> {
             where.is_verified = isVerified;
         }
 
-        // Featured filter
-        if (isFeatured !== undefined) {
-            where.is_featured = isFeatured;
-        }
+        // (Vendors have no is_featured column: isFeatured/featured are ignored.)
+        void isFeatured;
 
         // Search filter
         if (search) {
@@ -170,7 +206,7 @@ export class VendorRepository extends BaseRepository<VendorModel> {
             {
                 model: CategoryModel,
                 as: 'category',
-                attributes: ['id', 'name', 'slug'],
+                attributes: ['id', 'name', 'slug', 'icon'],
             },
             {
                 model: StoreModel,
@@ -189,11 +225,6 @@ export class VendorRepository extends BaseRepository<VendorModel> {
                 as: 'cover_image',
                 required: false,
                 attributes: ['id', 'url', 'thumbnail_url', 'alt_text'],
-            },
-            {
-                model: UserModel,
-                as: 'user',
-                attributes: ['id', 'first_name', 'last_name', 'email', 'phone_number'],
             },
         ];
 
@@ -238,7 +269,9 @@ export class VendorRepository extends BaseRepository<VendorModel> {
 
             const vendorIds = orderCounts.map((o: any) => o.vendor_id);
             if (vendorIds.length > 0) {
-                where.id = { [Op.in]: vendorIds };
+                where.id = scope !== undefined
+                    ? (vendorIds.includes(scope) ? scope : -1)
+                    : { [Op.in]: vendorIds };
             } else {
                 return {
                     data: [],
@@ -257,14 +290,12 @@ export class VendorRepository extends BaseRepository<VendorModel> {
             order = [['updated_at', 'DESC']];
         }
 
-        // Featured vendors
-        if (featured) {
-            where.is_featured = true;
-        }
+        void featured;
 
         // Execute main query
         const { rows, count } = await this.vendorModel.findAndCountAll({
             where,
+            attributes: PUBLIC_VENDOR_ATTRIBUTES,
             include,
             order,
             offset,
@@ -341,9 +372,98 @@ export class VendorRepository extends BaseRepository<VendorModel> {
         });
     }
 
-    async findWithFullDetails(id: number): Promise<VendorModel | null> {
-        return this.findById(id, {
-            include: ['user', 'logo', 'cover_image', 'stores', 'users', 'orders'],
+    /**
+     * A vendor's public profile: selling vendors only, public fields only
+     * (no owner or staff accounts, orders, tax or KYC documents).
+     */
+    async findPublicProfile(id: number): Promise<VendorModel | null> {
+        return this.findPublic({ id: Number(id) });
+    }
+
+    /** The same public profile, looked up by the vendor's slug. */
+    async findPublicProfileBySlug(slug: string): Promise<VendorModel | null> {
+        const vendor = await this.findPublic({ slug });
+        if (vendor) return vendor;
+        // A slug the business used before: its current profile (the
+        // storefront then redirects to the current address)
+        const id = await resolveOldSlug('vendor', slug);
+        return id ? this.findPublic({ id }) : null;
+    }
+
+    private async findPublic(by: { id: number } | { slug: string }): Promise<VendorModel | null> {
+        const scope = clientVendorScope();
+        if (scope !== undefined && 'id' in by && scope !== by.id) return null;
+        const vendor = await this.vendorModel.findOne({
+            where: { ...by, status: SELLING_VENDOR_STATUS },
+            attributes: PUBLIC_VENDOR_ATTRIBUTES,
+            include: [
+                { model: CategoryModel, as: 'category', attributes: ['id', 'name', 'slug', 'icon'] },
+                { model: MediaModel, as: 'logo', required: false, attributes: ['id', 'url', 'thumbnail_url', 'alt_text'] },
+                { model: MediaModel, as: 'cover_image', required: false, attributes: ['id', 'url', 'thumbnail_url', 'alt_text'] },
+                {
+                    model: StoreModel,
+                    as: 'stores',
+                    required: false,
+                    // Stores the platform suspended are not shown
+                    where: { status: { [Op.ne]: 'suspended' } },
+                    attributes: ['id', 'name', 'slug', 'description', 'status', 'is_verified'],
+                    include: [
+                        // Where the store is: its city and state, never the street address
+                        {
+                            model: AddressModel.unscoped(),
+                            as: 'address',
+                            required: false,
+                            attributes: ['id'],
+                            include: [
+                                { model: CityModel, as: 'city', required: false, attributes: ['id', 'name'] },
+                                { model: StateModel, as: 'state', required: false, attributes: ['id', 'name'] },
+                            ],
+                        },
+                        // What the store sells, so a storefront can filter by it (?categoryId=)
+                        {
+                            model: SectionModel,
+                            as: 'sections',
+                            required: false,
+                            where: { is_active: true },
+                            attributes: [
+                                'id',
+                                'name',
+                                'slug',
+                                'parent_id',
+                                'sort_order',
+                                [Sequelize.literal(PUBLISHED_IN_SECTION_SQL), 'product_count'],
+                            ],
+                        },
+                    ],
+                },
+            ],
+            order: [
+                [{ model: StoreModel, as: 'stores' }, 'id', 'ASC'],
+                [{ model: StoreModel, as: 'stores' }, { model: SectionModel, as: 'sections' }, 'sort_order', 'ASC'],
+                [{ model: StoreModel, as: 'stores' }, { model: SectionModel, as: 'sections' }, 'name', 'ASC'],
+            ],
+        });
+        // A vendor-scoped client key sees only its own vendor.
+        if (vendor && scope !== undefined && vendor.id !== scope) return null;
+        if (vendor) vendor.setDataValue('canonical_path' as any, vendorPublicPath(vendor.slug));
+        return vendor;
+    }
+
+    /**
+     * The business as its own members see it: any status (a new business is
+     * 'pending' until approved, and the public profile hides it), plus the
+     * contact details its settings form edits. Still no owner or staff
+     * accounts, orders, tax or KYC documents. Callers check membership.
+     */
+    async findMemberProfile(id: number): Promise<VendorModel | null> {
+        return this.vendorModel.findOne({
+            where: { id },
+            attributes: [...PUBLIC_VENDOR_ATTRIBUTES, 'business_phone', 'business_email', 'tax_id', 'registration_number'],
+            include: [
+                { model: CategoryModel, as: 'category', attributes: ['id', 'name', 'slug', 'icon'] },
+                { model: MediaModel, as: 'logo', required: false, attributes: ['id', 'url', 'thumbnail_url', 'alt_text'] },
+                { model: MediaModel, as: 'cover_image', required: false, attributes: ['id', 'url', 'thumbnail_url', 'alt_text'] },
+            ],
         });
     }
 

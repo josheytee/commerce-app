@@ -1,4 +1,5 @@
 'use strict';
+const { skipDemoSeed } = require('../demo-guard');
 
 const { faker } = require('@faker-js/faker');
 const bcrypt = require('bcryptjs');
@@ -73,6 +74,14 @@ const generateDOB = () => {
   return new Date(year, month, day);
 };
 
+// Hash each seed password once (bcrypt is slow).
+const HASHES = {};
+const hash = (password) => (HASHES[password] ||= bcrypt.hashSync(password, 10));
+
+// Fixed logins for local testing. Everyone else gets a random email.
+const TEST_VENDOR_EMAIL = 'vendor@ojalanta.com';
+const TEST_CUSTOMER_EMAIL = 'customer@ojalanta.com';
+
 // Generate users
 const generateUsers = (count = 100) => {
   const users = [];
@@ -83,7 +92,7 @@ const generateUsers = (count = 100) => {
   users.push({
     id: 1,
     username: 'super.admin',
-    password_hash: bcrypt.hashSync('Admin@123', 10),
+    password_hash: hash('Admin@123'),
     email: 'superadmin@ojalanta.com',
     first_name: 'Super',
     last_name: 'Admin',
@@ -104,7 +113,7 @@ const generateUsers = (count = 100) => {
     users.push({
       id: users.length + 1,
       username: generateUsername(firstName, lastName),
-      password_hash: bcrypt.hashSync('Manager@123', 10),
+      password_hash: hash('Manager@123'),
       email: generateEmail(firstName, lastName),
       first_name: firstName,
       last_name: lastName,
@@ -126,7 +135,7 @@ const generateUsers = (count = 100) => {
     users.push({
       id: users.length + 1,
       username: generateUsername(firstName, lastName),
-      password_hash: bcrypt.hashSync('Support@123', 10),
+      password_hash: hash('Support@123'),
       email: generateEmail(firstName, lastName),
       first_name: firstName,
       last_name: lastName,
@@ -151,14 +160,14 @@ const generateUsers = (count = 100) => {
     users.push({
       id: users.length + 1,
       username: generateUsername(firstName, lastName),
-      password_hash: bcrypt.hashSync('Vendor@123', 10),
-      email: generateEmail(firstName, lastName),
+      password_hash: hash('Vendor@123'),
+      email: i === 0 ? TEST_VENDOR_EMAIL : generateEmail(firstName, lastName),
       first_name: firstName,
       last_name: lastName,
       gender: genders[Math.floor(Math.random() * genders.length)],
       phone_number: generatePhoneNumber(),
       dob: generateDOB(),
-      verified_at: status === 'active' ? new Date() : null,
+      verified_at: status === 'active' || i === 0 ? new Date() : null,
       last_login: faker.date.recent(),
       created_at: faker.date.past({ years: 1 }),
       updated_at: new Date(),
@@ -177,14 +186,14 @@ const generateUsers = (count = 100) => {
     users.push({
       id: users.length + 1,
       username: generateUsername(firstName, lastName),
-      password_hash: bcrypt.hashSync('Customer@123', 10),
-      email: generateEmail(firstName, lastName),
+      password_hash: hash('Customer@123'),
+      email: i === 0 ? TEST_CUSTOMER_EMAIL : generateEmail(firstName, lastName),
       first_name: firstName,
       last_name: lastName,
       gender: genders[Math.floor(Math.random() * genders.length)],
       phone_number: generatePhoneNumber(),
       dob: generateDOB(),
-      verified_at: isVerified ? new Date() : null,
+      verified_at: isVerified || i === 0 ? new Date() : null,
       last_login: Math.random() > 0.5 ? faker.date.recent() : null,
       created_at: faker.date.past({ years: 1 }),
       updated_at: new Date(),
@@ -216,9 +225,11 @@ const generateCustomers = (users, existingCustomerIds = []) => {
     // Skip if already has a customer record
     if (existingCustomerIds.includes(user.id)) continue;
 
-    const status = ['active', 'active', 'active', 'inactive', 'suspended'][
-      Math.floor(Math.random() * 5)
-    ];
+    const status = [TEST_CUSTOMER_EMAIL, TEST_VENDOR_EMAIL].includes(user.email)
+      ? 'active'
+      : ['active', 'active', 'active', 'inactive', 'suspended'][
+          Math.floor(Math.random() * 5)
+        ];
 
     customers.push({
       id: customerId++,
@@ -340,108 +351,9 @@ const generateUserStoreRoles = (users, stores) => {
   return mappings;
 };
 
-// Generate audit logs
-const generateAuditLogs = (users, count = 500) => {
-  const logs = [];
-  const actions = [
-    'LOGIN',
-    'LOGOUT',
-    'CREATE',
-    'UPDATE',
-    'DELETE',
-    'VIEW',
-    'EXPORT',
-    'APPROVE',
-    'REJECT',
-    'SUSPEND',
-    'ACTIVATE',
-    'PASSWORD_CHANGE',
-  ];
-  const entities = [
-    'USER',
-    'PRODUCT',
-    'ORDER',
-    'VENDOR',
-    'STORE',
-    'CONTRIBUTION',
-    'PROGRAM',
-    'CUSTOMER',
-    'INVENTORY',
-    'SETTINGS',
-  ];
-
-  for (let i = 0; i < count; i++) {
-    const user = users[Math.floor(Math.random() * users.length)];
-    const action = actions[Math.floor(Math.random() * actions.length)];
-    const entity = entities[Math.floor(Math.random() * entities.length)];
-
-    logs.push({
-      id: i + 1,
-      user_id: user.id,
-      action: action,
-      entity_type: entity,
-      entity_id: Math.floor(Math.random() * 1000) + 1,
-      old_values: Math.random() > 0.7 ? { status: 'old' } : null,
-      new_values: { status: 'new' },
-      ip_address: faker.internet.ip(),
-      user_agent: faker.internet.userAgent(),
-      created_at: faker.date.past({ years: 1 }),
-    });
-  }
-
-  return logs;
-};
-
-// Generate sessions
-const generateSessions = (users, count = 200) => {
-  const sessions = [];
-
-  for (let i = 0; i < count; i++) {
-    const user = users[Math.floor(Math.random() * users.length)];
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + 7);
-
-    sessions.push({
-      id: i + 1,
-      user_id: user.id,
-      token: faker.string.uuid(),
-      ip_address: faker.internet.ip(),
-      user_agent: faker.internet.userAgent(),
-      payload: {},
-      last_activity: faker.date.recent(),
-      expires_at: expiresAt,
-      created_at: faker.date.past({ days: 30 }),
-      updated_at: new Date(),
-    });
-  }
-
-  return sessions;
-};
-
-// Generate password resets
-const generatePasswordResets = (users, count = 50) => {
-  const resets = [];
-
-  for (let i = 0; i < count; i++) {
-    const user = users[Math.floor(Math.random() * users.length)];
-    const expiresAt = new Date();
-    expiresAt.setHours(expiresAt.getHours() + 1);
-
-    resets.push({
-      id: i + 1,
-      user_id: user.id,
-      token: faker.string.uuid(),
-      expires_at: expiresAt,
-      created_at: faker.date.past({ days: 60 }),
-      updated_at: new Date(),
-    });
-  }
-
-  return resets;
-};
-
 module.exports = {
   async up(queryInterface, Sequelize) {
+    if (skipDemoSeed('users and customers')) return;
     // Generate users
     const users = generateUsers(150);
     await queryInterface.bulkInsert('users', users, {});
@@ -518,35 +430,9 @@ module.exports = {
       );
     }
 
-    // Generate sessions
-    const sessions = generateSessions(users, 300);
-    await queryInterface.bulkInsert('sessions', sessions, {});
-    console.log(`✅ Inserted ${sessions.length} sessions`);
-
-    // Reset session sequence
-    await queryInterface.sequelize.query(
-      `SELECT setval('sessions_id_seq', (SELECT MAX(id) FROM sessions));`,
-    );
-
-    // Generate password resets
-    const passwordResets = generatePasswordResets(users, 100);
-    await queryInterface.bulkInsert('password_resets', passwordResets, {});
-    console.log(`✅ Inserted ${passwordResets.length} password resets`);
-
-    // Reset password_resets sequence
-    await queryInterface.sequelize.query(
-      `SELECT setval('password_resets_id_seq', (SELECT MAX(id) FROM password_resets));`,
-    );
-
-    // Generate audit logs
-    const auditLogs = generateAuditLogs(users, 1000);
-    await queryInterface.bulkInsert('audit_logs', auditLogs, {});
-    console.log(`✅ Inserted ${auditLogs.length} audit logs`);
-
-    // Reset audit_logs sequence
-    await queryInterface.sequelize.query(
-      `SELECT setval('audit_logs_id_seq', (SELECT MAX(id) FROM audit_logs));`,
-    );
+    // No sessions, password resets or audit logs: sessions are hashed
+    // opaque tokens now (log in to get one), and fake history would mix
+    // with real admin actions.
   },
 
   async down(queryInterface, Sequelize) {

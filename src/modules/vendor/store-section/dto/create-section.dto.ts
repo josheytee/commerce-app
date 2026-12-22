@@ -1,5 +1,4 @@
 import {
-    ApiHideProperty,
     ApiProperty,
     ApiPropertyOptional,
 } from '@nestjs/swagger';
@@ -10,10 +9,13 @@ export class CreateSectionDto {
     @IsString()
     name: string;
 
-    @ApiProperty({ example: 'electronics' })
+    @ApiPropertyOptional({
+        example: 'electronics',
+        description: 'Made from the name when left out',
+    })
     @IsString()
-    @ApiHideProperty()
-    slug: string;
+    @IsOptional()
+    slug?: string;
 
     @ApiPropertyOptional({
         example: 'https://cdn.com/section-cover.jpg',
@@ -37,10 +39,6 @@ export class CreateSectionDto {
     @IsOptional()
     parent_id?: number;
 
-    @ApiProperty({
-        example: 10,
-        description: 'Store ID this section belongs to',
-    })
-    @IsNumber()
-    store_id: number;
+    // No store_id: a section's store is the :storeId in the URL. A store_id
+    // in the body is stripped by the global whitelist.
 }

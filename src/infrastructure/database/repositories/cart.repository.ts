@@ -1,3 +1,4 @@
+import { Sequelize } from 'sequelize-typescript';
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/sequelize';
 import { BaseRepository } from './base.repository';
@@ -6,6 +7,7 @@ import {
     CartModel,
     ProductModel,
     ProductVariantModel,
+    ServiceBookingModel,
     StoreModel,
     VendorModel,
 } from '../models';
@@ -38,9 +40,26 @@ export class CartRepository extends BaseRepository<CartModel> {
     ): Promise<CartModel | null> {
         return this.findOne({
             where: { customer_id: customerId, status: CartStatusEnum.ACTIVE },
-            lock: transaction.LOCK.UPDATE,
+            // The same cart findActiveCart returns (see activeCartId)
+            order: [['id', 'DESC']],
+            lock: transaction?.LOCK.UPDATE,
             transaction,
         });
+    }
+
+    /**
+     * The customer's active cart, found without includes so an empty cart is
+     * found too. Newest first: older duplicates (from before this lookup was
+     * shared) are ignored by every path alike.
+     */
+    async activeCartId(customerId: number, transaction?: Transaction): Promise<number | null> {
+        const cart = await this.model.findOne({
+            where: { customer_id: customerId, status: CartStatusEnum.ACTIVE },
+            attributes: ['id'],
+            order: [['id', 'DESC']],
+            transaction,
+        });
+        return cart?.id ?? null;
     }
     //   async findActiveCart(
     //     customerId: number,
@@ -51,13 +70,12 @@ export class CartRepository extends BaseRepository<CartModel> {
     //       transaction,
     //     });
     //   }
+    /** The active cart with its items; an empty cart comes back with items: []. */
     async findActiveCart(customerId: number, transaction?: Transaction) {
-        return this.model.findOne({
-            where: {
-                customer_id: customerId,
-                status: CartStatusEnum.ACTIVE,
-                // expires_at: { [Op.gt]: new Date() },
-            },
+        const id = await this.activeCartId(customerId, transaction);
+        if (!id) return null;
+        const cart = await this.model.findOne({
+            where: { id },
             include: [
                 {
                     model: CartItemModel,
@@ -83,19 +101,39 @@ export class CartRepository extends BaseRepository<CartModel> {
                             model: ProductVariantModel,
                             as: 'variant',
                             required: true,
+                            // The vendor's cost is theirs alone, never the shopper's.
+                            attributes: { exclude: ['cost_price'] },
                             include: [
                                 {
                                     model: ProductModel,
                                     as: 'product',
                                     required: false,
-                                    attributes: ['id', 'name', 'slug', 'base_price'],
+                                    attributes: [
+                                        'id', 'name', 'slug', 'product_type', 'min_variant_price', 'max_variant_price',
+                                        // The product's main image, for the cart line
+                                        [Sequelize.literal(`(SELECT m."url" FROM "media" m WHERE m."entity_type" = 'product'
+                                            AND m."entity_id" = "items->variant->product"."id" AND m."type" IN ('product_image', 'product_gallery')
+                                            ORDER BY m."is_primary" DESC, m."sort_order" ASC, m."id" ASC LIMIT 1)`), 'image_url'],
+                                    ],
                                 },
                             ],
+                        },
+                        {
+                            // Services: the slot this line holds.
+                            model: ServiceBookingModel,
+                            as: 'service_booking',
+                            required: false,
+                            attributes: ['id', 'booking_date', 'start_time', 'end_time', 'status', 'held_until', 'notes'],
                         },
                     ],
                 },
             ],
             transaction,
         });
+        if (cart) return cart;
+        // No line matched the item includes: the cart is empty.
+        const empty = await this.model.findByPk(id, { transaction });
+        empty?.setDataValue('items' as any, [] as any);
+        return empty;
     }
 }
