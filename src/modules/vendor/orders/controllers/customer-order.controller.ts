@@ -24,7 +24,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 
-import { OrderService } from '../order.service';
+import { CheckoutQuote, OrderService } from '../order.service';
 import { customerOrderView } from '../order-views';
 import {
   CheckoutSessionModel,
@@ -35,6 +35,7 @@ import { OrderStatusEnum } from 'src/shared';
 
 import {
   CancelOrderDto,
+  CheckoutQuoteDto,
   CreateOrderDirectDto,
   CreateOrderFromCartDto,
   CreateOrderItemReviewDto,
@@ -84,6 +85,17 @@ export class CustomerOrderController {
       dto.idempotency_key,
       dto.attribution,
     );
+  }
+
+  @Post('checkout/quote')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'What checking out the cart would charge now (nothing is reserved or saved)',
+    description:
+      'Same checks and calculation as checkout/from-cart, per vendor order and in total; money as strings with 2 decimals. 400 when the cart is empty, a line cannot be sold, or an address is needed.',
+  })
+  quote(@Req() req: AuthenticatedRequest, @Body() dto: CheckoutQuoteDto): Promise<CheckoutQuote> {
+    return this.orderService.quoteCheckoutFromCart(requireCustomerId(req), dto.shipping_address_id);
   }
 
   @Post('checkout/direct')

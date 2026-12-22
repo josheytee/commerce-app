@@ -149,6 +149,24 @@ const HANDOVER_RESEND_SECONDS = 60;
 export const handoverHash = (orderId: number, code: string) =>
   createHash('sha256').update(`${orderId}:${code}`).digest('hex');
 
+/** POST /orders/checkout/quote (contract C1): money as strings with 2 decimals. */
+export interface CheckoutQuote {
+  currency: string;
+  subtotal: string;
+  tax: string;
+  shipping: string;
+  total: string;
+  orders: Array<{
+    vendor_id: number;
+    vendor_name: string;
+    fulfillment_mode: string;
+    subtotal: string;
+    tax: string;
+    shipping: string;
+    total: string;
+  }>;
+}
+
 @Injectable()
 export class OrderService {
   private readonly logger = new Logger(OrderService.name);
@@ -221,13 +239,7 @@ export class OrderService {
       { isolationLevel: Transaction.ISOLATION_LEVELS.REPEATABLE_READ },
       async (t) => {
         const cart = await this.loadActiveCartForCheckout(customerId, t);
-        if (
-          !shippingAddress &&
-          cart.items.some((i: any) => this.resolveFulfillmentType(i.variant) !== FulfillmentTypeEnum.SERVICE)
-        ) {
-          throw new BadRequestException('Choose a delivery address: some items in your cart are delivered');
-        }
-        this.validateCartReservations(cart.items);
+        this.assertCartCanCheckOut(cart, shippingAddress);
 
         const session = await this.checkoutSessionRepo.createWithTransaction(
           {
@@ -319,6 +331,64 @@ export class OrderService {
     });
 
     return { checkout_session: session, orders, payment_url: paymentUrl };
+  }
+
+  /**
+   * What checking out the active cart would charge now, per vendor order and
+   * in total, using the same checks and calculation as
+   * createCheckoutFromCart. Reserves and writes nothing.
+   */
+  async quoteCheckoutFromCart(
+    customerId: number,
+    shippingAddressId?: number,
+  ): Promise<CheckoutQuote> {
+    const shippingAddress = shippingAddressId
+      ? await this.addressService.getCustomerSnapshotOrThrow(shippingAddressId, customerId)
+      : null;
+    return this.sequelize.transaction(
+      { isolationLevel: Transaction.ISOLATION_LEVELS.REPEATABLE_READ, readOnly: true } as any,
+      async (t) => {
+        const cart = await this.loadActiveCartForCheckout(customerId, t, false);
+        this.assertCartCanCheckOut(cart, shippingAddress);
+        const totals = { subtotal: 0, tax: 0, shipping: 0 };
+        const orders: CheckoutQuote['orders'] = [];
+        for (const group of this.groupCartItemsByVendorAndStore(cart.items)) {
+          const p = await this.priceGroup(group, t);
+          // Summed as stored (2 decimals), as the checkout session sums its orders
+          totals.subtotal += toMoney(moneyStr(p.subtotal));
+          totals.tax += toMoney(moneyStr(p.taxAmount));
+          totals.shipping += toMoney(moneyStr(p.shippingCost));
+          orders.push({
+            vendor_id: p.vendor.id,
+            vendor_name: p.vendor.business_name ?? 'Vendor',
+            fulfillment_mode: p.fulfillmentMode,
+            subtotal: moneyStr(p.subtotal),
+            tax: moneyStr(p.taxAmount),
+            shipping: moneyStr(p.shippingCost),
+            total: moneyStr(p.total),
+          });
+        }
+        return {
+          currency: CURRENCY,
+          subtotal: moneyStr(totals.subtotal),
+          tax: moneyStr(totals.tax),
+          shipping: moneyStr(totals.shipping),
+          total: moneyStr(totals.subtotal + totals.tax + totals.shipping),
+          orders,
+        };
+      },
+    );
+  }
+
+  /** The cart can be checked out as it is: an address if anything is delivered, live holds. */
+  private assertCartCanCheckOut(cart: CartModel, shippingAddress: AddressSnapshot | null): void {
+    if (
+      !shippingAddress &&
+      cart.items.some((i: any) => this.resolveFulfillmentType(i.variant) !== FulfillmentTypeEnum.SERVICE)
+    ) {
+      throw new BadRequestException('Choose a delivery address: some items in your cart are delivered');
+    }
+    this.validateCartReservations(cart.items);
   }
 
   async createCheckoutFromItems(dto: CreateOrderDto): Promise<{
@@ -2016,6 +2086,70 @@ export class OrderService {
     billingAddress: AddressSnapshot | null,
     t: Transaction,
   ): Promise<OrderModel> {
+    const {
+      vendor,
+      store,
+      orderItemPayloads,
+      subtotal,
+      taxAmount,
+      shippingCost,
+      platformFee,
+      commissionRate,
+      total,
+      fulfillmentMode,
+    } = await this.priceGroup(group, t);
+    const { vendorId, storeId } = group;
+    const buyer = await this.customerContact(customerId, shippingAddress, t);
+
+    const order = await this.orderRepo.createWithTransaction(
+      {
+        checkout_session_id: checkoutSessionId,
+        customer_id: customerId,
+        vendor_id: vendorId,
+        store_id: storeId,
+        order_reference: this.generateOrderReference(),
+        status: OrderStatusEnum.PENDING_PAYMENT,
+        subtotal: moneyStr(subtotal),
+        tax_amount: moneyStr(taxAmount),
+        shipping_amount: moneyStr(shippingCost),
+        handling_fee: '0.00',
+        discount_amount: '0.00',
+        platform_fee: moneyStr(platformFee),
+        commission_rate: String(commissionRate),
+        total_amount: moneyStr(total),
+        amount_paid: '0.00',
+        amount_refunded: '0.00',
+        currency: CURRENCY,
+        customer_snapshot: { id: customerId, ...buyer },
+        store_snapshot: {
+          id: store.id,
+          name: store.name ?? 'Store',
+          vendor_name: vendor.business_name ?? 'Vendor',
+          vendor_id: vendor.id,
+        },
+        shipping_address_snapshot: shippingAddress,
+        billing_address_snapshot: billingAddress,
+        fulfillment_mode: fulfillmentMode,
+        version: 0,
+      } as any,
+      t,
+    );
+
+    for (const payload of orderItemPayloads) payload.order_id = order.id;
+    await this.orderItemRepo.bulkCreateWithTransaction(orderItemPayloads, t);
+
+    return order;
+  }
+
+  /**
+   * Check that one vendor+store group of lines can be sold, and price it:
+   * the single calculation behind both the checkout quote and the order
+   * the checkout creates (so the quote is what is charged). Writes nothing.
+   */
+  private async priceGroup(
+    group: { vendorId: number; storeId: number; items: any[] },
+    t: Transaction,
+  ) {
     const { vendorId, storeId, items } = group;
 
     const [vendor, store] = await Promise.all([
@@ -2157,46 +2291,19 @@ export class OrderService {
     const commissionRate = commissionRateFor(vendor);
     const platformFee = round2(subtotal * commissionRate);
     const total = round2(subtotal + taxAmount + shippingCost);
-    const buyer = await this.customerContact(customerId, shippingAddress, t);
 
-    const order = await this.orderRepo.createWithTransaction(
-      {
-        checkout_session_id: checkoutSessionId,
-        customer_id: customerId,
-        vendor_id: vendorId,
-        store_id: storeId,
-        order_reference: this.generateOrderReference(),
-        status: OrderStatusEnum.PENDING_PAYMENT,
-        subtotal: moneyStr(subtotal),
-        tax_amount: moneyStr(taxAmount),
-        shipping_amount: moneyStr(shippingCost),
-        handling_fee: '0.00',
-        discount_amount: '0.00',
-        platform_fee: moneyStr(platformFee),
-        commission_rate: String(commissionRate),
-        total_amount: moneyStr(total),
-        amount_paid: '0.00',
-        amount_refunded: '0.00',
-        currency: CURRENCY,
-        customer_snapshot: { id: customerId, ...buyer },
-        store_snapshot: {
-          id: store.id,
-          name: store.name ?? 'Store',
-          vendor_name: vendor.business_name ?? 'Vendor',
-          vendor_id: vendor.id,
-        },
-        shipping_address_snapshot: shippingAddress,
-        billing_address_snapshot: billingAddress,
-        fulfillment_mode: fulfillmentMode,
-        version: 0,
-      } as any,
-      t,
-    );
-
-    for (const payload of orderItemPayloads) payload.order_id = order.id;
-    await this.orderItemRepo.bulkCreateWithTransaction(orderItemPayloads, t);
-
-    return order;
+    return {
+      vendor,
+      store,
+      orderItemPayloads,
+      subtotal,
+      taxAmount,
+      shippingCost,
+      platformFee,
+      commissionRate,
+      total,
+      fulfillmentMode,
+    };
   }
 
   // ============================================================
@@ -2411,8 +2518,11 @@ export class OrderService {
   private async loadActiveCartForCheckout(
     customerId: number,
     t: Transaction,
+    lock = true,
   ): Promise<CartModel> {
-    const cart = await this.cartRepo.lockActiveCart(customerId, t);
+    const cart = lock
+      ? await this.cartRepo.lockActiveCart(customerId, t)
+      : await this.cartRepo.activeCartId(customerId, t).then((id) => (id ? { id } : null));
     if (!cart) {
       throw new BadRequestException('Cart is empty or already converted');
     }
