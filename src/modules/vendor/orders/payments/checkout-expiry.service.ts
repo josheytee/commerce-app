@@ -58,7 +58,11 @@ export class CheckoutExpiryService
     if (this.timer) clearInterval(this.timer);
   }
 
-  /** One pass. Overlapping runs on the same instance are skipped. */
+  /**
+   * One pass. Overlapping runs on the same instance are skipped. Rejects if
+   * the pass fails as a whole (a checkout that can't be checked is only
+   * logged and left for the next run).
+   */
   async sweep(): Promise<{ expired: number; recovered: number; reservations: number }> {
     const result = { expired: 0, recovered: 0, reservations: 0 };
     if (this.running) return result;
@@ -86,7 +90,11 @@ export class CheckoutExpiryService
         );
       }
     } catch (error) {
+      // Rethrown so the job heartbeat records the failure (GET /health goes
+      // "degraded" when it keeps failing); runJob logs it and never lets it
+      // crash the process.
       this.logger.error(`Checkout sweep failed: ${(error as Error).message}`);
+      throw error;
     } finally {
       this.running = false;
     }
