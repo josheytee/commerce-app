@@ -95,6 +95,25 @@ describe('digital stock', () => {
     expect((await r.reload()).status).toBe('released');
   });
 
+  it('a line added as digital whose product became physical is refused at checkout (review)', async () => {
+    const shop = await digitalShop();
+    const buyer = await makeCustomer(t.sequelize);
+    await t.app.get(CartService).addToCart(buyer.customer.id, {
+      product_id: shop.product.id, product_variant_id: shop.variant.id, store_id: shop.store.id, quantity: 2,
+    } as any);
+    await shop.product.update({ product_type: 'simple' });
+    const token = await login(t.app, buyer.user.email);
+    const post = (u: string, body: any) => http().post(`/api/v1${u}`).set('Authorization', `Bearer ${token}`).send(body);
+
+    const quote = await post('/orders/checkout/quote', { shipping_address_id: buyer.address.id });
+    expect(quote.status).toBe(400);
+    expect(quote.body.message).toMatch(/changed since it was added/);
+    const checkout = await post('/orders/checkout/from-cart', { idempotency_key: randomUUID(), shipping_address_id: buyer.address.id });
+    expect(checkout.status).toBe(400);
+    expect(await m().OrderItemModel.count({ where: { variant_id: shop.variant.id } })).toBe(0);
+    expect(await inventory(shop)).toEqual({ stock: 10, reserved: 0 });
+  });
+
   it('physical lines still reserve and commit stock', async () => {
     const shop = await makeProduct(t.sequelize, { price: 5000, stock: 10 });
     await buy(shop, 2);

@@ -2600,9 +2600,22 @@ export class OrderService {
   private validateCartReservations(cartItems: CartItemModel[]): void {
     const now = new Date();
     for (const item of cartItems) {
-      const itemType =
-        item.item_type ??
-        (item.service_booking_id ? FulfillmentTypeEnum.SERVICE : FulfillmentTypeEnum.PHYSICAL);
+      // What the product is now (it decides the order item's type), not what
+      // the line was stored as: a line added as digital (no stock held)
+      // whose product has since become physical must not be sold unreserved.
+      const itemType = item.variant
+        ? this.resolveFulfillmentType(item.variant as any)
+        : (item.item_type ??
+          (item.service_booking_id ? FulfillmentTypeEnum.SERVICE : FulfillmentTypeEnum.PHYSICAL));
+      if (
+        itemType !== FulfillmentTypeEnum.DIGITAL &&
+        item.item_type === FulfillmentTypeEnum.DIGITAL
+      ) {
+        const name = orderItemName({ product: (item.variant as any)?.product }, `Item ${item.variant_id}`);
+        throw new BadRequestException(
+          `${name} has changed since it was added to your cart; remove it and add it again`,
+        );
+      }
       if (itemType === FulfillmentTypeEnum.PHYSICAL) {
         const r = item.inventory_reservation;
         if (!r) {
