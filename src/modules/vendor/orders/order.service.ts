@@ -168,6 +168,18 @@ export interface CheckoutQuote {
   }>;
 }
 
+/**
+ * Take the vendor row lock before creating a refund for one of its orders.
+ * Lock order: order -> vendor (refunds), payout -> vendor (approval); no
+ * other row lock is taken after the vendor's, so this can't deadlock.
+ * FOR NO KEY UPDATE: it excludes the other refund/approval/payout-request
+ * locks but not the key-share lock inserting an order for the vendor takes,
+ * so checkouts are not held up.
+ */
+export async function lockVendorForRefund(vendorId: number, t: Transaction): Promise<void> {
+  await VendorModel.findByPk(vendorId, { attributes: ['id'], paranoid: false, transaction: t, lock: t.LOCK.NO_KEY_UPDATE });
+}
+
 @Injectable()
 export class OrderService {
   private readonly logger = new Logger(OrderService.name);
@@ -1168,6 +1180,9 @@ export class OrderService {
         round2(toMoney(order.amount_paid) - toMoney(order.amount_refunded) - inFlight),
       );
       if (refundDue > 0) {
+        // Vendor lock, after the order's (see PayoutService.approve): a payout
+        // approval can't miss this refund.
+        await lockVendorForRefund(order.vendor_id, t);
         await RefundModel.create(
           {
             order_id: orderId,

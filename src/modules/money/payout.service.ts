@@ -249,6 +249,11 @@ export class PayoutService {
         throw new ConflictException(`A ${p.status} payout cannot be approved`);
       }
       await this.assertNotOwnVendor(adminId, p.vendor_id, t);
+      // Lock the vendor: refunds for its orders are created under the same
+      // lock, so one being created now is either seen below or waits.
+      // Lock order everywhere: (refund ->) order -> vendor, payout -> vendor;
+      // nothing takes another row lock after the vendor's, so no cycle.
+      await VendorModel.findByPk(p.vendor_id, { attributes: ['id'], paranoid: false, transaction: t, lock: t.LOCK.NO_KEY_UPDATE });
       const blockers = await this.approvalBlockers(p, t);
       if (blockers.length) throw new ConflictException(blockers.join('. '));
       await p.update(

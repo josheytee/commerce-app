@@ -196,6 +196,39 @@ describe('vendor payouts', () => {
     expect(processing.approval_blockers).toEqual([expect.stringMatching(/processing; only a requested payout/)]);
   });
 
+  it('approval waits for a refund being created for the vendor, then refuses (review)', async () => {
+    const mm = t.sequelize.models as any;
+    const v = await fundedVendor(20000);
+    const p = (await as(v.token).post(`/vendors/${v.vendorId}/payouts`, { amount: 5000 })).body.data;
+    const { order, orders } = await paidOrder(t, { shop: v.shop });
+
+    // A refund for this vendor is being created (it holds the vendor lock, as cancelOrder does)
+    const tx = await t.sequelize.transaction();
+    await mm.VendorModel.findByPk(v.vendorId, { transaction: tx, lock: tx.LOCK.NO_KEY_UPDATE });
+    await mm.RefundModel.create(
+      { order_id: order.id, amount: '100.00', reason: 'admin_refund', status: 'pending', metadata: {} },
+      { transaction: tx },
+    );
+    const approving = as(admin.token).post(`/admin/payouts/${p.id}/approve`).then((r) => r);
+    await new Promise((r) => setTimeout(r, 400));
+    await tx.commit();
+    const res = await approving;
+    expect(res.status).toBe(409);
+    expect(t.flutterwave.transfers.find((x: any) => x.reference === p.reference)).toBeUndefined();
+
+    // cancelOrder takes the vendor lock before it records its refund
+    const hold = await t.sequelize.transaction();
+    await mm.VendorModel.findByPk(v.vendorId, { transaction: hold, lock: hold.LOCK.NO_KEY_UPDATE });
+    const { order: second } = await paidOrder(t, { shop: v.shop });
+    let done = false;
+    const cancelling = orders.cancelOrder(second.id, 'Out of stock', 'vendor', null).then(() => (done = true));
+    await new Promise((r) => setTimeout(r, 400));
+    expect(done).toBe(false);
+    await hold.commit();
+    await cancelling;
+    expect(await mm.RefundModel.count({ where: { order_id: second.id } })).toBe(1);
+  });
+
   it('an admin cannot approve a payout for their own vendor', async () => {
     const v = await fundedVendor(5000);
     const p = (await as(v.token).post(`/vendors/${v.vendorId}/payouts`, { amount: 2000 })).body.data;

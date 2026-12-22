@@ -16,7 +16,7 @@ import {
 } from 'src/infrastructure/payment/providers/flutterwave.provider';
 import { OrderStatusEnum } from 'src/shared';
 import { pageMeta } from 'src/modules/money/ledger.service';
-import { OrderService } from '../order.service';
+import { lockVendorForRefund, OrderService } from '../order.service';
 import { NotificationService } from 'src/modules/notifications/notification.service';
 
 export type RefundStatus = 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled';
@@ -79,6 +79,7 @@ export class RefundService {
         );
       }
 
+      await lockVendorForRefund(order.vendor_id, t);
       const r = await RefundModel.create(
         {
           order_id: orderId,
