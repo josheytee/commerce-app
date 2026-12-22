@@ -1,6 +1,5 @@
 // src/modules/order/controllers/customer-order.controller.ts
 import {
-  BadRequestException,
   Body,
   Controller,
   Get,
@@ -390,31 +389,21 @@ export class CustomerOrderController {
   // ============================================================
 
   @Post(':id/items/:itemId/review')
-  @ApiOperation({ summary: 'Review a delivered order item' })
-  @ApiResponse({ status: 201, description: 'Review added' })
+  @ApiOperation({ summary: 'Review a delivered order item (not available yet: 501)' })
+  @ApiResponse({ status: 501, description: 'Reviews are not available yet; nothing is saved' })
   async addReview(
     @Req() req: AuthenticatedRequest,
     @Param('id', ParseIntPipe) id: number,
     @Param('itemId', ParseIntPipe) itemId: number,
     @Body() dto: CreateOrderItemReviewDto,
-  ): Promise<{ message: string }> {
+  ): Promise<never> {
     const customerId = requireCustomerId(req);
 
+    // 404 for someone else's order or item; then 501: reviews are not built yet
     const order = await this.orderService.findOneByCustomerId(customerId, id);
     if (!order) {
       throw new NotFoundException(`Order ${id} not found`);
     }
-
-    if (
-      order.status !== OrderStatusEnum.DELIVERED &&
-      order.status !== OrderStatusEnum.COMPLETED
-    ) {
-      throw new BadRequestException(
-        'Order must be delivered or completed before reviewing',
-      );
-    }
-
-    // Ensure item belongs to this order
     const item = await this.orderService.getOrderItem(itemId);
     if (!item || item.order_id !== id) {
       throw new NotFoundException(`Item ${itemId} not found in order ${id}`);

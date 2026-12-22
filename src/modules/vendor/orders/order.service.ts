@@ -8,6 +8,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  NotImplementedException,
 } from '@nestjs/common';
 import { Transaction, Op, WhereOptions, literal } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
@@ -2805,35 +2806,20 @@ export class OrderService {
   }
 
   // ============================================================
-  // REVIEWS (stub)
+  // REVIEWS (not built)
   // ============================================================
 
+  /**
+   * Reviews are not built yet (V1): say so rather than pretend to save one.
+   * The order and item checks above stay, so a customer still gets 404 for
+   * someone else's order.
+   */
   async addOrderItemReview(
-    itemId: number,
-    customerId: number,
-    review: { rating: number; title?: string; content?: string },
-  ): Promise<{ message: string }> {
-    const item = await this.orderItemRepo.findById(itemId);
-    if (!item) {
-      throw new NotFoundException(`Order item ${itemId} not found`);
-    }
-
-    const order = await this.orderRepo.findById(item.order_id);
-    if (!order) {
-      throw new NotFoundException(`Order ${item.order_id} not found`);
-    }
-    const session = await this.checkoutSessionRepo.findById(
-      order.checkout_session_id,
-    );
-    if (!session || session.customer_id !== customerId) {
-      throw new NotFoundException(`Order item ${itemId} not found`);
-    }
-
-    this.logger.log(
-      `Review received for item ${itemId} by customer ${customerId}: ${JSON.stringify(review)}`,
-    );
-
-    return { message: 'Review added successfully' };
+    _itemId: number,
+    _customerId: number,
+    _review: { rating: number; title?: string; content?: string },
+  ): Promise<never> {
+    throw new NotImplementedException('Reviews are not available yet; your review was not saved');
   }
 
   // ============================================================
