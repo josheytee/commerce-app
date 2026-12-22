@@ -169,9 +169,11 @@ describe('appointments: after a booking is paid', () => {
     const appts = t.app.get(AppointmentService);
     // Just booked: no reminder yet (the confirmation just went out).
     expect(await appts.sendReminders()).toBe(0);
-    await m().ServiceBookingModel.update({ created_at: new Date(Date.now() - 2 * 3_600_000) }, { where: { id: b.booking.id }, silent: true });
     // 16:00 tomorrow is within 24h only from after 16:00 today; check from 17:00 Lagos today.
     const fivePmToday = new Date(`${lagosDate(0)}T16:00:00Z`);
+    // Booked two hours before that check time (not before the wall clock), so
+    // the test passes whatever time of day it runs.
+    await m().ServiceBookingModel.update({ created_at: new Date(fivePmToday.getTime() - 2 * 3_600_000) }, { where: { id: b.booking.id }, silent: true });
     expect(await appts.sendReminders(fivePmToday)).toBe(1);
     expect(await appts.sendReminders(fivePmToday)).toBe(0);
     await t.app.get(NotificationService).sweep();
