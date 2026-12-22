@@ -1318,11 +1318,40 @@ export class OrderService {
     quantity?: number,
   ): Promise<OrderItemModel> {
     await this.sequelize.transaction(async (t) => {
-      const item = await this.orderItemRepo.findById(itemId, {
+      const found = await this.orderItemRepo.findById(itemId, { transaction: t });
+      if (!found) throw new NotFoundException(`Item ${itemId} not found`);
+      // Order first, then item: the same order as cancelling takes its locks.
+      const order = await this.orderRepo.findById(found.order_id, {
         transaction: t,
         lock: t.LOCK.UPDATE,
       });
-      if (!item) throw new NotFoundException(`Item ${itemId} not found`);
+      if (!order) throw new NotFoundException(`Order ${found.order_id} not found`);
+      const item = (await this.orderItemRepo.findById(itemId, {
+        transaction: t,
+        lock: t.LOCK.UPDATE,
+      }))!;
+      // Only goods that are paid for and still with the store are packed.
+      if (order.fulfillment_mode !== 'delivery' && order.fulfillment_mode !== 'pickup') {
+        throw new BadRequestException(
+          order.fulfillment_mode === 'appointment'
+            ? 'An appointment starts when the customer checks in with their code'
+            : 'Digital orders are delivered as downloads when paid',
+        );
+      }
+      if (
+        order.status !== OrderStatusEnum.CONFIRMED &&
+        order.status !== OrderStatusEnum.PROCESSING
+      ) {
+        throw new BadRequestException(
+          `Items can only be fulfilled on a paid order that has not left the store (status: ${order.status})`,
+        );
+      }
+      if (
+        item.status === OrderItemStatusEnum.CANCELLED ||
+        item.status === OrderItemStatusEnum.REFUNDED
+      ) {
+        throw new BadRequestException(`This item is ${item.status}`);
+      }
 
       const qty = quantity ?? item.remaining_quantity;
       if (qty <= 0) throw new BadRequestException('Invalid quantity');
@@ -1343,7 +1372,7 @@ export class OrderService {
         { transaction: t },
       );
 
-      await this.checkOrderFulfillmentStatus(item.order_id, t);
+      await this.checkOrderFulfillmentStatus(order, t);
     });
 
     return (await this.orderItemRepo.findById(itemId))!;
@@ -2317,28 +2346,27 @@ export class OrderService {
     }
   }
 
+  /**
+   * After an item is fulfilled (packed), a confirmed order moves to
+   * processing through the normal, checked transition. Item progress never
+   * sets any other order status: the vendor marks the order ready for
+   * pickup, or ships it, with the order-level actions.
+   */
   private async checkOrderFulfillmentStatus(
-    orderId: number,
+    order: OrderModel,
     t: Transaction,
   ): Promise<void> {
-    const items = await this.orderItemRepo.findAll({
-      where: { order_id: orderId },
-      transaction: t,
-    });
-
-    const allDone = items.every(
-      (i) =>
-        i.fulfilled_quantity >= i.quantity ||
-        i.status === OrderItemStatusEnum.CANCELLED,
+    if (order.status !== OrderStatusEnum.CONFIRMED) return;
+    assertTransition(order.status, OrderStatusEnum.PROCESSING, order.fulfillment_mode);
+    await order.update({ status: OrderStatusEnum.PROCESSING }, { transaction: t });
+    await this.logStatusHistory(
+      order.id,
+      OrderStatusEnum.PROCESSING,
+      'Order processing started (item packed)',
+      'vendor',
+      order.vendor_id,
+      t,
     );
-
-    if (allDone) {
-      await this.orderRepo.updateWithTransaction(
-        orderId,
-        { status: OrderStatusEnum.READY_FOR_PICKUP },
-        t,
-      );
-    }
   }
 
   // ============================================================
