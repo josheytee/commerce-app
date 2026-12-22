@@ -4,6 +4,7 @@
  * pending 12,250 refund (15,250 requested on 12,250 paid).
  */
 import * as request from 'supertest';
+import { PaymentProviderError } from 'src/infrastructure/payment/providers/flutterwave.provider';
 import { startTestApp, TestApp } from './app';
 import { login, makeCustomer, paidOrder } from './fixtures';
 
@@ -28,6 +29,7 @@ describe('refund limits', () => {
   });
 
   const as = (token: string) => ({
+    get: (u: string) => http().get(`/api/v1${u}`).set('Authorization', `Bearer ${token}`),
     post: (u: string, body: any = {}) => http().post(`/api/v1${u}`).set('Authorization', `Bearer ${token}`).send(body),
     patch: (u: string, body: any = {}) => http().patch(`/api/v1${u}`).set('Authorization', `Bearer ${token}`).send(body),
   });
@@ -107,6 +109,28 @@ describe('refund limits', () => {
       expect(again.status).toBe(200);
       expect(again.body.data.status).toBe('cancelled');
       expect(await refundsOf(order.id)).toHaveLength(1);
+    });
+  });
+
+  describe('review fixes: failed retries and voiding refunds', () => {
+    it('a failed partial refund cannot be retried over a pending cancel refund', async () => {
+      const { order, orders } = await paidOrder(t, { price: 10000 });
+      const paid = Number(order.amount_paid);
+      t.flutterwave.failNextRefund = new PaymentProviderError('refused', 400);
+      const a = (await admin().post(`/admin/orders/${order.id}/refunds`, { amount: 3000, reason: 'Goodwill' })).body.data;
+      expect(a.status).toBe('failed');
+
+      await orders.cancelOrder(order.id, 'Out of stock', 'vendor', null);
+      const b = (await refundsOf(order.id)).find((r: any) => r.status === 'pending');
+      expect(Number(b.amount)).toBe(paid); // the failed one moved no money
+
+      // Retrying A would leave B (the full amount) stuck: refused
+      const retry = await admin().post(`/admin/refunds/${a.id}/process`);
+      expect(retry.status).toBe(409);
+      expect((await admin().post(`/admin/refunds/${b.id}/process`)).body.data.status).toBe('completed');
+      await order.reload();
+      expect(order.amount_refunded).toBe(order.amount_paid);
+
     });
   });
 });

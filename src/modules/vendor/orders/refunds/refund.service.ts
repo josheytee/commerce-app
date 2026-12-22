@@ -107,14 +107,21 @@ export class RefundService {
       }
       const order = await OrderModel.findByPk(r.order_id, { transaction: t, lock: t.LOCK.UPDATE });
       if (!order) throw new NotFoundException('Order not found');
-      // Pending or failed, it must still fit in what is left to refund:
-      // paid, less refunds completed and the order's other refunds already
-      // sent (processing). Other pending refunds have not moved money; the
-      // first one sent wins and a later one that no longer fits is refused.
-      // The order row is locked, so two sends cannot both pass this check.
+      // It must still fit in what is left to refund: paid, less refunds
+      // completed and the order's other refunds in flight. The order row is
+      // locked, so two sends cannot both pass this check.
+      // - A pending refund counts only others already sent (processing):
+      //   among pending ones (e.g. old duplicates) the first sent wins.
+      // - A failed retry also counts other pending refunds: one created
+      //   after it failed (e.g. the cancellation refund) already covers what
+      //   is left, and must not be the one stranded.
       const others = Number(
         (await RefundModel.sum('amount', {
-          where: { order_id: order.id, id: { [Op.ne]: r.id }, status: 'processing' },
+          where: {
+            order_id: order.id,
+            id: { [Op.ne]: r.id },
+            status: r.status === 'failed' ? { [Op.in]: IN_FLIGHT } : 'processing',
+          },
           transaction: t,
         })) ?? 0,
       );
@@ -122,7 +129,7 @@ export class RefundService {
       if (Number(r.amount) > left + 0.005) {
         throw new ConflictException(
           `Only ${Math.max(0, left).toFixed(2)} is left to refund on this order` +
-            (others > 0 ? ` (${others.toFixed(2)} is being refunded now)` : ''),
+            (others > 0 ? ` (${others.toFixed(2)} is already being refunded)` : ''),
         );
       }
       const session = await CheckoutSessionModel.findByPk(order.checkout_session_id, {
