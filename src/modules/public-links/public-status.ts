@@ -32,6 +32,14 @@ const vendorReason = (status: string | null | undefined) =>
     ? null
     : (VENDOR_REASONS[status ?? ''] ?? 'Your business is not selling yet.');
 
+// Mirrors storeCanSell: only an active store sells. (Undefined: no store.)
+const storeReason = (status: string | null | undefined, which: string) =>
+  status === 'suspended'
+    ? `Ojalanta suspended ${which}.`
+    : status === 'inactive'
+      ? `You closed ${which} for now.`
+      : null;
+
 export function vendorPublicLink(vendor: {
   slug: string;
   status: string;
@@ -46,8 +54,7 @@ export function storePublicLink(
   store: { slug: string; status: string },
 ): PublicLink {
   const reason =
-    vendorReason(vendor.status) ??
-    (store.status === 'suspended' ? 'Ojalanta suspended this store.' : null);
+    vendorReason(vendor.status) ?? storeReason(store.status, 'this store');
   return {
     path: storePublicPath(vendor.slug, store.slug),
     is_public: !reason,
@@ -75,7 +82,8 @@ function productReason(
   if (p.removed_at) return 'Ojalanta took it down.';
   const vendor = vendorReason(vendorStatus);
   if (vendor) return vendor;
-  if (storeStatus === 'suspended') return 'Ojalanta suspended its store.';
+  const store = storeReason(storeStatus, 'its store');
+  if (store) return store;
   if (p.status !== 'published')
     return p.status === 'draft'
       ? 'It is a draft. Publish it to share it.'

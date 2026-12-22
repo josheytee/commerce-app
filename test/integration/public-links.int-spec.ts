@@ -298,7 +298,7 @@ describe('permanent public links', () => {
       // (The HTTP route also needs an address; the slug is made in the service)
       const store = await t.app
         .get(StoreService)
-        .create({ name: 'Lekki Branch', vendor_id: shop.vendor.id } as any);
+        .create({ name: 'Lekki Branch', vendor_id: shop.vendor.id, status: 'active' } as any);
       const created = { body: { data: store.toJSON() as any } };
       expect(created.body.data.slug).toMatch(/^lekki-branch(-\d+)?$/);
 
