@@ -1,7 +1,7 @@
 import * as request from 'supertest';
 import { randomUUID } from 'crypto';
 import { startTestApp, TestApp } from './app';
-import { login, makeCustomer, makeProduct, makeService } from './fixtures';
+import { login, makeCategory, makeCustomer, makeProduct, makeService } from './fixtures';
 import { CartService } from 'src/modules/storefront/cart/cart.service';
 import { StoreService } from 'src/modules/vendor/store/store.service';
 import { claimSlug, toSlug } from 'src/modules/public-links/public-slug';
@@ -206,6 +206,7 @@ describe('permanent public links', () => {
           business_name: name,
           slug: '',
           business_phone: '+2348031112222',
+          category_id: (await makeCategory(t.sequelize)).id,
         });
         expect(res.status).toBe(201);
         slugs.push(res.body.data.slug);
