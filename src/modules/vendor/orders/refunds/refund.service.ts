@@ -100,18 +100,23 @@ export class RefundService {
       }
       const order = await OrderModel.findByPk(r.order_id, { transaction: t, lock: t.LOCK.UPDATE });
       if (!order) throw new NotFoundException('Order not found');
-      if (r.status === 'failed') {
-        // A retry must still fit in what is left to refund.
-        const others = Number(
-          (await RefundModel.sum('amount', {
-            where: { order_id: order.id, id: { [Op.ne]: r.id }, status: { [Op.in]: IN_FLIGHT } },
-            transaction: t,
-          })) ?? 0,
+      // Pending or failed, it must still fit in what is left to refund:
+      // paid, less refunds completed and the order's other refunds already
+      // sent (processing). Other pending refunds have not moved money; the
+      // first one sent wins and a later one that no longer fits is refused.
+      // The order row is locked, so two sends cannot both pass this check.
+      const others = Number(
+        (await RefundModel.sum('amount', {
+          where: { order_id: order.id, id: { [Op.ne]: r.id }, status: 'processing' },
+          transaction: t,
+        })) ?? 0,
+      );
+      const left = round2(Number(order.amount_paid ?? 0) - Number(order.amount_refunded ?? 0) - others);
+      if (Number(r.amount) > left + 0.005) {
+        throw new ConflictException(
+          `Only ${Math.max(0, left).toFixed(2)} is left to refund on this order` +
+            (others > 0 ? ` (${others.toFixed(2)} is being refunded now)` : ''),
         );
-        const left = round2(Number(order.amount_paid ?? 0) - Number(order.amount_refunded ?? 0) - others);
-        if (Number(r.amount) > left + 0.005) {
-          throw new ConflictException(`Only ${left.toFixed(2)} is left to refund on this order`);
-        }
       }
       const session = await CheckoutSessionModel.findByPk(order.checkout_session_id, {
         attributes: ['id', 'payment_reference', 'payment_provider'],

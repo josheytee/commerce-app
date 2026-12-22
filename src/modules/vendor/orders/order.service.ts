@@ -1079,8 +1079,18 @@ export class OrderService {
         t,
       );
 
-      const refundDue = round2(
-        toMoney(order.amount_paid) - toMoney(order.amount_refunded),
+      // What is left to refund: paid, less refunds completed (amount_refunded)
+      // and refunds still pending or being sent. The order row is locked, so
+      // this and any other refund on the order cannot interleave.
+      const inFlight = toMoney(
+        await RefundModel.sum('amount', {
+          where: { order_id: orderId, status: { [Op.in]: ['pending', 'processing'] } },
+          transaction: t,
+        }),
+      );
+      const refundDue = Math.max(
+        0,
+        round2(toMoney(order.amount_paid) - toMoney(order.amount_refunded) - inFlight),
       );
       if (refundDue > 0) {
         await RefundModel.create(
