@@ -39,7 +39,10 @@ describe('CheckoutPaymentService', () => {
 
   beforeEach(() => {
     flutterwave = { getTransaction: jest.fn() } as any;
-    orders = { confirmCheckoutPayment: jest.fn(), handlePaymentFailure: jest.fn() };
+    orders = {
+      confirmCheckoutPayment: jest.fn().mockResolvedValue({ confirmed: true, payment_reference: '555' }),
+      handlePaymentFailure: jest.fn(),
+    };
     service = new CheckoutPaymentService(flutterwave as any, orders as any);
 
     event = {
@@ -89,6 +92,46 @@ describe('CheckoutPaymentService', () => {
     await service.apply(tx({ tx_ref: `${REF}-R2` }) as any, 'webhook');
     expect(CheckoutSessionModel.findOne).toHaveBeenCalledWith({ where: { checkout_reference: REF } });
     expect(orders.confirmCheckoutPayment).toHaveBeenCalled();
+  });
+
+  it('the transaction that paid the checkout, seen again, is already paid', async () => {
+    current = session({ payment_status: PaymentStatusEnum.PAID, payment_reference: '555' });
+    const res = await service.apply(tx() as any, 'webhook');
+    expect(res.outcome).toBe(PaymentOutcome.ALREADY_PAID);
+    expect(orders.confirmCheckoutPayment).not.toHaveBeenCalled();
+  });
+
+  it('flags a second transaction for a paid checkout as a duplicate payment', async () => {
+    current = session({ payment_status: PaymentStatusEnum.PAID, payment_reference: '444' });
+    const res = await service.apply(tx() as any, 'webhook');
+    expect(res.outcome).toBe(PaymentOutcome.DUPLICATE_PAYMENT);
+    expect(orders.confirmCheckoutPayment).not.toHaveBeenCalled();
+  });
+
+  it('flags the loser of a race between two transactions as a duplicate payment', async () => {
+    orders.confirmCheckoutPayment.mockResolvedValue({ confirmed: false, payment_reference: '444' });
+    expect((await service.apply(tx() as any, 'webhook')).outcome).toBe(PaymentOutcome.DUPLICATE_PAYMENT);
+  });
+
+  it('the same transaction racing itself is already paid, not a duplicate', async () => {
+    orders.confirmCheckoutPayment.mockResolvedValue({ confirmed: false, payment_reference: '555' });
+    expect((await service.apply(tx() as any, 'webhook')).outcome).toBe(PaymentOutcome.ALREADY_PAID);
+  });
+
+  it('confirms an overpayment and flags it', async () => {
+    const res = await service.apply(tx({ amount: 11000 }) as any, 'webhook');
+    expect(orders.confirmCheckoutPayment).toHaveBeenCalled();
+    expect(res.outcome).toBe(PaymentOutcome.OVERPAID);
+  });
+
+  it('decides again after losing the checkout lock to a concurrent payment', async () => {
+    const conflict = Object.assign(new Error('could not serialize access'), { parent: { code: '40001' } });
+    orders.confirmCheckoutPayment.mockImplementationOnce(async () => {
+      current = session({ payment_status: PaymentStatusEnum.PAID, payment_reference: '444' });
+      throw conflict;
+    });
+    const res = await service.apply(tx() as any, 'webhook');
+    expect(res.outcome).toBe(PaymentOutcome.DUPLICATE_PAYMENT);
   });
 
   it('records unknown references without touching orders', async () => {

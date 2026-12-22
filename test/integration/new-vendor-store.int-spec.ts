@@ -5,7 +5,7 @@
  */
 import * as request from 'supertest';
 import { startTestApp, TestApp } from './app';
-import { makeProduct } from './fixtures';
+import { makeCategory, makeProduct } from './fixtures';
 
 describe('a new vendor creates and runs a store', () => {
   let t: TestApp;
@@ -33,7 +33,7 @@ describe('a new vendor creates and runs a store', () => {
     const vendor = await http()
       .post('/api/v1/vendors')
       .set(auth)
-      .send({ business_name: 'Bisi Crafts', slug: 'bisi-crafts', business_phone: '+2348031112222' });
+      .send({ business_name: 'Bisi Crafts', slug: 'bisi-crafts', business_phone: '+2348031112222', category_id: (await makeCategory(t.sequelize)).id });
     expect(vendor.status).toBe(201);
     const v = vendor.body.data.id;
 

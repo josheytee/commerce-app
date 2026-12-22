@@ -1,7 +1,7 @@
 // src/modules/order/dto/pagination-query.dto.ts
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsEnum, IsInt, IsOptional, Max, Min } from 'class-validator';
+import { IsEnum, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import { OrderStatusEnum } from 'src/shared';
 
 export class PaginationQueryDto {
@@ -12,6 +12,16 @@ export class PaginationQueryDto {
     @IsOptional()
     @IsEnum(OrderStatusEnum)
     status?: OrderStatusEnum;
+
+    @ApiPropertyOptional({
+        example: 'ORD-2026',
+        maxLength: 100,
+        description: 'Matches the order reference or an item name (case-insensitive, partial)',
+    })
+    @IsOptional()
+    @IsString()
+    @MaxLength(100)
+    search?: string;
 
     @ApiPropertyOptional({
         example: 1,

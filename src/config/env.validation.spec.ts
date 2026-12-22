@@ -80,6 +80,17 @@ describe('environment validation', () => {
     ]);
   });
 
+  // DEP-5: rate limits are tuned per environment, never silently ignored.
+  it('accepts rate limits as positive whole numbers and refuses anything else', () => {
+    const limits = { RATE_LIMIT_PER_MINUTE: '300', API_CLIENT_RATE_LIMIT_PER_MINUTE: '1200', SENSITIVE_RATE_LIMIT_PER_MINUTE: '20' };
+    expect(check({ ...base, ...limits }).error).toBeUndefined();
+    expect(problems({ ...base, RATE_LIMIT_PER_MINUTE: '0', API_CLIENT_RATE_LIMIT_PER_MINUTE: 'lots', SENSITIVE_RATE_LIMIT_PER_MINUTE: '2.5' })).toEqual([
+      'API_CLIENT_RATE_LIMIT_PER_MINUTE',
+      'RATE_LIMIT_PER_MINUTE',
+      'SENSITIVE_RATE_LIMIT_PER_MINUTE',
+    ]);
+  });
+
   it('allows variables it does not know', () => {
     expect(check({ ...base, SOMETHING_ELSE: 'x' }).error).toBeUndefined();
   });

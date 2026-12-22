@@ -63,9 +63,10 @@ describe('platform review of vendors, stores and products', () => {
   describe('stores', () => {
     it('suspending hides the store and its products and stops sales; reinstating puts back what the vendor had', async () => {
       const shop = await makeProduct(t.sequelize);
-      await shop.store.update({ status: 'inactive' }); // the vendor's own setting
       const buyer = await makeCustomer(t.sequelize);
       expect(await visible(shop)).toBe(true);
+      await shop.store.update({ status: 'inactive' }); // the vendor's own setting: closed for now
+      expect(await visible(shop)).toBe(false);
 
       expect((await asAdmin(http().post(`/api/admin/stores/${shop.store.id}/suspend`)).send({})).status).toBe(400); // reason needed
       const suspended = await asAdmin(http().post(`/api/admin/stores/${shop.store.id}/suspend`)).send({ reason: 'Selling fakes' });
@@ -85,6 +86,9 @@ describe('platform review of vendors, stores and products', () => {
 
       const back = await asAdmin(http().post(`/api/admin/stores/${shop.store.id}/reinstate`)).send({});
       expect(back.body.data.status).toBe('inactive');
+      // Still closed, as the vendor left it, until they open it again
+      expect(await visible(shop)).toBe(false);
+      await as(vendorToken)(http().patch(`/api/vendors/${shop.vendor.id}/stores/${shop.store.id}`)).send({ status: 'active' });
       expect(await visible(shop)).toBe(true);
       await addToCart(buyer.customer.id, shop);
 

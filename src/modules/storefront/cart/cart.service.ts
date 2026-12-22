@@ -43,7 +43,8 @@ import { BookingService } from 'src/modules/bookings/booking.service';
 // ============================================================
 // Invariants:
 //   1. Every cart item that holds physical stock has a matching
-//      InventoryReservationModel with status = HELD.
+//      InventoryReservationModel with status = HELD. Digital items
+//      (item_type digital) hold no stock and have no reservation.
 //   2. Cart service NEVER writes reserved_quantity directly — it
 //      delegates to InventoryService so low-stock, backorder, and
 //      stock_status logic stay in one place.
@@ -141,6 +142,30 @@ export class CartService {
         cart.id,
         dto.product_variant_id,
       );
+
+      // Downloads are not taken from stock: nothing to reserve.
+      if (product.product_type === ProductTypeEnum.DIGITAL) {
+        if (existing) {
+          await existing.update(
+            { quantity: existing.quantity + dto.quantity },
+            { transaction: t },
+          );
+        } else {
+          await this.cartItemRepo.createWithTransaction(
+            {
+              cart_id: cart.id,
+              product_id: variant.product_id,
+              variant_id: dto.product_variant_id,
+              store_id: storeId,
+              quantity: dto.quantity,
+              item_type: FulfillmentTypeEnum.DIGITAL,
+            } as any,
+            t,
+          );
+        }
+        await this.refreshCartExpiry(cart.id, t);
+        return cart.id;
+      }
 
       // 5. Reserve stock — ONCE, capturing the inventory row
       const inventoryRow = await this.inventoryService.reserve(
@@ -283,7 +308,9 @@ export class CartService {
 
       const diff = quantity - item.quantity;
 
-      if (diff > 0) {
+      if (item.item_type === FulfillmentTypeEnum.DIGITAL) {
+        // Holds no stock
+      } else if (diff > 0) {
         // Growing the line — reserve more stock
         const inventoryRow = await this.inventoryService.reserve(
           item.variant_id,

@@ -1,6 +1,5 @@
 // src/modules/order/controllers/customer-order.controller.ts
 import {
-  BadRequestException,
   Body,
   Controller,
   Get,
@@ -24,7 +23,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 
-import { OrderService } from '../order.service';
+import { CheckoutQuote, OrderService } from '../order.service';
 import { customerOrderView } from '../order-views';
 import {
   CheckoutSessionModel,
@@ -35,6 +34,7 @@ import { OrderStatusEnum } from 'src/shared';
 
 import {
   CancelOrderDto,
+  CheckoutQuoteDto,
   CreateOrderDirectDto,
   CreateOrderFromCartDto,
   CreateOrderItemReviewDto,
@@ -86,6 +86,17 @@ export class CustomerOrderController {
     );
   }
 
+  @Post('checkout/quote')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'What checking out the cart would charge now (nothing is reserved or saved)',
+    description:
+      'Same checks and calculation as checkout/from-cart, per vendor order and in total; money as strings with 2 decimals. 400 when the cart is empty, a line cannot be sold, or an address is needed.',
+  })
+  quote(@Req() req: AuthenticatedRequest, @Body() dto: CheckoutQuoteDto): Promise<CheckoutQuote> {
+    return this.orderService.quoteCheckoutFromCart(requireCustomerId(req), dto.shipping_address_id);
+  }
+
   @Post('checkout/direct')
   @ApiOperation({
     summary: 'Create a checkout session from an explicit item list (buy now)',
@@ -115,6 +126,7 @@ export class CustomerOrderController {
   @Get()
   @ApiOperation({ summary: "List the authenticated customer's orders" })
   @ApiQuery({ name: 'status', required: false, enum: OrderStatusEnum })
+  @ApiQuery({ name: 'search', required: false, description: 'Order reference or item name, case-insensitive' })
   @ApiOkResponse({ description: 'Paginated list of orders' })
   async findAll(
     @Req() req: AuthenticatedRequest,
@@ -135,6 +147,7 @@ export class CustomerOrderController {
       query.status,
       page,
       limit,
+      query.search,
     );
 
     return {
@@ -376,31 +389,21 @@ export class CustomerOrderController {
   // ============================================================
 
   @Post(':id/items/:itemId/review')
-  @ApiOperation({ summary: 'Review a delivered order item' })
-  @ApiResponse({ status: 201, description: 'Review added' })
+  @ApiOperation({ summary: 'Review a delivered order item (not available yet: 501)' })
+  @ApiResponse({ status: 501, description: 'Reviews are not available yet; nothing is saved' })
   async addReview(
     @Req() req: AuthenticatedRequest,
     @Param('id', ParseIntPipe) id: number,
     @Param('itemId', ParseIntPipe) itemId: number,
     @Body() dto: CreateOrderItemReviewDto,
-  ): Promise<{ message: string }> {
+  ): Promise<never> {
     const customerId = requireCustomerId(req);
 
+    // 404 for someone else's order or item; then 501: reviews are not built yet
     const order = await this.orderService.findOneByCustomerId(customerId, id);
     if (!order) {
       throw new NotFoundException(`Order ${id} not found`);
     }
-
-    if (
-      order.status !== OrderStatusEnum.DELIVERED &&
-      order.status !== OrderStatusEnum.COMPLETED
-    ) {
-      throw new BadRequestException(
-        'Order must be delivered or completed before reviewing',
-      );
-    }
-
-    // Ensure item belongs to this order
     const item = await this.orderService.getOrderItem(itemId);
     if (!item || item.order_id !== id) {
       throw new NotFoundException(`Item ${itemId} not found in order ${id}`);

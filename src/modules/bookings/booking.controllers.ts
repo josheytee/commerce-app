@@ -5,7 +5,7 @@ import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
 import { Permissions } from 'src/modules/user/permission/permissions.decorator';
 import { PermissionsGuard } from 'src/modules/user/permission/permissions.guard';
 import { clientVendorScope } from 'src/shared/logging/request-context';
-import { vendorCanSell } from 'src/infrastructure/database/selling-vendor';
+import { SELLING_STORE_STATUS, vendorCanSell } from 'src/infrastructure/database/selling-vendor';
 import { BookingSettingsDto, ClosureDto, ServiceSettingsDto, SetHoursDto, SlotsQueryDto } from './booking.dto';
 import { BookingService } from './booking.service';
 
@@ -88,13 +88,13 @@ export class VendorBookingSettingsController {
   }
 }
 
-/** Only stores of selling vendors (and of the client key's vendor), not suspended by the platform, are bookable. */
+/** Only open (active) stores of selling vendors (and of the client key's vendor) are bookable. */
 async function assertBookableStore(storeId: number) {
   const store = await StoreModel.findByPk(storeId, { attributes: ['id', 'vendor_id', 'status'] });
   const scope = clientVendorScope();
   if (
     !store ||
-    store.status === 'suspended' ||
+    store.status !== SELLING_STORE_STATUS ||
     (scope !== undefined && store.vendor_id !== scope) ||
     !(await vendorCanSell(store.vendor_id))
   ) {

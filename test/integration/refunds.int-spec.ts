@@ -115,6 +115,41 @@ describe('refunds', () => {
     expect(await m().AuditLogModel.count({ where: { action: 'refund.resolve_completed', entity_id: c.id } })).toBe(1);
   });
 
+  it('lists refunds with their order and payment reference for staff (C3)', async () => {
+    const { order, orders, tx } = await paidOrder(t, { price: 4000 });
+    await orders.cancelOrder(order.id, 'Out of stock', 'vendor', null);
+    await order.reload();
+    const expected = {
+      order_id: order.id,
+      status: 'pending',
+      amount: order.amount_paid,
+      reason: 'order_cancelled',
+      notes: 'Out of stock',
+      provider_refund_id: null,
+      payment_reference: String(tx.id),
+      created_at: expect.any(String),
+      updated_at: expect.any(String),
+      order: {
+        id: order.id,
+        order_reference: order.order_reference,
+        vendor_id: order.vendor_id,
+        status: 'cancelled',
+        total_amount: order.total_amount,
+        amount_paid: order.amount_paid,
+        amount_refunded: '0.00',
+      },
+    };
+    const listed = (await get('/admin/refunds?status=pending&page=1&limit=100')).body.data.find((r: any) => r.order_id === order.id);
+    expect(listed).toMatchObject(expected);
+    const history = (await get(`/admin/orders/${order.id}/refunds`)).body.data;
+    expect(history).toHaveLength(1);
+    expect(history[0]).toMatchObject(expected);
+
+    expect((await post(`/admin/refunds/${listed.id}/process`)).body.data.status).toBe('completed');
+    const after = (await get(`/admin/orders/${order.id}/refunds`)).body.data[0];
+    expect(after).toMatchObject({ status: 'completed', provider_refund_id: expect.any(String), order: { amount_refunded: order.amount_paid } });
+  });
+
   it('is admin only', async () => {
     const { order, shop } = await paidOrder(t);
     const vendorToken = await login(t.app, shop.owner.email);

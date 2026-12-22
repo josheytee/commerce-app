@@ -66,7 +66,9 @@ export function problemKind(
 /**
  * Payment problems for platform staff: money Flutterwave took that did not
  * confirm a checkout (the apply failed, the amount was short, the checkout
- * had already closed, or the reference is unknown). Staff try again, or
+ * had already closed, or the reference is unknown), a second charge for a
+ * checkout that was already paid (duplicate_payment), or a payment above the
+ * checkout total (overpaid: the checkout is paid, the excess is not). Staff try again, or
  * deal with it (e.g. refund) and close it with a note.
  */
 @ApiTags('Admin - Payments')

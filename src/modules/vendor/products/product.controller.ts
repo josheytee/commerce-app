@@ -144,14 +144,6 @@ export class ProductController {
     return this.productService.create({ ...data }, vendorId);
   }
 
-  @Get('search')
-  @ApiSuccessResponse(ProductModel)
-  async searchByAttributes(
-    @Query('attributes') attributes: { attributeId: number; value: string }[],
-  ) {
-    return this.productService.searchProductsByAttributes(attributes);
-  }
-
   @Get()
   @ApiSuccessResponse(ProductModel)
   @Permissions('product:view')

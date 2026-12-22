@@ -14,7 +14,12 @@ import {
     MinLength,
     MaxLength,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
+
+/** '0803 123-45.67' or '(0803) 1234567' -> '08031234567'; '+234 ...' keeps its +. */
+export function normalizePhone(value: unknown): unknown {
+    return typeof value === 'string' ? value.trim().replace(/[\s.()-]/g, '') : value;
+}
 import { AddressableTypeEnum, AddressTypeEnum } from 'src/shared/enums';
 
 export class CreateAddressDto {
@@ -70,11 +75,12 @@ export class CreateAddressDto {
     contact_name?: string;
 
     @ApiPropertyOptional({
-        description: 'Phone number of the contact person',
-        example: '+2348012345678',
-        pattern: '^[+]?[0-9]{10,15}$',
+        description:
+            'Phone number of the contact person. Spaces, dashes, dots and brackets are ignored; stored as 10-15 digits with an optional leading +.',
+        example: '+234 803 123 4567',
     })
     @IsOptional()
+    @Transform(({ value }) => normalizePhone(value))
     @IsString()
     @Matches(/^[+]?[0-9]{10,15}$/, {
         message: 'Phone number must be 10-15 digits, optionally starting with +',
