@@ -72,4 +72,15 @@ describe('rate limits', () => {
     // Another client, and the IP's keyless allowance, are unaffected.
     expect((await get(other.secret_key)).status).toBe(200);
   });
+
+  it('API_CLIENT_RATE_LIMIT_PER_MINUTE sets the limit of keys without their own', async () => {
+    const res = await http().post('/api/v1/admin/api-clients').set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: 'env default client', rate_limit_per_minute: null });
+    const key = res.body.data.secret_key;
+    process.env.API_CLIENT_RATE_LIMIT_PER_MINUTE = '2';
+    const get = () => http().get('/api/v1/categories').set('X-Client-Key', key);
+    expect((await get()).status).toBe(200);
+    expect((await get()).status).toBe(200);
+    expect((await get()).status).toBe(429);
+  });
 });
