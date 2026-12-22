@@ -87,4 +87,26 @@ describe('refund limits', () => {
     });
   });
 
+  describe('FIN-2 duplicate cancellation', () => {
+    it('concurrent cancels of one paid order create one refund', async () => {
+      const { order, orders } = await paidOrder(t, { price: 10000 });
+      const results = await Promise.allSettled(
+        Array.from({ length: 5 }, () => orders.cancelOrder(order.id, 'Twice', 'customer', order.customer_id)),
+      );
+      expect(results.every((r) => r.status === 'fulfilled')).toBe(true);
+      const refunds = await refundsOf(order.id);
+      expect(refunds).toHaveLength(1);
+      expect(Number(refunds[0].amount)).toBe(Number(order.amount_paid));
+    });
+
+    it('cancelling a cancelled order over HTTP is a no-op', async () => {
+      const { order, buyer } = await paidOrder(t, { price: 10000 });
+      const token = await login(t.app, buyer.user.email);
+      expect((await as(token).patch(`/orders/${order.id}/cancel`, { reason: 'one' })).status).toBe(200);
+      const again = await as(token).patch(`/orders/${order.id}/cancel`, { reason: 'two' });
+      expect(again.status).toBe(200);
+      expect(again.body.data.status).toBe('cancelled');
+      expect(await refundsOf(order.id)).toHaveLength(1);
+    });
+  });
 });
