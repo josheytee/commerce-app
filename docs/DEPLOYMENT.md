@@ -113,6 +113,14 @@ These run inside the API process, on timers:
   but the other sweeps haven't been checked for that yet. To scale the web
   tier, first move the jobs to a separate Render worker.
 
+## Refunds and payment problems
+
+Refunds (`admin/refunds`) always go back against the checkout's own
+payment (`payment_reference`); a second charge or the excess of an
+overpayment (payment problems `duplicate_payment` and `overpaid` in
+`admin/payments/problems`) must be refunded in the Flutterwave dashboard,
+then the problem closed with a note.
+
 ## Logs
 
 - Logs are JSON on stdout, one line per request, with `X-Request-Id`.
