@@ -4,6 +4,7 @@ import { BadRequestException } from '@nestjs/common';
 import { OrderService } from './order.service';
 import { canTransition } from './order-transitions';
 import { RefundModel } from 'src/infrastructure/database/models/refund.model';
+import { VendorModel } from 'src/infrastructure/database/models/vendor.model';
 import { FulfillmentTypeEnum, OrderStatusEnum as S, PaymentStatusEnum } from 'src/shared';
 
 describe('order transitions', () => {
@@ -67,6 +68,8 @@ function order(status: S, extra: any = {}) {
 }
 
 describe('cancelOrder', () => {
+  // The vendor row lock taken before a refund is recorded
+  beforeEach(() => jest.spyOn(VendorModel, 'findByPk').mockResolvedValue({ id: 1 } as any));
   afterEach(() => jest.restoreAllMocks());
 
   it('restocks and records a pending refund for a paid order', async () => {

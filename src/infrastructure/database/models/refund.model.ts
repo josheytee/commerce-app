@@ -53,7 +53,7 @@ export class RefundModel extends Model<RefundModel> {
     transaction_id: string;
 
     @Column({
-        type: DataType.ENUM('pending', 'processing', 'completed', 'failed'),
+        type: DataType.ENUM('pending', 'processing', 'completed', 'failed', 'cancelled'),
     })
     status: string;
 

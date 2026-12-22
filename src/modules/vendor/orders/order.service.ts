@@ -169,6 +169,18 @@ export interface CheckoutQuote {
   }>;
 }
 
+/**
+ * Take the vendor row lock before creating a refund for one of its orders.
+ * Lock order: order -> vendor (refunds), payout -> vendor (approval); no
+ * other row lock is taken after the vendor's, so this can't deadlock.
+ * FOR NO KEY UPDATE: it excludes the other refund/approval/payout-request
+ * locks but not the key-share lock inserting an order for the vendor takes,
+ * so checkouts are not held up.
+ */
+export async function lockVendorForRefund(vendorId: number, t: Transaction): Promise<void> {
+  await VendorModel.findByPk(vendorId, { attributes: ['id'], paranoid: false, transaction: t, lock: t.LOCK.NO_KEY_UPDATE });
+}
+
 @Injectable()
 export class OrderService {
   private readonly logger = new Logger(OrderService.name);
@@ -1169,6 +1181,9 @@ export class OrderService {
         round2(toMoney(order.amount_paid) - toMoney(order.amount_refunded) - inFlight),
       );
       if (refundDue > 0) {
+        // Vendor lock, after the order's (see PayoutService.approve): a payout
+        // approval can't miss this refund.
+        await lockVendorForRefund(order.vendor_id, t);
         await RefundModel.create(
           {
             order_id: orderId,
@@ -2586,9 +2601,22 @@ export class OrderService {
   private validateCartReservations(cartItems: CartItemModel[]): void {
     const now = new Date();
     for (const item of cartItems) {
-      const itemType =
-        item.item_type ??
-        (item.service_booking_id ? FulfillmentTypeEnum.SERVICE : FulfillmentTypeEnum.PHYSICAL);
+      // What the product is now (it decides the order item's type), not what
+      // the line was stored as: a line added as digital (no stock held)
+      // whose product has since become physical must not be sold unreserved.
+      const itemType = item.variant
+        ? this.resolveFulfillmentType(item.variant as any)
+        : (item.item_type ??
+          (item.service_booking_id ? FulfillmentTypeEnum.SERVICE : FulfillmentTypeEnum.PHYSICAL));
+      if (
+        itemType !== FulfillmentTypeEnum.DIGITAL &&
+        item.item_type === FulfillmentTypeEnum.DIGITAL
+      ) {
+        const name = orderItemName({ product: (item.variant as any)?.product }, `Item ${item.variant_id}`);
+        throw new BadRequestException(
+          `${name} has changed since it was added to your cart; remove it and add it again`,
+        );
+      }
       if (itemType === FulfillmentTypeEnum.PHYSICAL) {
         const r = item.inventory_reservation;
         if (!r) {

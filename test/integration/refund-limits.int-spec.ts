@@ -4,6 +4,7 @@
  * pending 12,250 refund (15,250 requested on 12,250 paid).
  */
 import * as request from 'supertest';
+import { PaymentProviderError } from 'src/infrastructure/payment/providers/flutterwave.provider';
 import { startTestApp, TestApp } from './app';
 import { login, makeCustomer, paidOrder } from './fixtures';
 
@@ -28,6 +29,7 @@ describe('refund limits', () => {
   });
 
   const as = (token: string) => ({
+    get: (u: string) => http().get(`/api/v1${u}`).set('Authorization', `Bearer ${token}`),
     post: (u: string, body: any = {}) => http().post(`/api/v1${u}`).set('Authorization', `Bearer ${token}`).send(body),
     patch: (u: string, body: any = {}) => http().patch(`/api/v1${u}`).set('Authorization', `Bearer ${token}`).send(body),
   });
@@ -107,6 +109,74 @@ describe('refund limits', () => {
       expect(again.status).toBe(200);
       expect(again.body.data.status).toBe('cancelled');
       expect(await refundsOf(order.id)).toHaveLength(1);
+    });
+  });
+
+  describe('review fixes: failed retries and voiding refunds', () => {
+    it('a failed partial refund cannot be retried over a pending cancel refund; it is voided instead', async () => {
+      const { order, orders } = await paidOrder(t, { price: 10000 });
+      const paid = Number(order.amount_paid);
+      t.flutterwave.failNextRefund = new PaymentProviderError('refused', 400);
+      const a = (await admin().post(`/admin/orders/${order.id}/refunds`, { amount: 3000, reason: 'Goodwill' })).body.data;
+      expect(a.status).toBe('failed');
+
+      await orders.cancelOrder(order.id, 'Out of stock', 'vendor', null);
+      const b = (await refundsOf(order.id)).find((r: any) => r.status === 'pending');
+      expect(Number(b.amount)).toBe(paid); // the failed one moved no money
+
+      // Retrying A would leave B (the full amount) stuck: refused
+      const retry = await admin().post(`/admin/refunds/${a.id}/process`);
+      expect(retry.status).toBe(409);
+      expect((await admin().post(`/admin/refunds/${b.id}/process`)).body.data.status).toBe('completed');
+      await order.reload();
+      expect(order.amount_refunded).toBe(order.amount_paid);
+
+      // Staff close the failed one
+      const voided = await admin().post(`/admin/refunds/${a.id}/cancel`, { note: 'Covered by the cancellation refund' });
+      expect(voided.status).toBe(200);
+      expect(voided.body.data).toMatchObject({ id: a.id, status: 'cancelled' });
+      expect((await admin().post(`/admin/refunds/${a.id}/process`)).status).toBe(409);
+    });
+
+    it('staff void a pending refund that was never sent; it frees the amount; sent ones cannot be voided', async () => {
+      const { order, orders, shop } = await paidOrder(t, { price: 10000 });
+      await orders.cancelOrder(order.id, 'Out of stock', 'vendor', null);
+      const [first] = await refundsOf(order.id);
+      const dup = await m().RefundModel.create({
+        order_id: order.id, amount: first.amount, reason: 'order_cancelled', status: 'pending', metadata: {},
+      });
+
+      expect((await admin().post(`/admin/refunds/${dup.id}/cancel`, {})).status).toBe(400); // note required
+      const vendorToken = await login(t.app, shop.owner.email);
+      expect((await as(vendorToken).post(`/admin/refunds/${dup.id}/cancel`, { note: 'mine' })).status).toBe(403);
+
+      const res = await admin().post(`/admin/refunds/${dup.id}/cancel`, { note: 'Duplicate of the cancellation refund' });
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({ status: 'cancelled', cancel_note: 'Duplicate of the cancellation refund' });
+      expect(await m().AuditLogModel.count({ where: { action: 'refund.cancel', entity_id: dup.id } })).toBe(1);
+      expect((await admin().post(`/admin/refunds/${dup.id}/cancel`, { note: 'again' })).status).toBe(409);
+      expect((await admin().get('/admin/refunds?status=cancelled')).body.data.map((r: any) => r.id)).toContain(dup.id);
+
+      // Processing and completed refunds can't be voided
+      t.flutterwave.refundStatus = 'pending';
+      expect((await admin().post(`/admin/refunds/${first.id}/process`)).body.data.status).toBe('processing');
+      t.flutterwave.refundStatus = 'completed';
+      expect((await admin().post(`/admin/refunds/${first.id}/cancel`, { note: 'Too late' })).status).toBe(409);
+      t.flutterwave.refunds.at(-1).status = 'completed';
+      expect((await admin().post(`/admin/refunds/${first.id}/refresh`)).body.data.status).toBe('completed');
+      expect((await admin().post(`/admin/refunds/${first.id}/cancel`, { note: 'Too late' })).status).toBe(409);
+      await order.reload();
+      expect(order.amount_refunded).toBe(order.amount_paid);
+    });
+
+    it('voiding a pending refund lets staff refund a different amount', async () => {
+      const { order, orders } = await paidOrder(t, { price: 10000 });
+      await orders.cancelOrder(order.id, 'Out of stock', 'vendor', null);
+      const [pending] = await refundsOf(order.id);
+      expect((await admin().post(`/admin/orders/${order.id}/refunds`, { amount: 100, reason: 'x' })).status).toBe(400);
+      await admin().post(`/admin/refunds/${pending.id}/cancel`, { note: 'Customer agreed to a partial refund' });
+      const partial = await admin().post(`/admin/orders/${order.id}/refunds`, { amount: 5000, reason: 'Agreed partial refund' });
+      expect(partial.body.data.status).toBe('completed');
     });
   });
 });
