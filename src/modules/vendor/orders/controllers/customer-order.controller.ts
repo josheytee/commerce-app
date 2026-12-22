@@ -127,6 +127,7 @@ export class CustomerOrderController {
   @Get()
   @ApiOperation({ summary: "List the authenticated customer's orders" })
   @ApiQuery({ name: 'status', required: false, enum: OrderStatusEnum })
+  @ApiQuery({ name: 'search', required: false, description: 'Order reference or item name, case-insensitive' })
   @ApiOkResponse({ description: 'Paginated list of orders' })
   async findAll(
     @Req() req: AuthenticatedRequest,
@@ -147,6 +148,7 @@ export class CustomerOrderController {
       query.status,
       page,
       limit,
+      query.search,
     );
 
     return {

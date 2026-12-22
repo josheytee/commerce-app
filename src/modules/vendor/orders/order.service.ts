@@ -9,7 +9,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { Transaction, Op, WhereOptions } from 'sequelize';
+import { Transaction, Op, WhereOptions, literal } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 import { nanoid } from 'nanoid';
 
@@ -1531,6 +1531,7 @@ export class OrderService {
     status?: OrderStatusEnum,
     page = 1,
     limit = 20,
+    search?: string,
   ): Promise<{ rows: OrderModel[]; count: number }> {
     const sessionIds = await this.getCustomerSessionIds(customerId);
     if (!sessionIds.length) return { rows: [], count: 0 };
@@ -1540,6 +1541,29 @@ export class OrderService {
       ...clientVendorWhere(),
     };
     if (status) (where as any).status = status;
+    const text = search?.trim();
+    if (text) {
+      // Order reference, or the name of any item (product or option) as bought
+      const like = `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      const pattern = this.sequelize.escape(like);
+      (where as any)[Op.and] = [
+        {
+          [Op.or]: [
+            { order_reference: { [Op.iLike]: like } },
+            {
+              id: {
+                [Op.in]: literal(
+                  `(SELECT oi.order_id FROM order_items oi WHERE ` +
+                    `oi.product_variant_snapshot->'product'->>'name' ILIKE ${pattern} OR ` +
+                    `oi.product_variant_snapshot->>'product_name' ILIKE ${pattern} OR ` +
+                    `oi.product_variant_snapshot->>'variant_name' ILIKE ${pattern})`,
+                ),
+              },
+            },
+          ],
+        },
+      ];
+    }
 
     return this.orderRepo.findAndCountAll({
       where,
