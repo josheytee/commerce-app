@@ -20,7 +20,7 @@ describe('global validation', () => {
 
   it('strips fields a DTO does not declare', async () => {
     const out = await pipe.transform(
-      { business_name: 'Shop', slug: 'shop', business_phone: '+2348012345678', is_verified: true, status: 'active', user_id: 1 },
+      { business_name: 'Shop', slug: 'shop', business_phone: '+2348012345678', category_id: 2, is_verified: true, status: 'active', user_id: 1 },
       body(OnboardVendorDto),
     );
     expect(out.is_verified).toBeUndefined();

@@ -38,7 +38,6 @@ import {
   VariantAttributeValueDto,
 } from '../dto';
 import { PricingService } from './pricing.service';
-import { ProductListResponseDto } from 'src/modules/storefront/products/dto/product-query.dto';
 import { ProductFormat } from 'src/modules/storefront/products/product-format.abstract';
 
 interface VariantInventoryPayload {
@@ -86,28 +85,6 @@ export class ProductService extends ProductFormat {
     ]);
 
     return { ...product.toJSON(), stock, price };
-  }
-
-  async searchProductsByAttributes(
-    attributes: { attributeId: number; value: string }[],
-  ): Promise<ProductListResponseDto> {
-    const { rows, count } = await this.productRepo.searchByAttributes(
-      attributes as any,
-    );
-
-    const items = rows.map((product) => this.formatProductResponse(product));
-
-    return {
-      items,
-      meta: {
-        totalItems: count,
-        totalPages: 1,
-        currentPage: 1,
-        itemsPerPage: count,
-        hasNextPage: false,
-        hasPreviousPage: false,
-      },
-    };
   }
 
   async findOneByVendor(vendorId: number, id: number) {

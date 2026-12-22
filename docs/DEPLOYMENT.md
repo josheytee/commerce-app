@@ -76,6 +76,28 @@ Recommended:
 - `S3_ENDPOINT` and `S3_PUBLIC_BASE_URL` for non-AWS storage (Supabase
   Storage, Cloudflare R2)
 
+### Rate limits
+
+Optional, per minute, read on each request (`src/shared/rate-limit/rate-limit.ts`).
+A change needs only a restart, not a code deploy. Each must be a whole
+number of at least 1, or the app refuses to boot.
+
+| Variable | Default | Counted per | Applies to |
+|---|---|---|---|
+| `SENSITIVE_RATE_LIMIT_PER_MINUTE` | 10 | visitor IP | sign-in, sign-up, token refresh, forgot and reset password, payment verify (`POST /payments/verify`), "check payment" on an order, product reports |
+| `API_CLIENT_RATE_LIMIT_PER_MINUTE` | 600 | secret key; publishable key + IP | requests with `X-Client-Key`, unless staff set that client's own `rate_limit_per_minute` |
+| `RATE_LIMIT_PER_MINUTE` | 300 | IP | requests without a key |
+
+- The IP is the client's only with `TRUST_PROXY` set; otherwise everyone
+  shares Render's proxy IP and one bucket.
+- **Storefront server-side rendering** calls the API from the Vercel
+  server, so all of its requests with the publishable key count against one
+  key + server-IP bucket. Watch for 429s in the API logs after launch. If
+  you see them, raise that client's `rate_limit_per_minute`
+  (`PATCH /api/v1/admin/api-clients/:id`, platform staff; no Shop Admin
+  screen yet) or raise `API_CLIENT_RATE_LIMIT_PER_MINUTE`.
+- Counters live in memory per instance, which is enough with one instance.
+
 ## Storage
 
 - **Media bucket (`S3_BUCKET`):** product images, logos and covers. Public

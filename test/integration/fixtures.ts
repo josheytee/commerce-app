@@ -187,3 +187,9 @@ export async function makeService(
 export function lagosDate(days: number): string {
   return new Date(Date.now() + 3600_000 + days * 86_400_000).toISOString().slice(0, 10);
 }
+
+/** A shown (active) category a business can pick at onboarding. */
+export async function makeCategory(sequelize: Sequelize) {
+  const u = uniq();
+  return (sequelize.models as any).CategoryModel.create({ name: `Category ${u}`, slug: `category-${u}` });
+}

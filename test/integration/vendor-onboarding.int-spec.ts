@@ -1,7 +1,7 @@
 import * as request from 'supertest';
 import { Sequelize as SequelizeLib } from 'sequelize';
 import { startTestApp, TestApp } from './app';
-import { login, makeCustomer, makeProduct } from './fixtures';
+import { login, makeCategory, makeCustomer, makeProduct } from './fixtures';
 
 const roleData = require('src/infrastructure/database/seeders/20260302000002-role-data.js');
 
@@ -26,7 +26,7 @@ describe('vendor onboarding: a user creates their business', () => {
     const res = await http()
       .post('/api/v1/vendors')
       .set('Authorization', `Bearer ${token}`)
-      .send({ business_name: 'Onboard Test Shop', slug, business_phone: '+2348031112222' });
+      .send({ business_name: 'Onboard Test Shop', slug, business_phone: '+2348031112222', category_id: (await makeCategory(t.sequelize)).id });
     expect(res.status).toBe(201);
     const vendorId = res.body.data.id;
 
@@ -61,5 +61,24 @@ describe('vendor onboarding: a user creates their business', () => {
       .get(`/api/v1/vendors/${shop.vendor.id}/balance`)
       .set('Authorization', `Bearer ${token}`);
     expect(balance.status).toBe(200);
+  });
+
+  // WF-8: vendors.category_id is NOT NULL once categories are seeded, so a
+  // business without one failed with a 500. It is required and checked.
+  it('requires a category that exists', async () => {
+    const { user } = await makeCustomer(t.sequelize);
+    const token = await login(t.app, user.email);
+    const send = (extra: Record<string, unknown>) =>
+      http()
+        .post('/api/v1/vendors')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ business_name: 'No Category Shop', slug: `no-cat-${Date.now()}`, business_phone: '+2348031112222', ...extra });
+
+    for (const extra of [{}, { category_id: null }, { category_id: 'abc' }, { category_id: 0 }, { category_id: 99999999 }]) {
+      const res = await send(extra);
+      expect([res.status, extra]).toEqual([400, extra]);
+    }
+    expect(await m().VendorModel.count({ where: { business_name: 'No Category Shop' } })).toBe(0);
+    expect((await send({ category_id: (await makeCategory(t.sequelize)).id })).status).toBe(201);
   });
 });

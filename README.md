@@ -32,6 +32,11 @@
 $ npm install
 ```
 
+`npm install` / `npm ci` also turns on the secret-scan pre-commit hook
+(`git config core.hooksPath .githooks`, see `scripts/install-hooks.js`; skipped
+in CI or with `OJALANTA_SKIP_HOOKS=1`). Scan by hand with `npm run check:secrets`,
+or every commit ever made with `node scripts/secret-scan.js --history` (counts only).
+
 ## Running the app
 
 ```bash

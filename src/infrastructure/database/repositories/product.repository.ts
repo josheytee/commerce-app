@@ -68,11 +68,6 @@ interface ProductFilterOptions {
     include?: string[];
 }
 
-export interface AttributeSearchCriteria {
-    attribute_id: number;
-    attribute_value_id: number;
-}
-
 @Injectable()
 export class ProductRepository extends BaseRepository<ProductModel> {
     constructor(
@@ -128,68 +123,6 @@ export class ProductRepository extends BaseRepository<ProductModel> {
             ],
             transaction: t,
         });
-    }
-
-    /**
-     * Find products that have variants matching ALL given attribute/value pairs.
-     *
-     * Strategy: use a subquery on the junction table, so a product with variants
-     * matching all criteria is returned exactly once, regardless of how many
-     * variants satisfy it.
-     */
-    async searchByAttributes(
-        criteria: AttributeSearchCriteria[],
-        options: {
-            limit?: number;
-            offset?: number;
-            storeId?: number;
-            t?: Transaction;
-        } = {},
-    ): Promise<{ rows: ProductModel[]; count: number }> {
-        if (!criteria.length) {
-            const { rows, count } = await this.model.findAndCountAll({
-                limit: options.limit,
-                offset: options.offset,
-                where: options.storeId ? { store_id: options.storeId } : undefined,
-                transaction: options.t,
-            });
-            return { rows, count };
-        }
-
-        // Build a WHERE clause for the junction table using Op.and to enforce
-        // "all criteria" (not "any criteria").
-        const variantMatch = {
-            [Op.and]: criteria.map((c) => ({
-                attribute_id: c.attribute_id,
-                attribute_value_id: c.attribute_value_id,
-            })),
-        };
-
-        // Sequelize's include with required: true + where on nested association
-        // builds the appropriate INNER JOIN + WHERE for us.
-        const { rows, count } = await this.model.findAndCountAll({
-            distinct: true, // count products, not joined rows
-            limit: options.limit,
-            offset: options.offset,
-            where: options.storeId ? { store_id: options.storeId } : undefined,
-            include: [
-                {
-                    model: ProductVariantModel,
-                    as: 'variants',
-                    required: true,
-                    include: [
-                        {
-                            association: 'attribute_values',
-                            required: true,
-                            where: variantMatch,
-                        },
-                    ],
-                },
-            ],
-            transaction: options.t,
-        });
-
-        return { rows, count };
     }
 
     // ==================== ADVANCED PRODUCT QUERY ====================
