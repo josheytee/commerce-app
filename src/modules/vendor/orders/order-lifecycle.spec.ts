@@ -78,7 +78,7 @@ describe('cancelOrder', () => {
     const o = order(S.CONFIRMED);
     const svc = makeService(o);
     await svc.cancelOrder(1, 'out of stock', 'vendor', 4);
-    expect(svc.reservationService.restockReservation).toHaveBeenCalledWith(77, expect.anything());
+    expect(svc.reservationService.restockReservation).toHaveBeenCalledWith(77, expect.anything(), { type: 'vendor_user', id: null });
     expect(o.status).toBe(S.CANCELLED);
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({ order_id: 1, amount: '10750.00', status: 'pending' }),
@@ -129,7 +129,7 @@ describe('cancelOrder', () => {
     const svc = makeService(o, session);
     await svc.cancelOrder(1, 'changed my mind', 'customer', 3);
     expect(session.payment_status).toBe(PaymentStatusEnum.CANCELLED);
-    expect(svc.reservationService.releaseReservation).toHaveBeenCalledWith(77, expect.anything());
+    expect(svc.reservationService.releaseReservation).toHaveBeenCalledWith(77, expect.anything(), 'checkout_cancelled', { type: 'customer', id: 3 });
     expect(o.status).toBe(S.CANCELLED);
   });
 

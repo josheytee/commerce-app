@@ -13,8 +13,17 @@ import {
   Patch,
   Post,
   Query,
+  Req,
   UseGuards,
 } from '@nestjs/common';
+import { AuthenticatedRequest, requireUserId } from 'src/modules/auth';
+import { InventoryActorTypeEnum } from 'src/shared';
+import { MovementActor } from './inventory-ledger.service';
+
+const admin = (req: AuthenticatedRequest): MovementActor => ({
+  type: InventoryActorTypeEnum.PLATFORM_ADMIN,
+  id: requireUserId(req),
+});
 import {
   ApiBearerAuth,
   ApiCreatedResponse,
@@ -51,8 +60,8 @@ export class InventoryController {
   @Post()
   @ApiOperation({ summary: 'Create an inventory row (variant at a store)' })
   @ApiCreatedResponse({ type: InventoryResponseDto })
-  async create(@Body() dto: CreateInventoryDto): Promise<InventoryModel> {
-    return this.inventoryService.create(dto as any);
+  async create(@Req() req: AuthenticatedRequest, @Body() dto: CreateInventoryDto): Promise<InventoryModel> {
+    return this.inventoryService.create(dto as any, admin(req));
   }
 
   @Get()
@@ -76,10 +85,11 @@ export class InventoryController {
   @ApiOperation({ summary: 'Update an inventory row' })
   @ApiOkResponse({ type: InventoryResponseDto })
   async update(
+    @Req() req: AuthenticatedRequest,
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateInventoryDto,
   ): Promise<InventoryModel> {
-    return this.inventoryService.update(id, dto as any);
+    return this.inventoryService.update(id, dto as any, admin(req));
   }
 
   @Delete(':id')
@@ -97,6 +107,7 @@ export class InventoryController {
   @ApiOperation({ summary: 'Add stock to a variant at a store' })
   @ApiOkResponse({ type: InventoryResponseDto })
   async addStock(
+    @Req() req: AuthenticatedRequest,
     @Param('variantId', ParseIntPipe) variantId: number,
     @Body() dto: AddStockDto,
   ): Promise<InventoryModel> {
@@ -104,6 +115,8 @@ export class InventoryController {
       variantId,
       dto.quantity,
       dto.metadata,
+      undefined,
+      admin(req),
     );
   }
 
@@ -111,10 +124,11 @@ export class InventoryController {
   @ApiOperation({ summary: 'Overwrite stock level for a variant at a store' })
   @ApiOkResponse({ type: InventoryResponseDto })
   async setStock(
+    @Req() req: AuthenticatedRequest,
     @Param('variantId', ParseIntPipe) variantId: number,
     @Body() dto: SetStockDto,
   ): Promise<InventoryModel> {
-    return this.inventoryService.setStockLevel(variantId, dto.quantity);
+    return this.inventoryService.setStockLevel(variantId, dto.quantity, undefined, admin(req));
   }
 
   @Post(':variantId/recompute-status')

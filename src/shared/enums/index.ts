@@ -4,6 +4,7 @@ export * from './order.enums';
 export * from './discount.enums';
 export * from './fulfillment.enums';
 export * from './product.enum';
+export * from './inventory.enums';
 
 export enum GenderEnum {
     MALE = 'male',

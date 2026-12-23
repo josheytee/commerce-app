@@ -1,3 +1,10 @@
+import {
+  customerActor,
+  MovementActor,
+  SYSTEM_ACTOR,
+  vendorUserActor,
+} from '../inventory/inventory-ledger.service';
+import { InventoryActorTypeEnum } from 'src/shared';
 import { AttributionDto, attributionMetadata } from './dto/attribution.dto';
 import { createHash, randomInt, timingSafeEqual } from 'crypto';
 // src/modules/order/order.service.ts
@@ -181,6 +188,16 @@ export async function lockVendorForRefund(vendorId: number, t: Transaction): Pro
   await VendorModel.findByPk(vendorId, { attributes: ['id'], paranoid: false, transaction: t, lock: t.LOCK.NO_KEY_UPDATE });
 }
 
+
+/** Who a cancellation's stock movement is attributed to. Vendor cancels carry the vendor id, not a user. */
+function stockActor(actorType: string, actorId: number | null): MovementActor {
+  if (actorType === 'customer') return customerActor(actorId);
+  if (actorType === 'vendor') return vendorUserActor(null);
+  if (actorType === 'admin' || actorType === 'platform_admin') {
+    return { type: InventoryActorTypeEnum.PLATFORM_ADMIN, id: actorId };
+  }
+  return SYSTEM_ACTOR;
+}
 @Injectable()
 export class OrderService {
   private readonly logger = new Logger(OrderService.name);
@@ -441,6 +458,7 @@ export class OrderService {
             quantity: i.quantity,
           })),
           t,
+          customerActor(dto.customer_id),
         );
 
         const session = await this.checkoutSessionRepo.createWithTransaction(
@@ -721,7 +739,7 @@ export class OrderService {
       );
 
       for (const order of session.orders ?? []) {
-        await this.releaseOrderHolds(order, t);
+        await this.releaseOrderHolds(order, t, 'payment_failed');
 
         await order.update(
           { status: OrderStatusEnum.PAYMENT_FAILED },
@@ -1145,6 +1163,7 @@ export class OrderService {
             await this.reservationService.restockReservation(
               item.inventory_reservation_id,
               t,
+              stockActor(actorType, actorId),
             );
           }
         } else if (item.fulfillment_type === FulfillmentTypeEnum.SERVICE) {
@@ -1321,7 +1340,12 @@ export class OrderService {
       );
 
       for (const order of session.orders ?? []) {
-        await this.releaseOrderHolds(order, t);
+        await this.releaseOrderHolds(
+          order,
+          t,
+          outcome === PaymentStatusEnum.EXPIRED ? 'checkout_expired' : 'checkout_cancelled',
+          customer ? customerActor(session.customer_id) : SYSTEM_ACTOR,
+        );
         await order.update(
           { status: OrderStatusEnum.CANCELLED, cancelled_at: now },
           { transaction: t },
@@ -1345,7 +1369,12 @@ export class OrderService {
   }
 
   /** Release the stock and bookings an unpaid order was holding. */
-  private async releaseOrderHolds(order: OrderModel, t: Transaction): Promise<void> {
+  private async releaseOrderHolds(
+    order: OrderModel,
+    t: Transaction,
+    reason: string,
+    actor: MovementActor = SYSTEM_ACTOR,
+  ): Promise<void> {
     for (const item of order.items ?? []) {
       if (
         item.fulfillment_type === FulfillmentTypeEnum.PHYSICAL ||
@@ -1355,6 +1384,8 @@ export class OrderService {
           await this.reservationService.releaseReservation(
             item.inventory_reservation_id,
             t,
+            reason,
+            actor,
           );
         }
       } else if (item.fulfillment_type === FulfillmentTypeEnum.SERVICE) {
@@ -2373,7 +2404,7 @@ export class OrderService {
         // Digital lines hold no stock; a hold from before that (or from a
         // cart line typed physical) is released, not kept forever.
         if (item.inventory_reservation_id) {
-          await this.reservationService.releaseReservation(item.inventory_reservation_id, t);
+          await this.reservationService.releaseReservation(item.inventory_reservation_id, t, 'digital_no_stock');
         }
         await this.createDigitalDelivery(item, t);
         return;

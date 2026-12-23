@@ -44,6 +44,7 @@ export * from './shipments.model';
 export * from './checkout-session.model';
 export * from './digital-deliveries.model';
 export * from './inventory-reservation.model';
+export * from './inventory-movement.model';
 export * from './order-status-history.model';
 export * from './refund.model';
 export * from './payment-event.model';

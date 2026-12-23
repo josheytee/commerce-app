@@ -140,8 +140,9 @@ export class ProductController {
   create(
     @Param('vendorId', ParseIntPipe) vendorId: number,
     @Body() data: CreateProductWithVariantsDto,
+    @Req() req: any,
   ): Promise<ProductModel> {
-    return this.productService.create({ ...data }, vendorId);
+    return this.productService.create({ ...data }, vendorId, req.user?.id);
   }
 
   @Get()
@@ -174,8 +175,9 @@ export class ProductController {
     @Param('id') id: number,
     @Param('vendorId', ParseIntPipe) vendorId: number,
     @Body() data: UpdateProductDto,
+    @Req() req: any,
   ): Promise<ProductModel> {
-    return this.productService.update(vendorId, id, data);
+    return this.productService.update(vendorId, id, data, req.user?.id);
   }
 
   @Post(':id/request-review')
@@ -198,7 +200,8 @@ export class ProductController {
   async remove(
     @Param('vendorId', ParseIntPipe) vendorId: number,
     @Param('id') id: number,
+    @Req() req: any,
   ): Promise<void> {
-    await this.productService.deleteProduct(vendorId, id);
+    await this.productService.deleteProduct(vendorId, id, req.user?.id);
   }
 }
