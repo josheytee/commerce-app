@@ -4,7 +4,7 @@ import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
 import { PermissionsGuard } from 'src/modules/user/permission/permissions.guard';
 import { Permissions } from 'src/modules/user/permission/permissions.decorator';
 import { LedgerService } from './ledger.service';
-import { PageQueryDto, RequestPayoutDto, SetPayoutAccountDto } from './money.dto';
+import { EarningsSummaryQueryDto, LedgerQueryDto, RequestPayoutDto, SetPayoutAccountDto, VendorPayoutQueryDto } from './money.dto';
 import { PayoutService } from './payout.service';
 import { PayoutAccountService } from './payout-account.service';
 
@@ -29,9 +29,25 @@ export class VendorMoneyController {
 
   @Get('ledger')
   @Permissions('finance:view')
-  @ApiOperation({ summary: 'Earnings history: sales, refunds, payouts, adjustments' })
-  ledgerEntries(@Param('vendorId', ParseIntPipe) vendorId: number, @Query() q: PageQueryDto) {
-    return this.ledger.entries(vendorId, q.page ?? 1, q.limit ?? 50);
+  @ApiOperation({
+    summary: 'Earnings history: sales, refunds, payouts, adjustments',
+    description: 'Newest first; filter by entry type, available (payable now) or pending (on hold), and the Lagos day it was recorded.',
+  })
+  ledgerEntries(@Param('vendorId', ParseIntPipe) vendorId: number, @Query() q: LedgerQueryDto) {
+    return this.ledger.entries(vendorId, q.page ?? 1, q.limit ?? 50, q);
+  }
+
+  @Get('earnings/summary')
+  @Permissions('finance:view')
+  @ApiOperation({
+    summary: 'Earnings for a period, from the ledger',
+    description:
+      'Ledger entries recorded in the period, by currency: sales (the vendor share after commission), refunds, adjustments, ' +
+      'payouts (reserved less returned) and net. Plus payouts requested in the period by status. With store_id only that ' +
+      "store's sales and refunds count, and payouts are left out (they are vendor-wide). Balances stay on GET balance.",
+  })
+  earningsSummary(@Param('vendorId', ParseIntPipe) vendorId: number, @Query() q: EarningsSummaryQueryDto) {
+    return this.ledger.earningsSummary(vendorId, q);
   }
 
   @Get('payout-account')
@@ -57,9 +73,9 @@ export class VendorMoneyController {
 
   @Get('payouts')
   @Permissions('finance:view')
-  @ApiOperation({ summary: 'Payout history' })
-  listPayouts(@Param('vendorId', ParseIntPipe) vendorId: number, @Query() q: PageQueryDto) {
-    return this.payouts.listForVendor(vendorId, q.page ?? 1, q.limit ?? 50);
+  @ApiOperation({ summary: 'Payout history', description: 'Newest first; filter by status and the Lagos day it was requested.' })
+  listPayouts(@Param('vendorId', ParseIntPipe) vendorId: number, @Query() q: VendorPayoutQueryDto) {
+    return this.payouts.listForVendor(vendorId, q.page ?? 1, q.limit ?? 50, q);
   }
 
   @Post('payouts')

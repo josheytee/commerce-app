@@ -6,7 +6,9 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { randomInt, timingSafeEqual } from 'crypto';
-import { Op, Transaction } from 'sequelize';
+import { Op, QueryTypes, Transaction } from 'sequelize';
+import { pageMeta } from 'src/modules/money/ledger.service';
+import { assertVendorStore, likePattern } from 'src/shared/listing/listing-query';
 import { Sequelize } from 'sequelize-typescript';
 import {
   AuditLogModel,
@@ -30,6 +32,17 @@ const MAX_PICKUP_ATTEMPTS = 5;
 
 /** A vendor's delivery board, in the order the work happens. */
 export type VendorDeliveryState = 'to_dispatch' | 'awaiting_pickup' | 'out_for_delivery';
+export interface VendorDeliveryFilter {
+  store_id?: number;
+  search?: string;
+}
+
+/** Which delivery orders are in each board column (s = shipments, o = orders). */
+const DELIVERY_STATE_SQL: Record<VendorDeliveryState, string> = {
+  to_dispatch: `o."status" IN (:assignable) AND s."rider_id" IS NULL`,
+  awaiting_pickup: `o."status" IN (:assignable) AND s."rider_id" IS NOT NULL`,
+  out_for_delivery: `o."status" = 'out_for_delivery'`,
+};
 
 const pickupCode = () => String(randomInt(0, 1_000_000)).padStart(6, '0');
 
@@ -247,26 +260,62 @@ export class RiderService {
     return this.deliveryView(orderId);
   }
 
-  /** The vendor's delivery board: orders to dispatch, waiting for the rider, or on the road. */
-  async vendorQueue(vendorId: number, state: VendorDeliveryState) {
-    const where: Record<string, unknown> = {};
-    let statuses: OrderStatusEnum[] = ASSIGNABLE;
-    if (state === 'to_dispatch') where.rider_id = null;
-    if (state === 'awaiting_pickup') where.rider_id = { [Op.ne]: null };
-    if (state === 'out_for_delivery') statuses = [OrderStatusEnum.OUT_FOR_DELIVERY];
-    const shipments = await ShipmentModel.findAll({
-      where,
-      include: [
-        {
-          model: OrderModel,
-          where: { vendor_id: vendorId, status: statuses, fulfillment_mode: 'delivery' },
-          attributes: ['id'],
-        },
-      ],
-      order: [['id', 'ASC']],
-      limit: 200,
-    });
-    return Promise.all(shipments.map((s) => this.deliveryView(s.order_id)));
+  /** Raw-SQL filter for the vendor's delivery orders (store, order reference). */
+  private async vendorDeliveryFilters(vendorId: number, q: VendorDeliveryFilter) {
+    await assertVendorStore(vendorId, q.store_id);
+    const r: Record<string, unknown> = { vendorId };
+    const where = [`o."vendor_id" = :vendorId`, `o."fulfillment_mode" = 'delivery'`];
+    if (q.store_id) {
+      where.push(`o."store_id" = :storeId`);
+      r.storeId = q.store_id;
+    }
+    const search = q.search?.trim();
+    if (search) {
+      where.push(`o."order_reference" ILIKE :search`);
+      r.search = likePattern(search);
+    }
+    return { where, r };
+  }
+
+  /** The vendor's delivery board, one page: to dispatch, waiting for the rider, or on the road. */
+  async vendorQueue(vendorId: number, state: VendorDeliveryState, q: VendorDeliveryFilter & { page?: number; limit?: number } = {}) {
+    const page = q.page ?? 1;
+    const limit = q.limit ?? 50;
+    const { where, r } = await this.vendorDeliveryFilters(vendorId, q);
+    where.push(DELIVERY_STATE_SQL[state]);
+    r.assignable = ASSIGNABLE;
+    const sql = where.join(' AND ');
+    const [{ n }] = await this.sequelize.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM "shipments" s JOIN "orders" o ON o."id" = s."order_id" WHERE ${sql}`,
+      { replacements: r, type: QueryTypes.SELECT },
+    );
+    const rows = await this.sequelize.query<{ order_id: number }>(
+      `SELECT s."order_id" FROM "shipments" s JOIN "orders" o ON o."id" = s."order_id"
+        WHERE ${sql} ORDER BY s."id" ASC LIMIT :limit OFFSET :offset`,
+      { replacements: { ...r, limit, offset: (page - 1) * limit }, type: QueryTypes.SELECT },
+    );
+    const items = await Promise.all(rows.map((s) => this.deliveryView(s.order_id)));
+    return { items, meta: pageMeta(page, limit, n) };
+  }
+
+  /** Counts for the delivery board tabs; rider_requested is the part of to_dispatch waiting for a platform rider. */
+  async vendorQueueSummary(vendorId: number, q: VendorDeliveryFilter = {}) {
+    const { where, r } = await this.vendorDeliveryFilters(vendorId, q);
+    const [row] = await this.sequelize.query<Record<string, number>>(
+      `SELECT count(*) FILTER (WHERE ${DELIVERY_STATE_SQL.to_dispatch})::int AS to_dispatch,
+              count(*) FILTER (WHERE ${DELIVERY_STATE_SQL.awaiting_pickup})::int AS awaiting_pickup,
+              count(*) FILTER (WHERE ${DELIVERY_STATE_SQL.out_for_delivery})::int AS out_for_delivery,
+              count(*) FILTER (WHERE ${DELIVERY_STATE_SQL.to_dispatch} AND s."rider_requested_at" IS NOT NULL)::int AS rider_requested
+         FROM "shipments" s JOIN "orders" o ON o."id" = s."order_id"
+        WHERE ${where.join(' AND ')}`,
+      { replacements: { ...r, assignable: ASSIGNABLE }, type: QueryTypes.SELECT },
+    );
+    return {
+      to_dispatch: row?.to_dispatch ?? 0,
+      awaiting_pickup: row?.awaiting_pickup ?? 0,
+      out_for_delivery: row?.out_for_delivery ?? 0,
+      rider_requested: row?.rider_requested ?? 0,
+    };
   }
 
   /** Admin queue: delivery orders waiting for a platform rider, or in progress. */

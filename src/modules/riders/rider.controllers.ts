@@ -13,6 +13,7 @@ import {
   RiderActiveDto,
   RiderLocationDto,
   RiderStatusDto,
+  VendorDeliveryFilterDto,
   VendorDeliveryQueueDto,
 } from './rider.dto';
 import { RiderService } from './rider.service';
@@ -49,9 +50,19 @@ export class VendorRidersController {
 
   @Get('deliveries')
   @Permissions('order:view')
-  @ApiOperation({ summary: 'Delivery board: to dispatch (no rider), awaiting pickup (rider assigned), out for delivery' })
+  @ApiOperation({ summary: 'Delivery board, one page: to dispatch (no rider), awaiting pickup (rider assigned), out for delivery' })
   board(@Param('vendorId', ParseIntPipe) vendorId: number, @Query() q: VendorDeliveryQueueDto) {
-    return this.riders.vendorQueue(vendorId, q.state ?? 'to_dispatch');
+    return this.riders.vendorQueue(vendorId, q.state ?? 'to_dispatch', q);
+  }
+
+  @Get('deliveries/summary')
+  @Permissions('order:view')
+  @ApiOperation({
+    summary: 'Delivery board counts',
+    description: 'Orders in each column; rider_requested is the part of to_dispatch waiting for an Ojalanta rider.',
+  })
+  boardSummary(@Param('vendorId', ParseIntPipe) vendorId: number, @Query() q: VendorDeliveryFilterDto) {
+    return this.riders.vendorQueueSummary(vendorId, q);
   }
 
   @Post('orders/:orderId/ready-for-rider')

@@ -7,14 +7,17 @@ import {
   OnApplicationBootstrap,
   OnApplicationShutdown,
 } from '@nestjs/common';
-import { Op, WhereOptions } from 'sequelize';
+import { Op, QueryTypes } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
-import { OrderItemModel, OrderModel, ServiceBookingModel, StoreModel } from 'src/infrastructure';
+import { OrderItemModel, OrderModel, ServiceBookingModel } from 'src/infrastructure';
 import { NotificationService } from 'src/modules/notifications/notification.service';
 import { OrderService } from 'src/modules/vendor/orders/order.service';
 import { orderItemName } from 'src/modules/vendor/orders/order-item-name';
 import { BookingStatusEnum } from 'src/shared';
 import { daysBetween, lagosInstant, lagosNow, toClock, toMinutes } from './booking-time';
+import { BookingFilterQueryDto, BookingListQueryDto } from './booking.dto';
+import { pageMeta } from 'src/modules/money/ledger.service';
+import { assertRange, assertVendorStore, likePattern } from 'src/shared/listing/listing-query';
 
 /** Hours before a booking that the reminder goes out (0 turns reminders off). */
 export const bookingReminderHours = () => envInt('BOOKING_REMINDER_HOURS', 24);
@@ -25,11 +28,7 @@ function envInt(name: string, fallback: number): number {
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
 }
 
-export interface BookingListQuery {
-  date?: string;
-  status?: BookingStatusEnum;
-  store_id?: number;
-}
+export type BookingListQuery = BookingListQueryDto;
 
 /**
  * A vendor's appointments: the day's list, checking customers in with
@@ -55,34 +54,126 @@ export class AppointmentService implements OnApplicationBootstrap, OnApplication
     if (this.timer) clearInterval(this.timer);
   }
 
-  /** Bookings at the vendor's stores: one day, or from today on. Held (unpaid) ones are left out. */
-  async list(vendorId: number, q: BookingListQuery) {
-    const stores = await StoreModel.findAll({ where: { vendor_id: vendorId }, attributes: ['id'] });
-    let storeIds = stores.map((s) => s.id);
-    if (q.store_id !== undefined) storeIds = storeIds.filter((id) => id === q.store_id);
-    if (!storeIds.length) return [];
+  /**
+   * Where clause for a vendor's bookings. A booking is the vendor's when its
+   * store is theirs and its order is theirs; held (unpaid) ones are left out.
+   * `range: false` leaves the dates out (for the fixed today/upcoming counts).
+   */
+  private async bookingFilters(vendorId: number, q: BookingFilterQueryDto, range = true) {
+    const from = q.date ?? q.from;
+    const to = q.date ?? q.to;
+    assertRange({ from, to });
+    await assertVendorStore(vendorId, q.store_id);
+    const r: Record<string, unknown> = { vendorId, held: BookingStatusEnum.HELD };
+    const where = [`st."vendor_id" = :vendorId`, `o."vendor_id" = :vendorId`, `b."status" <> :held`];
+    if (q.store_id) {
+      where.push(`b."store_id" = :storeId`);
+      r.storeId = q.store_id;
+    }
+    if (q.product_id) {
+      where.push(`pv."product_id" = :productId`);
+      r.productId = q.product_id;
+    }
+    const search = q.search?.trim();
+    if (search) {
+      r.search = likePattern(search);
+      where.push(`(o."order_reference" ILIKE :search
+        OR o."customer_snapshot" ->> 'name' ILIKE :search
+        OR o."customer_snapshot" ->> 'email' ILIKE :search
+        OR o."customer_snapshot" ->> 'phone' ILIKE :search
+        OR p."name" ILIKE :search
+        OR oi."product_variant_snapshot" -> 'product' ->> 'name' ILIKE :search)`);
+    }
+    if (range) {
+      if (!from && !to) {
+        where.push(`b."booking_date" >= CAST(:today AS date)`);
+        r.today = lagosNow().date;
+      }
+      if (from) {
+        where.push(`b."booking_date" >= CAST(:from AS date)`);
+        r.from = from;
+      }
+      if (to) {
+        where.push(`b."booking_date" <= CAST(:to AS date)`);
+        r.to = to;
+      }
+    }
+    return { where, r };
+  }
 
-    const where: WhereOptions<ServiceBookingModel> = {
-      store_id: storeIds,
-      status: q.status ?? { [Op.ne]: BookingStatusEnum.HELD },
-      booking_date: q.date ?? { [Op.gte]: lagosNow().date },
-    };
-    const bookings = await ServiceBookingModel.findAll({
-      where,
-      order: [['booking_date', 'ASC'], ['start_time', 'ASC']],
-      limit: 200,
+  private static readonly FROM = `
+    FROM "service_bookings" b
+    JOIN "stores" st ON st."id" = b."store_id"
+    JOIN "order_items" oi ON oi."service_booking_id" = b."id"
+    JOIN "orders" o ON o."id" = oi."order_id"
+    LEFT JOIN "product_variants" pv ON pv."id" = b."variant_id"
+    LEFT JOIN "products" p ON p."id" = pv."product_id"`;
+
+  /** One page of the vendor's bookings: by default from today on, soonest first. */
+  async list(vendorId: number, q: BookingListQuery) {
+    const page = q.page ?? 1;
+    const limit = q.limit ?? 50;
+    const { where, r } = await this.bookingFilters(vendorId, q);
+    if (q.status?.length) {
+      where.push(`b."status" IN (:status)`);
+      r.status = q.status;
+    }
+    const sql = where.join(' AND ');
+    const dir = q.order === 'desc' ? 'DESC' : 'ASC';
+    const [{ n }] = await this.sequelize.query<{ n: number }>(
+      `SELECT count(DISTINCT b."id")::int AS n ${AppointmentService.FROM} WHERE ${sql}`,
+      { replacements: r, type: QueryTypes.SELECT },
+    );
+    const ids = await this.sequelize.query<{ id: number }>(
+      `SELECT b."id", b."booking_date", b."start_time" ${AppointmentService.FROM} WHERE ${sql}
+        GROUP BY b."id"
+        ORDER BY b."booking_date" ${dir}, b."start_time" ${dir}, b."id" ${dir}
+        LIMIT :limit OFFSET :offset`,
+      { replacements: { ...r, limit, offset: (page - 1) * limit }, type: QueryTypes.SELECT },
+    );
+    if (!ids.length) return { items: [], meta: pageMeta(page, limit, n) };
+
+    const bookings = await ServiceBookingModel.findAll({ where: { id: ids.map((i) => i.id) } });
+    const items = await OrderItemModel.findAll({
+      where: { service_booking_id: ids.map((i) => i.id) },
+      include: [{ model: OrderModel, as: 'order', where: { vendor_id: vendorId } }],
     });
-    const items = bookings.length
-      ? await OrderItemModel.findAll({
-          where: { service_booking_id: bookings.map((b) => b.id) },
-          include: [{ model: OrderModel, as: 'order' }],
-        })
-      : [];
     const byBooking = new Map(items.map((i) => [i.service_booking_id, i]));
-    return bookings
-      .map((b) => ({ b, item: byBooking.get(b.id) }))
-      .filter(({ item }) => item?.order?.vendor_id === vendorId)
-      .map(({ b, item }) => this.view(b, item!));
+    const byId = new Map(bookings.map((b) => [b.id, b]));
+    const views = ids
+      .map((i) => ({ b: byId.get(i.id), item: byBooking.get(i.id) }))
+      .filter((x): x is { b: ServiceBookingModel; item: OrderItemModel } => !!x.b && !!x.item)
+      .map(({ b, item }) => this.view(b, item));
+    return { items: views, meta: pageMeta(page, limit, n) };
+  }
+
+  /**
+   * Counts for the Bookings page cards. `total`/`by_status` follow the date
+   * filter (default today onwards); `today` (not cancelled) and `upcoming`
+   * (confirmed, today or later) ignore it.
+   */
+  async summary(vendorId: number, q: BookingFilterQueryDto) {
+    const { where, r } = await this.bookingFilters(vendorId, q);
+    const fixed = await this.bookingFilters(vendorId, q, false);
+    const statuses = ['confirmed', 'in_progress', 'completed', 'cancelled', 'no_show'];
+    const rows = await this.sequelize.query<{ status: string; n: number }>(
+      `SELECT b."status", count(DISTINCT b."id")::int AS n ${AppointmentService.FROM}
+        WHERE ${where.join(' AND ')} GROUP BY b."status"`,
+      { replacements: r, type: QueryTypes.SELECT },
+    );
+    const [fixedRow] = await this.sequelize.query<{ today: number; upcoming: number }>(
+      `SELECT count(DISTINCT b."id") FILTER (WHERE b."booking_date" = CAST(:today AS date) AND b."status" <> 'cancelled')::int AS today,
+              count(DISTINCT b."id") FILTER (WHERE b."booking_date" >= CAST(:today AS date) AND b."status" = 'confirmed')::int AS upcoming
+         ${AppointmentService.FROM} WHERE ${fixed.where.join(' AND ')}`,
+      { replacements: { ...fixed.r, today: lagosNow().date }, type: QueryTypes.SELECT },
+    );
+    const by_status: Record<string, number> = Object.fromEntries(statuses.map((s) => [s, 0]));
+    let total = 0;
+    for (const row of rows) {
+      by_status[row.status] = row.n;
+      total += row.n;
+    }
+    return { total, by_status, today: fixedRow?.today ?? 0, upcoming: fixedRow?.upcoming ?? 0 };
   }
 
   async get(vendorId: number, bookingId: number) {

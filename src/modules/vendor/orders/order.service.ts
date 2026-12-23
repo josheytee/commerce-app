@@ -1550,30 +1550,6 @@ export class OrderService {
     return order;
   }
 
-  async findOrdersByVendor(
-    vendorId: number,
-    status?: OrderStatusEnum,
-    page = 1,
-    limit = 20,
-  ): Promise<{ rows: OrderModel[]; count: number }> {
-    const where: WhereOptions = { vendor_id: vendorId };
-    if (status) (where as any).status = status;
-
-    return this.orderRepo.findAndCountAll({
-      where,
-      order: [['created_at', 'DESC']],
-      limit,
-      offset: (page - 1) * limit,
-      include: [
-        {
-          model: OrderItemModel,
-          as: 'items',
-          include: [{ model: ProductVariantModel, as: 'variant' }],
-        },
-      ],
-    });
-  }
-
   async findOrdersByCustomer(
     customerId: number,
     status?: OrderStatusEnum,

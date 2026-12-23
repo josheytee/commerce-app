@@ -10,4 +10,11 @@ export class SalesQueryDto {
   @Min(1)
   @Max(365)
   days?: number = 30;
+
+  @ApiPropertyOptional({ description: "Only this store (must be the vendor's)" })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  store_id?: number;
 }

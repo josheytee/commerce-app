@@ -1,5 +1,6 @@
-import { pageMeta } from 'src/modules/money/ledger.service';
 import { VendorSalesService } from '../vendor-sales.service';
+import { VendorOrderQueryService } from '../vendor-order-query.service';
+import { VendorOrdersFilterDto } from '../dto/vendor-orders-query.dto';
 import { SalesQueryDto } from '../dto/sales-query.dto';
 // src/modules/order/controllers/vendor-order.controller.ts
 import {
@@ -21,7 +22,6 @@ import {
   ApiOkResponse,
   ApiOperation,
   ApiParam,
-  ApiQuery,
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
@@ -69,6 +69,7 @@ export class VendorOrderController {
   constructor(
     private readonly orderService: OrderService,
     private readonly sales: VendorSalesService,
+    private readonly orderQuery: VendorOrderQueryService,
   ) { }
 
   // ============================================================
@@ -95,7 +96,20 @@ export class VendorOrderController {
     description: 'Paid orders (not cancelled or fully refunded) per Lagos day over the last `days` days, the period before for comparison, and the top 5 products by units.',
   })
   async getSales(@Param('vendorId', ParseIntPipe) vendorId: number, @Query() q: SalesQueryDto) {
-    return this.sales.sales(vendorId, q.days ?? 30);
+    return this.sales.sales(vendorId, q.days ?? 30, q.store_id);
+  }
+
+  @Get('summary')
+  @Permissions('order:view')
+  @ApiOperation({
+    summary: 'Order counts for the Orders page cards',
+    description:
+      'Orders matching the filters (store, fulfilment mode, placed date, search), counted by status and by card group: ' +
+      'unpaid (pending_payment, payment_failed, failed), to_fulfil (paid, confirmed, processing), ready_for_pickup, ' +
+      'on_the_way (shipped, out_for_delivery), completed (delivered, completed), cancelled_refunded (cancelled, refunded, partially_refunded).',
+  })
+  async getSummary(@Param('vendorId', ParseIntPipe) vendorId: number, @Query() q: VendorOrdersFilterDto) {
+    return this.orderQuery.summary(vendorId, q);
   }
 
   // ============================================================
@@ -104,24 +118,16 @@ export class VendorOrderController {
 
   @Get()
   @Permissions('order:view')
-  @ApiOperation({ summary: 'List orders for the vendor' })
-  @ApiQuery({ name: 'status', required: false, enum: OrderStatusEnum })
+  @ApiOperation({
+    summary: 'List orders for the vendor',
+    description: 'One page of orders, filtered by status, fulfilment mode, store, placed date (Lagos days) and search (order reference, customer name, email or phone).',
+  })
   @ApiOkResponse({ type: [OrderModel] })
   async findAll(
-    @Req() req: AuthenticatedRequest,
     @Param('vendorId', ParseIntPipe) vendorId: number,
     @Query() query: VendorOrdersQueryDto,
   ) {
-    const page = query.page ?? 1;
-    const limit = query.limit ?? 20;
-
-    const result = await this.orderService.findOrdersByVendor(
-      vendorId,
-      query.status,
-      page,
-      limit,
-    );
-    return { items: result.rows, meta: pageMeta(page, limit, result.count) };
+    return this.orderQuery.list(vendorId, query);
   }
 
   @Get(':orderId')

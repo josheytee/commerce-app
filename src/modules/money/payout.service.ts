@@ -26,6 +26,7 @@ import {
   PaymentProviderError,
 } from 'src/infrastructure/payment/providers/flutterwave.provider';
 import { LedgerService, pageMeta } from './ledger.service';
+import { assertRange, lagosDayEndDate, lagosDayStartDate } from 'src/shared/listing/listing-query';
 import { NotificationService } from 'src/modules/notifications/notification.service';
 import { maskAccountNumber, payoutAccountCooldownHours, PayoutAccountService } from './payout-account.service';
 
@@ -141,8 +142,15 @@ export class PayoutService {
     });
   }
 
-  async listForVendor(vendorId: number, page = 1, limit = 50) {
-    return this.list({ vendor_id: vendorId }, page, limit);
+  async listForVendor(vendorId: number, page = 1, limit = 50, f: { status?: string[]; from?: string; to?: string } = {}) {
+    assertRange(f);
+    const where: WhereOptions<VendorPayoutModel> = { vendor_id: vendorId };
+    if (f.status?.length) Object.assign(where, { status: f.status });
+    const created: Record<symbol, Date> = {};
+    if (f.from) created[Op.gte] = lagosDayStartDate(f.from);
+    if (f.to) created[Op.lt] = lagosDayEndDate(f.to);
+    if (f.from || f.to) Object.assign(where, { created_at: created });
+    return this.list(where, page, limit);
   }
 
   async list(where: WhereOptions<VendorPayoutModel>, page = 1, limit = 50) {
