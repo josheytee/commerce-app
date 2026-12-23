@@ -60,6 +60,7 @@ export class AppointmentService implements OnApplicationBootstrap, OnApplication
    * `range: false` leaves the dates out (for the fixed today/upcoming counts).
    */
   private async bookingFilters(vendorId: number, q: BookingFilterQueryDto, range = true) {
+    if (q.date && (q.from || q.to)) throw new BadRequestException('Use date, or from and to, not both');
     const from = q.date ?? q.from;
     const to = q.date ?? q.to;
     assertRange({ from, to });
