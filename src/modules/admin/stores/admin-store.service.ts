@@ -4,7 +4,8 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Op, literal } from 'sequelize';
+import { Op, QueryTypes, literal } from 'sequelize';
+import { assertRange, lagosDayEndDate, lagosDayStartDate, likePattern, pushRange } from 'src/shared/listing/listing-query';
 import { Sequelize } from 'sequelize-typescript';
 import {
   AddressModel,
@@ -20,7 +21,7 @@ import { NotificationService } from 'src/modules/notifications/notification.serv
 import { OPEN_ORDER_STATUSES } from 'src/infrastructure/database/repositories/order-item.repository';
 import type { AdminActor } from '../vendors/admin-vendor.service';
 import { note, writeAudit } from '../audit';
-import { AdminStoreQueryDto } from './admin-store.dto';
+import { AdminStoreFilterDto, AdminStoreQueryDto } from './admin-store.dto';
 
 export type StoreDecision = 'verify' | 'unverify' | 'suspend' | 'reinstate';
 
@@ -60,6 +61,12 @@ const COUNTS = [
   ],
 ] as const;
 
+/** Subqueries on a store (given as a SQL column): open product reports / live products. */
+const STORE_OPEN_REPORTS = (store: string) =>
+  `SELECT 1 FROM "product_reports" r JOIN "products" p ON p."id" = r."product_id" WHERE p."store_id" = ${store} AND r."status" = 'open'`;
+const STORE_LIVE_PRODUCTS = (store: string) =>
+  `SELECT 1 FROM "products" p WHERE p."store_id" = ${store} AND p."deleted_at" IS NULL AND p."status" = 'published' AND p."is_active" AND p."removed_at" IS NULL`;
+
 const VENDOR_FIELDS = [
   'id',
   'business_name',
@@ -85,18 +92,35 @@ export class AdminStoreService {
   async list(q: AdminStoreQueryDto) {
     const page = q.page ?? 1;
     const limit = q.limit ?? 20;
+    assertRange(q);
     const where: any = {};
-    if (q.status) where.status = q.status;
+    const and: any[] = [];
+    if (q.status?.length) where.status = q.status;
     if (q.verified !== undefined) where.is_verified = q.verified;
     if (q.vendor_id) where.vendor_id = q.vendor_id;
-    if (q.search?.trim()) {
-      const like = `%${q.search.trim()}%`;
-      where[Op.or] = [
-        { name: { [Op.iLike]: like } },
-        { slug: { [Op.iLike]: like } },
-        { '$vendor.business_name$': { [Op.iLike]: like } },
-      ];
+    if (q.from || q.to) {
+      where.created_at = {
+        ...(q.from ? { [Op.gte]: lagosDayStartDate(q.from) } : {}),
+        ...(q.to ? { [Op.lt]: lagosDayEndDate(q.to) } : {}),
+      };
     }
+    if (q.search?.trim()) {
+      const like = likePattern(q.search.trim());
+      and.push({
+        [Op.or]: [
+          { name: { [Op.iLike]: like } },
+          { slug: { [Op.iLike]: like } },
+          { '$vendor.business_name$': { [Op.iLike]: like } },
+        ],
+      });
+    }
+    if (q.open_reports !== undefined) {
+      and.push(literal(`${q.open_reports ? '' : 'NOT '}EXISTS (${STORE_OPEN_REPORTS('"StoreModel"."id"')})`));
+    }
+    if (q.no_live_products !== undefined) {
+      and.push(literal(`${q.no_live_products ? 'NOT ' : ''}EXISTS (${STORE_LIVE_PRODUCTS('"StoreModel"."id"')})`));
+    }
+    if (and.length) where[Op.and] = and;
     const { rows, count } = await StoreModel.findAndCountAll({
       where,
       attributes: { include: COUNTS as any },
@@ -114,6 +138,43 @@ export class AdminStoreService {
       subQuery: false,
     });
     return { items: rows, meta: pageMeta(page, limit, count) };
+  }
+
+  /** Counts for the Stores page cards. "Not verified" counts active stores only: the ones waiting for a badge. */
+  async summary(q: AdminStoreFilterDto = {}) {
+    assertRange(q);
+    const r: Record<string, unknown> = {};
+    const where = ['st."deleted_at" IS NULL'];
+    if (q.vendor_id) {
+      where.push('st."vendor_id" = :vendorId');
+      r.vendorId = q.vendor_id;
+    }
+    pushRange(where, r, 'st."created_at"', q, 'opened');
+    if (q.search?.trim()) {
+      where.push('(st."name" ILIKE :search OR st."slug" ILIKE :search OR v."business_name" ILIKE :search)');
+      r.search = likePattern(q.search.trim());
+    }
+    const statuses = Object.values(StoreStatusEnum);
+    const [row] = await this.sequelize.query<Record<string, number>>(
+      `SELECT count(*)::int AS total,
+              ${statuses.map((s) => `count(*) FILTER (WHERE st."status" = '${s}')::int AS "status_${s}"`).join(',\n              ')},
+              count(*) FILTER (WHERE st."status" = 'active' AND st."is_verified")::int AS active_verified,
+              count(*) FILTER (WHERE st."status" = 'active' AND NOT st."is_verified")::int AS active_unverified,
+              count(*) FILTER (WHERE EXISTS (${STORE_OPEN_REPORTS('st."id"')}))::int AS open_reports,
+              count(*) FILTER (WHERE NOT EXISTS (${STORE_LIVE_PRODUCTS('st."id"')}))::int AS no_live_products
+         FROM "stores" st
+         LEFT JOIN "vendors" v ON v."id" = st."vendor_id"
+        WHERE ${where.join(' AND ')}`,
+      { replacements: r, type: QueryTypes.SELECT },
+    );
+    return {
+      total: row?.total ?? 0,
+      by_status: Object.fromEntries(statuses.map((s) => [s, row?.[`status_${s}`] ?? 0])),
+      active_verified: row?.active_verified ?? 0,
+      active_unverified: row?.active_unverified ?? 0,
+      open_reports: row?.open_reports ?? 0,
+      no_live_products: row?.no_live_products ?? 0,
+    };
   }
 
   async get(id: number) {

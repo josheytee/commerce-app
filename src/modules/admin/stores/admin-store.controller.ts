@@ -17,7 +17,7 @@ import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
 import { PlatformAdminGuard } from 'src/shared/guards/platform-admin.guard';
 import { actorOf } from '../audit';
 import {
-  AdminStoreQueryDto,
+  AdminStoreFilterDto, AdminStoreQueryDto,
   StoreNoteDto,
   StoreReasonDto,
 } from './admin-store.dto';
@@ -37,6 +37,15 @@ export class AdminStoreController {
   })
   list(@Query() q: AdminStoreQueryDto) {
     return this.stores.list(q);
+  }
+
+  @Get('summary')
+  @ApiOperation({
+    summary: 'Store counts for the Stores page cards',
+    description: 'Stores matching search, business and opened date: by status, active verified / not verified, with open reports, with no live products.',
+  })
+  summary(@Query() q: AdminStoreFilterDto) {
+    return this.stores.summary(q);
   }
 
   @Get(':id')

@@ -7,7 +7,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { randomBytes } from 'crypto';
-import { Op, Transaction, UniqueConstraintError, WhereOptions } from 'sequelize';
+import { Op, QueryTypes, Transaction, UniqueConstraintError, WhereOptions } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 import {
   AuditLogModel,
@@ -26,7 +26,7 @@ import {
   PaymentProviderError,
 } from 'src/infrastructure/payment/providers/flutterwave.provider';
 import { LedgerService, pageMeta } from './ledger.service';
-import { assertRange, lagosDayEndDate, lagosDayStartDate } from 'src/shared/listing/listing-query';
+import { assertRange, lagosDayEndDate, lagosDayStartDate, pushRange } from 'src/shared/listing/listing-query';
 import { NotificationService } from 'src/modules/notifications/notification.service';
 import { maskAccountNumber, payoutAccountCooldownHours, PayoutAccountService } from './payout-account.service';
 
@@ -177,6 +177,38 @@ export class PayoutService {
       items.push({ ...present(p), vendor: p.vendor, approval_blockers: await this.approvalBlockers(p) });
     }
     return { items, meta: pageMeta(page, limit, count) };
+  }
+
+  /** Staff payout summary: payouts by status and currency (dates on created_at), and ledger balances owed. */
+  async summaryForAdmin(q: { vendor_id?: number; from?: string; to?: string }) {
+    assertRange(q);
+    const r: Record<string, unknown> = {};
+    const where = ['true'];
+    if (q.vendor_id) {
+      where.push('p."vendor_id" = :vendorId');
+      r.vendorId = q.vendor_id;
+    }
+    pushRange(where, r, 'p."created_at"', q, 'requested');
+    const rows = await this.sequelize.query<{ status: string; currency: string; count: number; amount: string }>(
+      `SELECT p."status", p."currency", count(*)::int AS count, COALESCE(SUM(p."amount"), 0) AS amount
+         FROM "vendor_payouts" p WHERE ${where.join(' AND ')}
+        GROUP BY 1, 2 ORDER BY 1, 2`,
+      { replacements: r, type: QueryTypes.SELECT },
+    );
+    const owed = await this.sequelize.query<{ currency: string; available: string; pending: string }>(
+      `SELECT e."currency",
+              COALESCE(SUM(e."amount") FILTER (WHERE e."available_at" <= now()), 0) AS available,
+              COALESCE(SUM(e."amount") FILTER (WHERE e."available_at" > now()), 0) AS pending
+         FROM "vendor_ledger_entries" e
+        WHERE (CAST(:vendorId AS integer) IS NULL OR e."vendor_id" = :vendorId)
+        GROUP BY 1 ORDER BY 1`,
+      { replacements: { vendorId: q.vendor_id ?? null }, type: QueryTypes.SELECT },
+    );
+    const r2 = (v: string | number) => Math.round(Number(v) * 100) / 100;
+    return {
+      by_status: rows.map((x) => ({ status: x.status, currency: x.currency, count: x.count, amount: r2(x.amount) })),
+      owed: owed.map((x) => ({ currency: x.currency, available: r2(x.available), pending: r2(x.pending) })),
+    };
   }
 
   async getForAdmin(payoutId: number) {

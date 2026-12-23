@@ -17,7 +17,7 @@ import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
 import { PlatformAdminGuard } from 'src/shared/guards/platform-admin.guard';
 import { actorOf } from '../audit';
 import {
-  AdminProductQueryDto,
+  AdminProductFilterDto, AdminProductQueryDto,
   ProductNoteDto,
   ProductReasonDto,
 } from './admin-product.dto';
@@ -36,6 +36,15 @@ export class AdminProductController {
   })
   list(@Query() q: AdminProductQueryDto) {
     return this.products.list(q);
+  }
+
+  @Get('summary')
+  @ApiOperation({
+    summary: 'Counts for the Product reports page',
+    description: 'Products matching search, business and store: with open reports, review requested, taken down; and open reports by reason.',
+  })
+  summary(@Query() q: AdminProductFilterDto) {
+    return this.products.summary(q);
   }
 
   @Get(':id')
