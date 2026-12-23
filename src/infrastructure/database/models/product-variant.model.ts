@@ -248,6 +248,11 @@ export class ProductVariantModel extends Model<ProductVariantModel> {
         return this.available_stock > 0;
     }
 
+    /**
+     * Single-row saves only: Sequelize skips these hooks for bulk
+     * Model.update / Model.destroy, so code that edits or removes variants in
+     * bulk calls refreshPriceRange itself.
+     */
     @AfterCreate
     @AfterUpdate
     @AfterDestroy
@@ -255,13 +260,17 @@ export class ProductVariantModel extends Model<ProductVariantModel> {
         instance: ProductVariantModel,
         options: { transaction?: Transaction },
     ) {
-        const productId = instance.product_id;
+        await ProductVariantModel.refreshPriceRange(instance.product_id, options.transaction);
+    }
+
+    /** Store the product's lowest and highest price over its live variants. */
+    static async refreshPriceRange(productId: number | null | undefined, transaction?: Transaction) {
         if (!productId) return;
 
         const prices = await ProductVariantModel.findAll({
             where: { product_id: productId },
             attributes: ['price'],
-            transaction: options.transaction,
+            transaction,
         });
 
         if (!prices.length) return;
@@ -275,7 +284,7 @@ export class ProductVariantModel extends Model<ProductVariantModel> {
                 min_variant_price: Math.min(...nums),
                 max_variant_price: Math.max(...nums),
             },
-            { where: { id: productId }, transaction: options.transaction },
+            { where: { id: productId }, transaction },
         );
     }
 }

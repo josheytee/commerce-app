@@ -13,7 +13,7 @@ import {
 import { Transaction } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 
-import { ProductModel } from 'src/infrastructure';
+import { ProductModel, ProductVariantModel } from 'src/infrastructure';
 import {
   ProductRepository,
   VariantRepository,
@@ -41,6 +41,7 @@ import {
   VariantAttributeValueDto,
 } from '../dto';
 import { PricingService } from './pricing.service';
+import { removeVariantsFromCarts } from 'src/modules/storefront/cart/remove-variants-from-carts';
 import { ProductFormat } from 'src/modules/storefront/products/product-format.abstract';
 
 interface VariantInventoryPayload {
@@ -549,12 +550,18 @@ export class ProductService extends ProductFormat {
         );
       }
 
+      // Customers can't buy a removed variant: take it out of their carts
+      await removeVariantsFromCarts(toDelete, t);
       await this.zeroOutStock(toDelete, t, actor);
       await this.variantRepo.softDeleteMany(toDelete, t);
       this.logger.log(
         `Soft-deleted ${toDelete.length} variant(s) from product ${product.id}`,
       );
     }
+
+    // Price edits and removals above are bulk writes, which skip the
+    // variant model's hook: the "from … to …" range is refreshed here.
+    await ProductVariantModel.refreshPriceRange(product.id, t);
   }
 
   private async updateVariantInventory(
@@ -675,6 +682,7 @@ export class ProductService extends ProductFormat {
             `Cannot delete: ${openOrderCount} order(s) still reference this product`,
           );
         }
+        await removeVariantsFromCarts(ids, t);
         await this.zeroOutStock(ids, t, vendorUserActor(actorUserId));
         await this.variantRepo.softDeleteMany(ids, t);
       }
