@@ -87,6 +87,11 @@ export class InventoryModel extends Model<InventoryModel> {
   @Column({ type: DataType.INTEGER })
   low_stock_threshold: number;
 
+  /** When the vendor was told this variant ran low; cleared once it recovers. */
+  @AllowNull(true)
+  @Column({ type: DataType.DATE })
+  low_stock_notified_at: Date | null;
+
   // ============ HOOKS ============
   @BeforeSave
   static syncStockStatus(instance: InventoryModel) {

@@ -171,6 +171,20 @@ export const TEMPLATES: Record<string, Template> = {
       `Update your details and contact us to try again.`,
     ]),
 
+  'vendor.low_stock': (d) => {
+    const item = [d.product_name, d.variant_name].filter(Boolean).join(' — ') + (d.sku ? ` (SKU ${d.sku})` : '');
+    return email(
+      Number(d.available) > 0 ? `Low stock: ${d.product_name}` : `Out of stock: ${d.product_name}`,
+      [
+        Number(d.available) > 0
+          ? `${item} is running low: ${d.available} left to sell (your alert level is ${d.threshold}).`
+          : `${item} is out of stock: customers can't buy it until you add more.`,
+        `Restock it from Inventory in Shop Admin.`,
+      ],
+      { url: d.url, label: 'Open inventory' },
+    );
+  },
+
   'vendor.suspended': (d) =>
     email(`${d.vendor_name} is suspended`, [
       `${d.vendor_name} has been suspended and its products are hidden.` + (d.reason ? `\nReason: ${d.reason}` : ''),

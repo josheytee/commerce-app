@@ -15,7 +15,13 @@ import {
   VariantRepository,
   OrderRepository,
 } from 'src/infrastructure/database/repositories';
-import { StockStatusEnum } from 'src/shared';
+import { InventoryMovementTypeEnum, StockStatusEnum } from 'src/shared';
+import {
+  InventoryLedgerService,
+  MovementActor,
+  MovementContext,
+  SYSTEM_ACTOR,
+} from './inventory-ledger.service';
 
 // ============================================================
 // INVENTORY SERVICE
@@ -43,6 +49,7 @@ export class InventoryService {
     private readonly variantRepo: VariantRepository,
     private readonly orderRepo: OrderRepository,
     private readonly sequelize: Sequelize,
+    private readonly ledger: InventoryLedgerService,
   ) { }
 
   // ============================================================
@@ -329,9 +336,9 @@ export class InventoryService {
    */
   async reserve(
     variantId: number,
-    // storeId: number,
     stock_quantity: number,
     transaction?: Transaction,
+    actor: MovementActor = SYSTEM_ACTOR,
   ): Promise<InventoryModel> {
     if (stock_quantity <= 0)
       throw new BadRequestException('Quantity must be positive');
@@ -356,12 +363,19 @@ export class InventoryService {
       );
     }
 
+    const before = this.ledger.snapshot(inv);
     await inv.update(
       { reserved_quantity: Number(inv.reserved_quantity) + stock_quantity },
       { transaction },
     );
+    await this.ledger.record(
+      inv,
+      before,
+      { type: InventoryMovementTypeEnum.ORDER_RESERVATION, reason: 'cart_hold', actor },
+      transaction,
+    );
 
-    return inv; // ← NEW: caller needs the id
+    return inv; // caller needs the id
   }
 
   /**
@@ -372,7 +386,6 @@ export class InventoryService {
    */
   async confirm(
     variantId: number,
-    // storeId: number,
     stock_quantity: number,
     transaction?: Transaction,
   ): Promise<void> {
@@ -405,6 +418,7 @@ export class InventoryService {
       );
     }
 
+    const before = this.ledger.snapshot(inv);
     await inv.update(
       {
         stock_quantity: newQuantity,
@@ -412,6 +426,7 @@ export class InventoryService {
       },
       { transaction },
     );
+    await this.ledger.record(inv, before, { type: InventoryMovementTypeEnum.SALE }, transaction);
   }
 
   /**
@@ -420,8 +435,10 @@ export class InventoryService {
    * Decrements `reserved_quantity` only; `stock_quantity` is untouched.
    */
   async release(
-    variantId: number, stock_quantity: number,
+    variantId: number,
+    stock_quantity: number,
     transaction?: Transaction,
+    ctx: Partial<MovementContext> = {},
   ): Promise<void> {
     if (stock_quantity <= 0) return;
 
@@ -437,19 +454,23 @@ export class InventoryService {
       );
     }
 
+    const before = this.ledger.snapshot(inv);
     const reserved = Number(inv.reserved_quantity);
     if (reserved < stock_quantity) {
       // Be forgiving — sometimes a confirm already consumed the hold
       this.logger.warn(
         `Release called for ${stock_quantity} but only ${reserved} reserved for variant ${variantId}`,
       );
-      await inv.update({ reserved_quantity: 0 }, { transaction });
-      return;
     }
-
     await inv.update(
-      { reserved_quantity: reserved - stock_quantity },
+      { reserved_quantity: Math.max(0, reserved - stock_quantity) },
       { transaction },
+    );
+    await this.ledger.record(
+      inv,
+      before,
+      { reason: 'cart_hold_released', ...ctx, type: InventoryMovementTypeEnum.RESERVATION_RELEASE },
+      transaction,
     );
   }
 
@@ -487,40 +508,39 @@ export class InventoryService {
     stock_quantity: number,
     metadata?: Record<string, any>,
     transaction?: Transaction,
+    actor: MovementActor = SYSTEM_ACTOR,
   ): Promise<InventoryModel> {
     if (stock_quantity <= 0) {
       throw new BadRequestException('Quantity must be positive');
     }
 
-    // findOrCreate already creates the row if missing (with stock_quantity = 0)
-    const [inv, created] = await this.inventoryRepo.findOrCreateForVariant(
-      variantId,
-      // storeId,
-      0,
-      transaction,
-    );
-
-    // Merge metadata only if the caller provided some
-    const mergedMetadata = '';
-    // metadata !== undefined
-    //   ? { ...(inv.metadata ?? {}), ...metadata }
-    //   : inv.metadata;
-
-    // ✅ update() writes fields + fires the @BeforeSave hook (recomputes stock_status)
-    await inv.update(
-      {
-        stock_quantity: Number(inv.stock_quantity) + stock_quantity,
-        ...(metadata !== undefined ? { metadata: mergedMetadata } : {}),
-      },
-      { transaction },
-    );
-
-    this.logger.log(
-      `Added ${stock_quantity} to variant ${variantId} (created=${created}, new_qty=${inv.stock_quantity})`,
-    );
-
-    return inv;
+    const run = async (t: Transaction) => {
+      // findOrCreate creates the row if missing (with stock_quantity = 0)
+      const [created] = await this.inventoryRepo.findOrCreateForVariant(variantId, 0, t);
+      const inv = await this.inventoryRepo.findOne({
+        where: { id: created.id },
+        lock: t.LOCK.UPDATE,
+        transaction: t,
+      });
+      const before = this.ledger.snapshot(inv);
+      await inv.update({ stock_quantity: Number(inv.stock_quantity) + stock_quantity }, { transaction: t });
+      await this.ledger.record(
+        inv,
+        before,
+        {
+          type: InventoryMovementTypeEnum.MANUAL_ADDITION,
+          reason: 'new_stock',
+          note: metadata?.reference ? String(metadata.reference).slice(0, 500) : null,
+          actor,
+        },
+        t,
+      );
+      this.logger.log(`Added ${stock_quantity} to variant ${variantId} (new_qty=${inv.stock_quantity})`);
+      return inv;
+    };
+    return transaction ? run(transaction) : this.sequelize.transaction(run);
   }
+
   /**
    * Overwrite stock level.
    */
@@ -528,19 +548,35 @@ export class InventoryService {
     variantId: number,
     stock_quantity: number,
     transaction?: Transaction,
+    actor: MovementActor = SYSTEM_ACTOR,
   ): Promise<InventoryModel> {
     if (stock_quantity < 0) {
       throw new BadRequestException('Quantity cannot be negative');
     }
 
-    const [inv] = await this.inventoryRepo.findOrCreateForVariant(
-      variantId,
-      0,
-      transaction,
-    );
-
-    await inv.update({ stock_quantity }, { transaction });
-    return inv;
+    const run = async (t: Transaction) => {
+      const [created] = await this.inventoryRepo.findOrCreateForVariant(variantId, 0, t);
+      const inv = await this.inventoryRepo.findOne({
+        where: { id: created.id },
+        lock: t.LOCK.UPDATE,
+        transaction: t,
+      });
+      if (stock_quantity < Number(inv.reserved_quantity)) {
+        throw new BadRequestException(
+          `Cannot set stock to ${stock_quantity}: ${inv.reserved_quantity} unit(s) are reserved by open orders`,
+        );
+      }
+      const before = this.ledger.snapshot(inv);
+      await inv.update({ stock_quantity }, { transaction: t });
+      await this.ledger.record(
+        inv,
+        before,
+        { type: InventoryMovementTypeEnum.STOCK_CORRECTION, reason: 'correction', actor },
+        t,
+      );
+      return inv;
+    };
+    return transaction ? run(transaction) : this.sequelize.transaction(run);
   }
 
   // ============================================================
@@ -625,17 +661,29 @@ export class InventoryService {
   // CRUD
   // ============================================================
 
-  async create(data: Partial<InventoryModel>): Promise<InventoryModel> {
-    return this.inventoryModel.create(data as any);
+  async create(
+    data: Partial<InventoryModel>,
+    actor: MovementActor = SYSTEM_ACTOR,
+  ): Promise<InventoryModel> {
+    return this.sequelize.transaction(async (t) => {
+      const row = await this.inventoryModel.create(data as any, { transaction: t });
+      await this.ledger.record(
+        row,
+        { stock: 0, reserved: 0 },
+        { type: InventoryMovementTypeEnum.INITIAL_STOCK, actor },
+        t,
+      );
+      return row;
+    });
   }
 
   async findAll(): Promise<InventoryModel[]> {
-    return this.inventoryModel.findAll({ include: ['variant', 'store'] });
+    return this.inventoryModel.findAll({ include: ['variant'] });
   }
 
   async findOne(id: number): Promise<InventoryModel> {
     const row = await this.inventoryModel.findByPk(id, {
-      include: ['variant', 'store'],
+      include: ['variant'],
     });
     if (!row) throw new NotFoundException('Inventory not found');
     return row;
@@ -644,98 +692,31 @@ export class InventoryService {
   async update(
     id: number,
     data: Partial<InventoryModel>,
+    actor: MovementActor = SYSTEM_ACTOR,
   ): Promise<InventoryModel> {
-    const row = await this.findOne(id);
-    return row.update(data);
+    return this.sequelize.transaction(async (t) => {
+      const row = await this.inventoryModel.findByPk(id, { lock: t.LOCK.UPDATE, transaction: t });
+      if (!row) throw new NotFoundException('Inventory not found');
+      const stock = data.stock_quantity ?? Number(row.stock_quantity);
+      const reserved = data.reserved_quantity ?? Number(row.reserved_quantity);
+      if (stock < 0 || reserved < 0 || reserved > stock) {
+        throw new BadRequestException('Stock and reserved must be 0 or more, and reserved no more than stock');
+      }
+      const before = this.ledger.snapshot(row);
+      await row.update(data, { transaction: t });
+      await this.ledger.record(
+        row,
+        before,
+        { type: InventoryMovementTypeEnum.STOCK_CORRECTION, reason: 'admin_update', actor },
+        t,
+      );
+      return row;
+    });
   }
 
   async remove(id: number): Promise<void> {
     const row = await this.findOne(id);
     await row.destroy();
-  }
-
-  // src/modules/inventory/inventory.service.ts
-
-  async getStoreInventory(
-    storeId: number,
-    query: {
-      search?: string;
-      stock_status?: StockStatusEnum;
-      low_stock_only?: boolean;
-      page?: number;
-      limit?: number;
-    } = {},
-  ): Promise<
-    Array<{
-      inventory_id: number;
-      variant_id: number;
-      variant_name?: string;
-      sku: string;
-      product_name?: string;
-      stock_quantity: number;
-      reserved_quantity: number;
-      available_quantity: number;
-      stock_status: StockStatusEnum;
-      allow_backorders: boolean;
-      low_stock_threshold: number;
-      updated_at?: Date;
-    }>
-  > {
-    const { Op } = await import('sequelize');
-
-    const where: any = { store_id: storeId };
-
-    if (query.stock_status) {
-      where.stock_status = query.stock_status;
-    }
-    if (query.low_stock_only) {
-      where.stock_status = {
-        [Op.in]: [StockStatusEnum.LOW_STOCK, StockStatusEnum.OUT_OF_STOCK],
-      };
-    }
-
-    const variantWhere: any = {};
-    if (query.search) {
-      variantWhere[Op.or as any] = [
-        { sku: { [Op.iLike]: `%${query.search}%` } },
-        { variant_name: { [Op.iLike]: `%${query.search}%` } },
-      ];
-    }
-
-    const rows = await this.inventoryRepo.findAll({
-      where,
-      include: [
-        {
-          model: ProductVariantModel,
-          as: 'variant',
-          required: true,
-          where: Object.keys(variantWhere).length ? variantWhere : undefined,
-          include: [{ association: 'product' }],
-        },
-      ],
-      order: [['updated_at', 'DESC']],
-      limit: query.limit ?? 50,
-      offset: ((query.page ?? 1) - 1) * (query.limit ?? 50),
-    });
-
-    return rows.map((row) => {
-      const variant = (row as any).variant;
-      const product = variant?.product;
-      return {
-        inventory_id: row.id,
-        variant_id: row.variant_id,
-        variant_name: variant?.variant_name,
-        sku: variant?.sku,
-        product_name: product?.name,
-        stock_quantity: Number(row.stock_quantity),
-        reserved_quantity: Number(row.reserved_quantity),
-        available_quantity: Number(row.available_quantity),
-        stock_status: row.stock_status,
-        allow_backorders: row.allow_backorders,
-        low_stock_threshold: Number(row.low_stock_threshold),
-        updated_at: (row as any).updated_at,
-      };
-    });
   }
 
   // ============================================================

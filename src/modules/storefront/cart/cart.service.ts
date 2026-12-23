@@ -1,3 +1,4 @@
+import { customerActor } from 'src/modules/vendor/inventory/inventory-ledger.service';
 // src/modules/cart/cart.service.ts
 import {
   BadRequestException,
@@ -170,9 +171,9 @@ export class CartService {
       // 5. Reserve stock — ONCE, capturing the inventory row
       const inventoryRow = await this.inventoryService.reserve(
         dto.product_variant_id,
-        // storeId,
         dto.quantity,
         t,
+        customerActor(customerId),
       );
 
       // 6. Upsert cart item + reservation
@@ -300,7 +301,7 @@ export class CartService {
       const item = await this.loadOwnedItem(customerId, itemId, t);
 
       if (quantity === 0) {
-        await this.releaseReservationForItem(item, t);
+        await this.releaseReservationForItem(item, t, customerId);
         await item.destroy({ transaction: t });
         await this.refreshCartExpiry(item.cart_id, t);
         return { removed: true, item: null };
@@ -316,6 +317,7 @@ export class CartService {
           item.variant_id,
           diff,
           t,
+          customerActor(customerId),
         );
 
         const reservation = await this.reservationRepo.findOne({
@@ -338,14 +340,17 @@ export class CartService {
         }
       } else if (diff < 0) {
         // Shrinking — release the delta
-        await this.inventoryService.release(item.variant_id, -diff, t);
-
         const reservation = await this.reservationRepo.findOne({
           where: {
             cart_item_id: item.id,
             status: InventoryReservationStatusEnum.HELD,
           },
           transaction: t,
+        });
+        await this.inventoryService.release(item.variant_id, -diff, t, {
+          reason: 'cart_quantity_reduced',
+          reservationId: reservation?.id ?? null,
+          actor: customerActor(customerId),
         });
         if (reservation) {
           await reservation.update(
@@ -378,7 +383,7 @@ export class CartService {
     const run = async (t: Transaction) => {
       const item = await this.loadOwnedItem(customerId, itemId, t);
 
-      await this.deleteItems([item], t);
+      await this.deleteItems([item], t, customerId);
       await this.refreshCartExpiry(item.cart_id, t);
 
       return { success: true, message: 'Item removed from cart' };
@@ -404,7 +409,7 @@ export class CartService {
       });
       // (This used to delete the cart item whose id equalled the cart's id:
       // another customer's item, while this cart's items stayed.)
-      await this.deleteItems(items, t);
+      await this.deleteItems(items, t, customerId);
       await this.refreshCartExpiry(cart.id, t);
 
       return { success: true, message: 'Cart cleared' };
@@ -505,10 +510,10 @@ export class CartService {
    * Delete cart items: release their stock holds, detach their
    * reservation records (kept for history), then delete the rows.
    */
-  private async deleteItems(items: CartItemModel[], t: Transaction): Promise<void> {
+  private async deleteItems(items: CartItemModel[], t: Transaction, customerId?: number): Promise<void> {
     if (!items.length) return;
     for (const item of items) {
-      await this.releaseReservationForItem(item, t);
+      await this.releaseReservationForItem(item, t, customerId);
     }
     const ids = items.map((i) => i.id);
     await InventoryReservationModel.update(
@@ -556,6 +561,7 @@ export class CartService {
   private async releaseReservationForItem(
     item: CartItemModel,
     t: Transaction,
+    customerId?: number,
   ): Promise<void> {
     if (item.service_booking_id) {
       await this.bookings.release(item.service_booking_id, t);
@@ -572,9 +578,13 @@ export class CartService {
 
     await this.inventoryService.release(
       reservation.variant_id,
-      // reservation.store_id,
       Number(reservation.quantity),
       t,
+      {
+        reason: 'removed_from_cart',
+        reservationId: reservation.id,
+        actor: customerId ? customerActor(customerId) : undefined,
+      },
     );
 
     await reservation.update(

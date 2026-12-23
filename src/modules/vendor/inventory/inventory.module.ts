@@ -17,6 +17,10 @@ import {
   InventoryReservationRepository,
 } from 'src/infrastructure/database/repositories';
 import { InventoryReservationService } from './inventory-reservation.service';
+import { InventoryLedgerService } from './inventory-ledger.service';
+import { VendorInventoryQueryService } from './vendor-inventory-query.service';
+import { InventoryAdjustmentService } from './inventory-adjustment.service';
+import { VendorInventoryController } from './vendor-inventory.controller';
 
 @Module({
   imports: [
@@ -36,8 +40,11 @@ import { InventoryReservationService } from './inventory-reservation.service';
     VariantStoreRepository,
     InventoryReservationService,
     InventoryReservationRepository,
+    InventoryLedgerService,
+    VendorInventoryQueryService,
+    InventoryAdjustmentService,
   ],
-  controllers: [InventoryController],
-  exports: [InventoryService, InventoryReservationService],
+  controllers: [InventoryController, VendorInventoryController],
+  exports: [InventoryService, InventoryReservationService, InventoryLedgerService],
 })
 export class InventoryModule { }
