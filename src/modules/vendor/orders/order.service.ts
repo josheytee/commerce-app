@@ -2601,8 +2601,30 @@ export class OrderService {
     if (!hydrated?.items?.length) {
       throw new BadRequestException('Cart is empty or already converted');
     }
+    await this.assertCartVariantsExist(hydrated.items, t);
 
     return hydrated;
+  }
+
+  /**
+   * A line whose variant the shop has since removed can never be bought: say
+   * which product, so the customer knows what to take out of the cart.
+   */
+  private async assertCartVariantsExist(items: CartItemModel[], t: Transaction): Promise<void> {
+    const gone = items.filter((i) => !i.variant);
+    if (!gone.length) return;
+    const products = await ProductModel.findAll({
+      where: { id: [...new Set(gone.map((i) => i.product_id))] },
+      attributes: ['id', 'name'],
+      paranoid: false,
+      transaction: t,
+    });
+    const names = [...new Set(products.map((p) => p.name).filter(Boolean))];
+    const what = names.length ? names.join(', ') : 'An item in your cart';
+    const many = names.length > 1;
+    throw new BadRequestException(
+      `${what} ${many ? 'are' : 'is'} no longer available. Remove ${many ? 'them' : 'it'} from your cart to check out.`,
+    );
   }
 
   private validateCartReservations(cartItems: CartItemModel[]): void {
