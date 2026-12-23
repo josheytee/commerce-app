@@ -13,7 +13,7 @@ import {
 import { Transaction } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 
-import { ProductModel } from 'src/infrastructure';
+import { ProductModel, ProductVariantModel } from 'src/infrastructure';
 import {
   ProductRepository,
   VariantRepository,
@@ -558,6 +558,10 @@ export class ProductService extends ProductFormat {
         `Soft-deleted ${toDelete.length} variant(s) from product ${product.id}`,
       );
     }
+
+    // Price edits and removals above are bulk writes, which skip the
+    // variant model's hook: the "from … to …" range is refreshed here.
+    await ProductVariantModel.refreshPriceRange(product.id, t);
   }
 
   private async updateVariantInventory(
