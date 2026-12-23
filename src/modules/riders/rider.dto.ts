@@ -56,11 +56,48 @@ export class DeliveryCodeDto {
   code: string;
 }
 
-export class DeliveryQueueDto {
+export class AdminDeliveryFilterDto {
+  @ApiPropertyOptional({ description: "Only this business's orders" })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  vendor_id?: number;
+
+  @ApiPropertyOptional({ description: 'Order reference contains this' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  search?: string;
+}
+
+export class DeliveryQueueDto extends AdminDeliveryFilterDto {
   @ApiPropertyOptional({ enum: ['requested', 'unassigned', 'active'], default: 'requested' })
   @IsOptional()
   @IsIn(['requested', 'unassigned', 'active'])
   state?: 'requested' | 'unassigned' | 'active';
+
+  @ApiPropertyOptional({ description: 'Active deliveries of this rider' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  rider_id?: number;
+
+  @ApiPropertyOptional({ default: 1, minimum: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @ApiPropertyOptional({ default: 50, minimum: 1, maximum: 100 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
 }
 
 export class VendorDeliveryFilterDto {

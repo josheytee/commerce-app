@@ -6,6 +6,7 @@ import { Permissions } from 'src/modules/user/permission/permissions.decorator';
 import { PermissionsGuard } from 'src/modules/user/permission/permissions.guard';
 import { PlatformAdminGuard } from 'src/shared/guards/platform-admin.guard';
 import {
+  AdminDeliveryFilterDto,
   AssignRiderDto,
   CreateRiderDto,
   DeliveryCodeDto,
@@ -139,9 +140,15 @@ export class AdminRidersController {
   }
 
   @Get('deliveries')
-  @ApiOperation({ summary: 'Dispatch queue: requested (vendor asked for a platform rider), unassigned, active' })
+  @ApiOperation({ summary: 'Dispatch queue, one page: requested (vendor asked for a platform rider), unassigned, active' })
   queue(@Query() q: DeliveryQueueDto) {
-    return this.riders.adminQueue(q.state ?? 'requested');
+    return this.riders.adminQueue(q.state ?? 'requested', q);
+  }
+
+  @Get('deliveries/summary')
+  @ApiOperation({ summary: 'Dispatch tab counts', description: 'Delivery orders in each tab, for the business and order reference filters.' })
+  queueSummary(@Query() q: AdminDeliveryFilterDto) {
+    return this.riders.adminQueueSummary(q);
   }
 
   @Put('orders/:orderId/rider')

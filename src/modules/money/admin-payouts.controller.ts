@@ -3,7 +3,9 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { PayoutStatus } from 'src/infrastructure';
 import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
 import { PlatformAdminGuard } from 'src/shared/guards/platform-admin.guard';
-import { AdminPayoutQueryDto, RejectPayoutDto } from './money.dto';
+import { AdminPayoutFilterDto, AdminPayoutQueryDto, RejectPayoutDto } from './money.dto';
+import { Op } from 'sequelize';
+import { assertRange, lagosDayEndDate, lagosDayStartDate } from 'src/shared/listing/listing-query';
 import { PayoutService } from './payout.service';
 
 @ApiTags('Admin - Money')
@@ -14,11 +16,32 @@ export class AdminPayoutsController {
   constructor(private readonly payouts: PayoutService) {}
 
   @Get()
-  @ApiOperation({ summary: 'Payouts by status (default: waiting for approval), with approval_blockers' })
+  @ApiOperation({
+    summary: 'Payouts by status (default: waiting for approval), with approval_blockers',
+    description: 'Filter by status (comma list), business and the Lagos day requested.',
+  })
   list(@Query() q: AdminPayoutQueryDto) {
-    const where: Record<string, unknown> = { status: q.status ?? PayoutStatus.REQUESTED };
+    assertRange(q);
+    const where: Record<string | symbol, unknown> = { status: q.status?.length ? q.status : PayoutStatus.REQUESTED };
     if (q.vendor_id) where.vendor_id = q.vendor_id;
+    if (q.from || q.to) {
+      where.created_at = {
+        ...(q.from ? { [Op.gte]: lagosDayStartDate(q.from) } : {}),
+        ...(q.to ? { [Op.lt]: lagosDayEndDate(q.to) } : {}),
+      };
+    }
     return this.payouts.listForAdmin(where, q.page ?? 1, q.limit ?? 50);
+  }
+
+  @Get('summary')
+  @ApiOperation({
+    summary: 'Payout counts and amounts by status, and what vendors are owed',
+    description:
+      'by_status: payouts requested in the period, by status and currency. owed: the sum of vendor ledger balances ' +
+      '(available now and on hold), for one business or all; not affected by the dates.',
+  })
+  summary(@Query() q: AdminPayoutFilterDto) {
+    return this.payouts.summaryForAdmin(q);
   }
 
   @Get(':id')

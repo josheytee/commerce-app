@@ -5,9 +5,10 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { Op, Transaction } from 'sequelize';
+import { Op, QueryTypes, Transaction } from 'sequelize';
+import { assertRange, likePattern, pushRange } from 'src/shared/listing/listing-query';
 import { Sequelize } from 'sequelize-typescript';
-import { AuditLogModel, CheckoutSessionModel, OrderModel } from 'src/infrastructure';
+import { AuditLogModel, CheckoutSessionModel, OrderModel, VendorModel } from 'src/infrastructure';
 import { RefundModel } from 'src/infrastructure/database/models/refund.model';
 import {
   FlutterwavePaymentProvider,
@@ -20,6 +21,13 @@ import { lockVendorForRefund, OrderService } from '../order.service';
 import { NotificationService } from 'src/modules/notifications/notification.service';
 
 export type RefundStatus = 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled';
+export const REFUND_STATUSES: RefundStatus[] = ['pending', 'processing', 'completed', 'failed', 'cancelled'];
+export interface RefundListFilter {
+  vendor_id?: number;
+  search?: string;
+  from?: string;
+  to?: string;
+}
 const IN_FLIGHT: RefundStatus[] = ['pending', 'processing'];
 
 /** Paid and still with the store: a full refund here should be a cancellation. */
@@ -229,15 +237,70 @@ export class RefundService {
     });
   }
 
-  async list(status: RefundStatus | undefined, page = 1, limit = 50) {
-    const { rows, count } = await RefundModel.findAndCountAll({
-      where: status ? { status } : {},
-      include: [ORDER_VIEW],
-      order: [['id', 'DESC']],
-      offset: (page - 1) * limit,
-      limit,
+  /** Raw-SQL where for refunds (rf) joined to their order (o). */
+  private listFilters(q: RefundListFilter) {
+    assertRange(q);
+    const r: Record<string, unknown> = {};
+    const where = ['true'];
+    if (q.vendor_id) {
+      where.push('o."vendor_id" = :vendorId');
+      r.vendorId = q.vendor_id;
+    }
+    const search = q.search?.trim();
+    if (search) {
+      where.push('o."order_reference" ILIKE :search');
+      r.search = likePattern(search);
+    }
+    pushRange(where, r, 'rf."created_at"', q, 'created');
+    return { where, r };
+  }
+
+  /** Staff list, newest first: filter by status, business, order reference and the Lagos day asked for. */
+  async list(q: RefundListFilter & { status?: RefundStatus[]; page?: number; limit?: number } = {}) {
+    const page = q.page ?? 1;
+    const limit = q.limit ?? 50;
+    const { where, r } = this.listFilters(q);
+    if (q.status?.length) {
+      where.push('rf."status" IN (:status)');
+      r.status = q.status;
+    }
+    const sql = where.join(' AND ');
+    const from = `FROM "refunds" rf JOIN "orders" o ON o."id" = rf."order_id"`;
+    const [{ n }] = await this.sequelize.query<{ n: number }>(`SELECT count(*)::int AS n ${from} WHERE ${sql}`, {
+      replacements: r,
+      type: QueryTypes.SELECT,
     });
-    return { items: rows.map(present), meta: pageMeta(page, limit, count) };
+    const ids = await this.sequelize.query<{ id: number }>(
+      `SELECT rf."id" ${from} WHERE ${sql} ORDER BY rf."id" DESC LIMIT :limit OFFSET :offset`,
+      { replacements: { ...r, limit, offset: (page - 1) * limit }, type: QueryTypes.SELECT },
+    );
+    const rows = ids.length ? await RefundModel.findAll({ where: { id: ids.map((i) => i.id) }, include: [ORDER_VIEW] }) : [];
+    const vendorIds = [...new Set(rows.map((x) => (x as any).order?.vendor_id).filter(Boolean))] as number[];
+    const vendors = vendorIds.length
+      ? await VendorModel.findAll({ where: { id: vendorIds }, attributes: ['id', 'business_name'], paranoid: false })
+      : [];
+    const vendorById = new Map(vendors.map((v) => [v.id, { id: v.id, business_name: v.business_name }]));
+    const byId = new Map(rows.map((x) => [x.id, x]));
+    const items = ids
+      .map((i) => byId.get(i.id))
+      .filter((x): x is RefundModel => !!x)
+      .map((x) => ({ ...present(x), vendor: vendorById.get((x as any).order?.vendor_id) ?? null }));
+    return { items, meta: pageMeta(page, limit, n) };
+  }
+
+  /** Refund counts and amounts by status and currency (the order's), for the staff Refunds page. */
+  async summary(q: RefundListFilter = {}) {
+    const { where, r } = this.listFilters(q);
+    const rows = await this.sequelize.query<{ status: string; currency: string; count: number; amount: string }>(
+      `SELECT rf."status", COALESCE(o."currency", 'NGN') AS currency, count(*)::int AS count, COALESCE(SUM(rf."amount"), 0) AS amount
+         FROM "refunds" rf JOIN "orders" o ON o."id" = rf."order_id"
+        WHERE ${where.join(' AND ')}
+        GROUP BY 1, 2 ORDER BY 1, 2`,
+      { replacements: r, type: QueryTypes.SELECT },
+    );
+    return {
+      by_status: rows.map((x) => ({ status: x.status, currency: x.currency, count: x.count, amount: Math.round(Number(x.amount) * 100) / 100 })),
+    };
   }
 
   async forOrder(orderId: number) {
