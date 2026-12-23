@@ -18,7 +18,7 @@ import { Request } from 'express';
 import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
 import { PlatformAdminGuard } from 'src/shared/guards/platform-admin.guard';
 import { AdminActor, AdminVendorService } from './admin-vendor.service';
-import { AdminVendorQueryDto, DocumentReasonDto, VendorCommissionDto, VendorDecisionDto, VendorReasonDto } from './admin-vendor.dto';
+import { AdminVendorFilterDto, AdminVendorQueryDto, DocumentReasonDto, VendorCommissionDto, VendorDecisionDto, VendorReasonDto } from './admin-vendor.dto';
 import { Response } from 'express';
 import { VendorDocumentService } from 'src/modules/vendor/documents/vendor-document.service';
 import { sendDocument } from 'src/modules/vendor/documents/vendor-document.controller';
@@ -81,9 +81,21 @@ export class AdminVendorController {
   }
 
   @Get()
-  @ApiOperation({ summary: 'Vendors by status (default: waiting for verification)' })
+  @ApiOperation({
+    summary: 'Vendors by status (default: waiting for verification)',
+    description: 'Filter by search, category, joined date (Lagos days), documents waiting for review and open product reports.',
+  })
   list(@Query() q: AdminVendorQueryDto) {
-    return this.vendors.list(q.status, q.page ?? 1, q.limit ?? 20, q.search);
+    return this.vendors.list(q);
+  }
+
+  @Get('summary')
+  @ApiOperation({
+    summary: 'Business counts for the Businesses page cards',
+    description: 'Businesses matching search, category and joined date: by status, with documents to review, with open product reports.',
+  })
+  summary(@Query() q: AdminVendorFilterDto) {
+    return this.vendors.summary(q);
   }
 
   @Get(':id')

@@ -32,6 +32,19 @@ const MAX_PICKUP_ATTEMPTS = 5;
 
 /** A vendor's delivery board, in the order the work happens. */
 export type VendorDeliveryState = 'to_dispatch' | 'awaiting_pickup' | 'out_for_delivery';
+export type AdminDeliveryState = 'requested' | 'unassigned' | 'active';
+export interface AdminDeliveryFilter {
+  vendor_id?: number;
+  search?: string;
+}
+
+/** Which delivery orders are in each dispatch tab (s = shipments, o = orders). */
+const ADMIN_STATE_SQL: Record<AdminDeliveryState, string> = {
+  requested: `o."status" IN (:assignable) AND s."rider_id" IS NULL AND s."rider_requested_at" IS NOT NULL`,
+  unassigned: `o."status" IN (:assignable) AND s."rider_id" IS NULL`,
+  active: `o."status" IN (:active) AND s."rider_id" IS NOT NULL`,
+};
+
 export interface VendorDeliveryFilter {
   store_id?: number;
   search?: string;
@@ -318,25 +331,58 @@ export class RiderService {
     };
   }
 
-  /** Admin queue: delivery orders waiting for a platform rider, or in progress. */
-  async adminQueue(state: 'requested' | 'unassigned' | 'active') {
-    const where: Record<string, unknown> = {};
-    let statuses = ASSIGNABLE;
-    if (state === 'requested') Object.assign(where, { rider_requested_at: { [Op.ne]: null }, rider_id: null });
-    if (state === 'unassigned') Object.assign(where, { rider_id: null });
-    if (state === 'active') {
-      Object.assign(where, { rider_id: { [Op.ne]: null } });
-      statuses = ACTIVE;
+  /** Raw-SQL filter for the dispatch queue (business, order reference). */
+  private adminDeliveryFilters(q: AdminDeliveryFilter) {
+    const r: Record<string, unknown> = { assignable: ASSIGNABLE, active: ACTIVE };
+    const where = [`o."fulfillment_mode" = 'delivery'`];
+    if (q.vendor_id) {
+      where.push(`o."vendor_id" = :vendorId`);
+      r.vendorId = q.vendor_id;
     }
-    const shipments = await ShipmentModel.findAll({
-      where,
-      include: [
-        { model: OrderModel, where: { status: statuses, fulfillment_mode: 'delivery' }, attributes: ['id'] },
-      ],
-      order: [['id', 'ASC']],
-      limit: 200,
-    });
-    return Promise.all(shipments.map((s) => this.deliveryView(s.order_id)));
+    const search = q.search?.trim();
+    if (search) {
+      where.push(`o."order_reference" ILIKE :search`);
+      r.search = likePattern(search);
+    }
+    return { where, r };
+  }
+
+  /** Admin queue, one page: delivery orders waiting for a platform rider, or in progress. */
+  async adminQueue(state: AdminDeliveryState, q: AdminDeliveryFilter & { rider_id?: number; page?: number; limit?: number } = {}) {
+    const page = q.page ?? 1;
+    const limit = q.limit ?? 50;
+    const { where, r } = this.adminDeliveryFilters(q);
+    where.push(ADMIN_STATE_SQL[state]);
+    if (q.rider_id && state === 'active') {
+      where.push(`s."rider_id" = :riderId`);
+      r.riderId = q.rider_id;
+    }
+    const sql = where.join(' AND ');
+    const [{ n }] = await this.sequelize.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM "shipments" s JOIN "orders" o ON o."id" = s."order_id" WHERE ${sql}`,
+      { replacements: r, type: QueryTypes.SELECT },
+    );
+    const rows = await this.sequelize.query<{ order_id: number }>(
+      `SELECT s."order_id" FROM "shipments" s JOIN "orders" o ON o."id" = s."order_id"
+        WHERE ${sql} ORDER BY s."id" ASC LIMIT :limit OFFSET :offset`,
+      { replacements: { ...r, limit, offset: (page - 1) * limit }, type: QueryTypes.SELECT },
+    );
+    const items = await Promise.all(rows.map((s) => this.deliveryView(s.order_id)));
+    return { items, meta: pageMeta(page, limit, n) };
+  }
+
+  /** Counts for the dispatch tabs. */
+  async adminQueueSummary(q: AdminDeliveryFilter = {}) {
+    const { where, r } = this.adminDeliveryFilters(q);
+    const [row] = await this.sequelize.query<Record<string, number>>(
+      `SELECT count(*) FILTER (WHERE ${ADMIN_STATE_SQL.requested})::int AS requested,
+              count(*) FILTER (WHERE ${ADMIN_STATE_SQL.unassigned})::int AS unassigned,
+              count(*) FILTER (WHERE ${ADMIN_STATE_SQL.active})::int AS active
+         FROM "shipments" s JOIN "orders" o ON o."id" = s."order_id"
+        WHERE ${where.join(' AND ')}`,
+      { replacements: r, type: QueryTypes.SELECT },
+    );
+    return { requested: row?.requested ?? 0, unassigned: row?.unassigned ?? 0, active: row?.active ?? 0 };
   }
 
   // ---------------------------------------------------------------------

@@ -4,7 +4,10 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Op, literal } from 'sequelize';
+import { Op, QueryTypes, literal } from 'sequelize';
+import { likePattern } from 'src/shared/listing/listing-query';
+import { PRODUCT_TYPE_GROUPS } from 'src/modules/vendor/products/dto/vendor-product-query.dto';
+import { PRODUCT_REPORT_REASONS } from 'src/infrastructure/database/models/product-report.model';
 import { Sequelize } from 'sequelize-typescript';
 import {
   AuditLogModel,
@@ -20,7 +23,7 @@ import {
 import { NotificationService } from 'src/modules/notifications/notification.service';
 import type { AdminActor } from '../vendors/admin-vendor.service';
 import { note, writeAudit } from '../audit';
-import { AdminProductQueryDto } from './admin-product.dto';
+import { AdminProductFilterDto, AdminProductQueryDto } from './admin-product.dto';
 
 const OPEN_REPORTS = literal(
   `(SELECT COUNT(*) FROM "product_reports" r WHERE r."product_id" = "ProductModel"."id" AND r."status" = 'open')`,
@@ -72,8 +75,17 @@ export class AdminProductService {
     }
     if (q.vendor_id) where.vendor_id = q.vendor_id;
     if (q.store_id) where.store_id = q.store_id;
+    if (q.type_group) where.product_type = PRODUCT_TYPE_GROUPS[q.type_group];
+    if (q.reason?.length) {
+      const reasons = q.reason.map((x) => this.sequelize.escape(x)).join(', ');
+      and.push(
+        literal(
+          `EXISTS (SELECT 1 FROM "product_reports" pr WHERE pr."product_id" = "ProductModel"."id" AND pr."status" = 'open' AND pr."reason" IN (${reasons}))`,
+        ),
+      );
+    }
     if (q.search?.trim()) {
-      const like = `%${q.search.trim()}%`;
+      const like = likePattern(q.search.trim());
       and.push({
         [Op.or]: [
           { name: { [Op.iLike]: like } },
@@ -126,6 +138,48 @@ export class AdminProductService {
       distinct: true,
     });
     return { items: rows, meta: pageMeta(page, limit, count) };
+  }
+
+  /** Counts for the Product reports page: products reported, review requested, taken down; open reports by reason. */
+  async summary(q: AdminProductFilterDto = {}) {
+    const r: Record<string, unknown> = {};
+    const where = ['p."deleted_at" IS NULL'];
+    if (q.vendor_id) {
+      where.push('p."vendor_id" = :vendorId');
+      r.vendorId = q.vendor_id;
+    }
+    if (q.store_id) {
+      where.push('p."store_id" = :storeId');
+      r.storeId = q.store_id;
+    }
+    if (q.search?.trim()) {
+      where.push('(p."name" ILIKE :search OR p."slug" ILIKE :search)');
+      r.search = likePattern(q.search.trim());
+    }
+    const sql = where.join(' AND ');
+    const [row] = await this.sequelize.query<Record<string, number>>(
+      `SELECT count(*) FILTER (WHERE EXISTS (SELECT 1 FROM "product_reports" pr WHERE pr."product_id" = p."id" AND pr."status" = 'open'))::int AS reported,
+              count(*) FILTER (WHERE p."removed_at" IS NOT NULL AND p."review_requested_at" IS NOT NULL)::int AS review_requested,
+              count(*) FILTER (WHERE p."removed_at" IS NOT NULL)::int AS removed
+         FROM "products" p WHERE ${sql}`,
+      { replacements: r, type: QueryTypes.SELECT },
+    );
+    const reasons = await this.sequelize.query<{ reason: string; n: number }>(
+      `SELECT pr."reason", count(*)::int AS n
+         FROM "product_reports" pr JOIN "products" p ON p."id" = pr."product_id"
+        WHERE pr."status" = 'open' AND ${sql}
+        GROUP BY pr."reason"`,
+      { replacements: r, type: QueryTypes.SELECT },
+    );
+    const by_reason: Record<string, number> = Object.fromEntries(PRODUCT_REPORT_REASONS.map((x) => [x, 0]));
+    for (const x of reasons) by_reason[x.reason] = x.n;
+    return {
+      reported: row?.reported ?? 0,
+      open_reports: reasons.reduce((n, x) => n + x.n, 0),
+      review_requested: row?.review_requested ?? 0,
+      removed: row?.removed ?? 0,
+      by_reason,
+    };
   }
 
   /** Everything a reviewer needs: the listing as shoppers see it, who sells it, and the reports. */

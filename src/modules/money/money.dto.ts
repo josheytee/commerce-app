@@ -63,17 +63,48 @@ export class RejectPayoutDto {
   reason: string;
 }
 
-export class AdminPayoutQueryDto extends PageQueryDto {
-  @ApiPropertyOptional({ enum: PayoutStatus, description: 'Default: requested (waiting for approval)' })
-  @IsOptional()
-  @IsIn(Object.values(PayoutStatus))
-  status?: PayoutStatus;
-
+/** Filters shared by the staff payout list and its summary. */
+export class AdminPayoutFilterDto {
   @ApiPropertyOptional()
   @IsOptional()
   @Type(() => Number)
   @IsInt()
+  @Min(1)
   vendor_id?: number;
+
+  @ApiPropertyOptional({ example: '2026-12-01', description: 'Requested on this Lagos day or later' })
+  @IsOptional()
+  @Matches(DAY, { message: 'from must be YYYY-MM-DD' })
+  from?: string;
+
+  @ApiPropertyOptional({ example: '2026-12-31', description: 'Requested on this Lagos day or earlier' })
+  @IsOptional()
+  @Matches(DAY, { message: 'to must be YYYY-MM-DD' })
+  to?: string;
+}
+
+export class AdminPayoutQueryDto extends AdminPayoutFilterDto {
+  @ApiPropertyOptional({ type: String, example: 'requested', description: `Comma list of ${Object.values(PayoutStatus).join(', ')}. Default: requested (waiting for approval)` })
+  @IsOptional()
+  @Transform(commaList)
+  @IsArray()
+  @IsIn(Object.values(PayoutStatus), { each: true })
+  status?: PayoutStatus[];
+
+  @ApiPropertyOptional({ default: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @ApiPropertyOptional({ default: 50 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  limit?: number;
 }
 
 /** GET vendors/:id/ledger */

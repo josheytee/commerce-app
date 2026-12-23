@@ -1,10 +1,11 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
-import { IsIn, IsNumber, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsArray, IsIn, IsInt, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import { commaList, DAY } from 'src/shared/listing/listing-query';
 import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
-import { PageQueryDto } from 'src/modules/money/money.dto';
 import { PlatformAdminGuard } from 'src/shared/guards/platform-admin.guard';
-import { RefundService, RefundStatus } from './refund.service';
+import { REFUND_STATUSES, RefundService, RefundStatus } from './refund.service';
 
 export class CreateRefundDto {
   @ApiProperty({ example: 2500 })
@@ -20,11 +21,53 @@ export class CreateRefundDto {
   reason: string;
 }
 
-export class RefundQueryDto extends PageQueryDto {
-  @ApiPropertyOptional({ enum: ['pending', 'processing', 'completed', 'failed', 'cancelled'] })
+export class RefundFilterDto {
+  @ApiPropertyOptional({ description: "Refunds on this business's orders" })
   @IsOptional()
-  @IsIn(['pending', 'processing', 'completed', 'failed', 'cancelled'])
-  status?: RefundStatus;
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  vendor_id?: number;
+
+  @ApiPropertyOptional({ description: 'Order reference contains this' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  search?: string;
+
+  @ApiPropertyOptional({ example: '2026-12-01', description: 'Asked for on this Lagos day or later' })
+  @IsOptional()
+  @Matches(DAY, { message: 'from must be YYYY-MM-DD' })
+  from?: string;
+
+  @ApiPropertyOptional({ example: '2026-12-31', description: 'Asked for on this Lagos day or earlier' })
+  @IsOptional()
+  @Matches(DAY, { message: 'to must be YYYY-MM-DD' })
+  to?: string;
+}
+
+export class RefundQueryDto extends RefundFilterDto {
+  @ApiPropertyOptional({ type: String, example: 'pending,failed', description: `Comma list of ${REFUND_STATUSES.join(', ')}` })
+  @IsOptional()
+  @Transform(commaList)
+  @IsArray()
+  @IsIn(REFUND_STATUSES, { each: true })
+  status?: RefundStatus[];
+
+  @ApiPropertyOptional({ default: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @ApiPropertyOptional({ default: 50 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  limit?: number;
 }
 
 export class ResolveRefundDto {
@@ -69,9 +112,21 @@ export class AdminRefundsController {
   }
 
   @Get('refunds')
-  @ApiOperation({ summary: 'Refunds by status (pending ones come from cancelled orders)' })
+  @ApiOperation({
+    summary: 'Refunds, newest first (pending ones come from cancelled orders)',
+    description: 'Filter by status, business, order reference and the Lagos day asked for. Each refund has its business.',
+  })
   list(@Query() q: RefundQueryDto) {
-    return this.refunds.list(q.status, q.page ?? 1, q.limit ?? 50);
+    return this.refunds.list(q);
+  }
+
+  @Get('refunds/summary')
+  @ApiOperation({
+    summary: 'Refund counts and amounts by status',
+    description: "By status and currency (the order's), for the business, order reference and date filters.",
+  })
+  summary(@Query() q: RefundFilterDto) {
+    return this.refunds.summary(q);
   }
 
   @Post('refunds/:id/process')
