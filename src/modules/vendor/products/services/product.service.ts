@@ -31,6 +31,8 @@ import {
   StockStatusEnum,
 } from 'src/shared';
 import { InventoryService } from '../../inventory/inventory.service';
+import { InventoryLedgerService, MovementActor, SYSTEM_ACTOR, vendorUserActor } from '../../inventory/inventory-ledger.service';
+import { InventoryMovementTypeEnum } from 'src/shared';
 import {
   CreateProductWithVariantsDto,
   CreateVariantDto,
@@ -64,6 +66,7 @@ export class ProductService extends ProductFormat {
     private readonly attributeValueRepo: AttributeValueRepository,
     private readonly pvavRepo: ProductVariantAttributeValueRepository,
     private readonly inventoryService: InventoryService,
+    private readonly ledger: InventoryLedgerService,
     private readonly pricingService: PricingService,
     private readonly sequelize: Sequelize,
   ) {
@@ -108,8 +111,9 @@ export class ProductService extends ProductFormat {
   // CREATE
   // ============================================================
 
-  async create(data: CreateProductWithVariantsDto, vendorId: number) {
+  async create(data: CreateProductWithVariantsDto, vendorId: number, actorUserId?: number) {
     const { variants, ...productData } = data;
+    const actor = vendorUserActor(actorUserId);
 
     return this.sequelize.transaction(async (t) => {
       const slug = await claimSlug('product', productData.slug, productData.name, { transaction: t });
@@ -126,9 +130,9 @@ export class ProductService extends ProductFormat {
       );
 
       if (variants?.length) {
-        await this.createVariants(product, variants, vendorId, t);
+        await this.createVariants(product, variants, vendorId, t, actor);
       } else {
-        await this.createDefaultVariant(product, data as any, t);
+        await this.createDefaultVariant(product, data as any, t, actor);
       }
 
       return this.productRepo.findByIdWithVariants(product.id, t);
@@ -140,6 +144,7 @@ export class ProductService extends ProductFormat {
     variants: CreateVariantDto[],
     vendorId: number,
     t: Transaction,
+    actor: MovementActor,
   ) {
     this.assertUniqueSkus(variants);
 
@@ -176,6 +181,7 @@ export class ProductService extends ProductFormat {
         created.id,
         (inventory ?? {}) as VariantInventoryPayload,
         t,
+        actor,
       );
     }
   }
@@ -187,6 +193,7 @@ export class ProductService extends ProductFormat {
       inventory?: VariantInventoryPayload;
     },
     t: Transaction,
+    actor: MovementActor,
   ) {
     const sku = (data as any).sku ?? `SIMPLE-${product.id}-${Date.now()}`;
 
@@ -212,7 +219,7 @@ export class ProductService extends ProductFormat {
         data.inventory?.stock_quantity ?? data.initial_stock ?? 0,
     };
 
-    await this.createInventoryForVariant(variant.id, inventory, t);
+    await this.createInventoryForVariant(variant.id, inventory, t, actor);
 
     return variant;
   }
@@ -221,6 +228,7 @@ export class ProductService extends ProductFormat {
     variantId: number,
     inv: VariantInventoryPayload,
     t: Transaction,
+    actor: MovementActor,
   ) {
     const stockQuantity = inv.stock_quantity ?? 0;
     const reserved = inv.reserved_quantity ?? 0;
@@ -234,7 +242,7 @@ export class ProductService extends ProductFormat {
       );
     }
 
-    await this.inventoryRepo.createWithTransaction(
+    const row = await this.inventoryRepo.createWithTransaction(
       {
         variant_id: variantId,
         stock_quantity: stockQuantity,
@@ -250,6 +258,12 @@ export class ProductService extends ProductFormat {
           threshold,
         ),
       } as any,
+      t,
+    );
+    await this.ledger.record(
+      row,
+      { stock: 0, reserved: 0 },
+      { type: InventoryMovementTypeEnum.INITIAL_STOCK, reason: 'variant_created', actor },
       t,
     );
   }
@@ -382,7 +396,8 @@ export class ProductService extends ProductFormat {
     return product;
   }
 
-  async update(vendorId: number, id: number, data: UpdateProductDto) {
+  async update(vendorId: number, id: number, data: UpdateProductDto, actorUserId?: number) {
+    const actor = vendorUserActor(actorUserId);
     const { variants, ...productData } = data;
     const product = await this.findOneByVendor(vendorId, id);
 
@@ -408,7 +423,7 @@ export class ProductService extends ProductFormat {
         if (patch.product_type) product.product_type = patch.product_type as ProductTypeEnum;
       }
       if (variants?.length) {
-        await this.syncVariants(product, variants, vendorId, t);
+        await this.syncVariants(product, variants, vendorId, t, actor);
       }
       return this.productRepo.findByIdWithVariants(product.id, t);
     });
@@ -419,6 +434,7 @@ export class ProductService extends ProductFormat {
     incoming: CreateVariantDto[],
     vendorId: number,
     t: Transaction,
+    actor: MovementActor,
   ) {
     const existing = await this.variantRepo.findByProductId(product.id);
     const existingById = new Map(existing.map((v) => [v.id, v]));
@@ -467,6 +483,7 @@ export class ProductService extends ProductFormat {
             id,
             inventory as VariantInventoryPayload,
             t,
+            actor,
           );
         }
       } else {
@@ -496,6 +513,7 @@ export class ProductService extends ProductFormat {
           created.id,
           (inventory ?? {}) as VariantInventoryPayload,
           t,
+          actor,
         );
       }
     }
@@ -515,7 +533,7 @@ export class ProductService extends ProductFormat {
         );
       }
 
-      await this.inventoryRepo.zeroOutByVariants(toDelete, t);
+      await this.zeroOutStock(toDelete, t, actor);
       await this.variantRepo.softDeleteMany(toDelete, t);
       this.logger.log(
         `Soft-deleted ${toDelete.length} variant(s) from product ${product.id}`,
@@ -527,6 +545,7 @@ export class ProductService extends ProductFormat {
     variantId: number,
     inv: VariantInventoryPayload,
     t: Transaction,
+    actor: MovementActor,
   ) {
     const row = await this.inventoryRepo.findOne({
       where: { variant_id: variantId },
@@ -538,7 +557,7 @@ export class ProductService extends ProductFormat {
       this.logger.warn(
         `Variant ${variantId} had no inventory row — creating one`,
       );
-      await this.createInventoryForVariant(variantId, inv, t);
+      await this.createInventoryForVariant(variantId, inv, t, actor);
       return;
     }
 
@@ -555,8 +574,8 @@ export class ProductService extends ProductFormat {
       );
     }
 
-    await this.inventoryRepo.updateWithTransaction(
-      row.id,
+    const before = this.ledger.snapshot(row);
+    await row.update(
       {
         stock_quantity: newStock,
         track_quantity: newTrack,
@@ -569,16 +588,45 @@ export class ProductService extends ProductFormat {
           newBackorder,
           newThreshold,
         ),
-      },
+      } as any,
+      { transaction: t },
+    );
+    await this.ledger.record(
+      row,
+      before,
+      { type: InventoryMovementTypeEnum.STOCK_CORRECTION, reason: 'product_edit', actor },
       t,
     );
+  }
+
+  /**
+   * Removed variants keep their stock rows (history) at zero. Each change is
+   * recorded; open orders were already ruled out by the caller.
+   */
+  private async zeroOutStock(variantIds: number[], t: Transaction, actor: MovementActor = SYSTEM_ACTOR) {
+    const rows = await this.inventoryRepo.findAll({
+      where: { variant_id: variantIds },
+      lock: t.LOCK.UPDATE,
+      transaction: t,
+      order: [['variant_id', 'ASC']],
+    });
+    for (const row of rows) {
+      const before = this.ledger.snapshot(row);
+      await row.update({ stock_quantity: 0, reserved_quantity: 0 } as any, { transaction: t });
+      await this.ledger.record(
+        row,
+        before,
+        { type: InventoryMovementTypeEnum.STOCK_CORRECTION, reason: 'variant_removed', actor },
+        t,
+      );
+    }
   }
 
   // ============================================================
   // DELETE
   // ============================================================
 
-  async deleteProduct(vendorId: number, id: number) {
+  async deleteProduct(vendorId: number, id: number, actorUserId?: number) {
     const product = await this.productRepo.findById(id);
     if (!product) throw new ProductNotFoundException(id);
     if (product.vendor_id !== vendorId)
@@ -598,7 +646,7 @@ export class ProductService extends ProductFormat {
             `Cannot delete: ${openOrderCount} order(s) still reference this product`,
           );
         }
-        await this.inventoryRepo.zeroOutByVariants(ids, t);
+        await this.zeroOutStock(ids, t, vendorUserActor(actorUserId));
         await this.variantRepo.softDeleteMany(ids, t);
       }
       // Inside the transaction: outside it, this waits on the locks the

@@ -20,8 +20,14 @@ import {
 } from 'src/infrastructure/database/repositories';
 import {
     FulfillmentTypeEnum,
+    InventoryMovementTypeEnum as MovementType,
     InventoryReservationStatusEnum as ReservationStatusEnum,
 } from 'src/shared';
+import {
+    InventoryLedgerService,
+    MovementActor,
+    SYSTEM_ACTOR,
+} from './inventory-ledger.service';
 
 const RESERVATION_TTL_MS = 15 * 60 * 1000;
 
@@ -39,6 +45,7 @@ export class InventoryReservationService {
         private readonly inventoryRepo: InventoryRepository,
         private readonly reservationRepo: InventoryReservationRepository,
         private readonly variantRepo: VariantRepository,
+        private readonly ledger: InventoryLedgerService,
     ) { }
 
     /**
@@ -57,6 +64,7 @@ export class InventoryReservationService {
     async reserveItems(
         items: ReservationRequest[],
         t: Transaction,
+        actor: MovementActor = SYSTEM_ACTOR,
     ): Promise<Map<number, InventoryReservationModel>> {
         const result = new Map<number, InventoryReservationModel>();
         if (!items.length) return result;
@@ -135,6 +143,7 @@ export class InventoryReservationService {
             }
 
             const newReserved = reserved + item.quantity;
+            const before = this.ledger.snapshot(inventory);
             await inventory.update(
                 { reserved_quantity: newReserved },
                 { transaction: t },
@@ -153,6 +162,17 @@ export class InventoryReservationService {
                 t,
             );
 
+            await this.ledger.record(
+                inventory,
+                before,
+                {
+                    type: MovementType.ORDER_RESERVATION,
+                    reason: 'checkout_hold',
+                    reservationId: reservation.id,
+                    actor,
+                },
+                t,
+            );
             result.set(item.variant_id, reservation);
         }
 
@@ -215,15 +235,21 @@ export class InventoryReservationService {
             );
         }
 
-        await this.inventoryRepo.updateWithTransaction(
-            inventory.id,
+        const before = this.ledger.snapshot(inventory);
+        await inventory.update(
             { stock_quantity: Math.max(0, newStock), reserved_quantity: newReserved },
-            t,
+            { transaction: t },
         );
 
         await this.reservationRepo.updateWithTransaction(
             reservation.id,
             { status: ReservationStatusEnum.COMMITTED },
+            t,
+        );
+        await this.ledger.record(
+            inventory,
+            before,
+            { type: MovementType.SALE, reason: 'payment_confirmed', reservationId: reservation.id },
             t,
         );
     }
@@ -238,6 +264,8 @@ export class InventoryReservationService {
     async releaseReservation(
         reservationId: number,
         t: Transaction,
+        reason = 'hold_released',
+        actor: MovementActor = SYSTEM_ACTOR,
     ): Promise<void> {
         const reservation = await this.reservationRepo.findById(reservationId, {
             transaction: t,
@@ -281,6 +309,7 @@ export class InventoryReservationService {
             );
         }
 
+        const before = this.ledger.snapshot(inventory);
         await inventory.update(
             { reserved_quantity: newReserved },
             { transaction: t },
@@ -288,6 +317,12 @@ export class InventoryReservationService {
         await reservation.update(
             { status: ReservationStatusEnum.RELEASED },
             { transaction: t },
+        );
+        await this.ledger.record(
+            inventory,
+            before,
+            { type: MovementType.RESERVATION_RELEASE, reason, reservationId: reservation.id, actor },
+            t,
         );
     }
 
@@ -300,6 +335,7 @@ export class InventoryReservationService {
     async restockReservation(
         reservationId: number,
         t: Transaction,
+        actor: MovementActor = SYSTEM_ACTOR,
     ): Promise<void> {
         const reservation = await this.reservationRepo.findById(reservationId, {
             transaction: t,
@@ -307,7 +343,7 @@ export class InventoryReservationService {
         });
         if (!reservation) return;
         if (reservation.status === ReservationStatusEnum.HELD) {
-            return this.releaseReservation(reservationId, t);
+            return this.releaseReservation(reservationId, t, 'order_cancelled', actor);
         }
         if (reservation.status !== ReservationStatusEnum.COMMITTED) return;
 
@@ -317,12 +353,19 @@ export class InventoryReservationService {
             transaction: t,
         });
         if (inventory) {
+            const before = this.ledger.snapshot(inventory);
             await inventory.update(
                 {
                     stock_quantity:
                         Number(inventory.stock_quantity) + Number(reservation.quantity),
                 },
                 { transaction: t },
+            );
+            await this.ledger.record(
+                inventory,
+                before,
+                { type: MovementType.SALE_REVERSAL, reason: 'order_cancelled', reservationId: reservation.id, actor },
+                t,
             );
         } else {
             this.logger.error(
@@ -362,7 +405,7 @@ export class InventoryReservationService {
             });
 
             for (const reservation of stale) {
-                await this.releaseReservation(reservation.id, t);
+                await this.releaseReservation(reservation.id, t, 'hold_expired');
                 count++;
             }
         });

@@ -111,7 +111,7 @@ describe('OrderService.expireCheckout', () => {
     await expect(svc.expireCheckout(9)).resolves.toBe(true);
     expect(s.payment_status).toBe(PaymentStatusEnum.EXPIRED);
     expect(s.orders[0].status).toBe(OrderStatusEnum.CANCELLED);
-    expect(svc.reservationService.releaseReservation).toHaveBeenCalledWith(77, expect.anything());
+    expect(svc.reservationService.releaseReservation).toHaveBeenCalledWith(77, expect.anything(), 'checkout_expired', { type: 'system', id: null });
   });
 
   it('keeps a checkout still inside its payment grace', async () => {

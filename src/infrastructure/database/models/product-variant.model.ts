@@ -41,6 +41,7 @@ import { Transaction } from 'sequelize';
     indexes: [
         { fields: ['product_id'], name: 'variants_product_id_idx' },
         { fields: ['store_id'], name: 'variants_store_id_idx' },
+        { fields: ['vendor_id'], name: 'variants_vendor_id_idx' },
         { fields: ['status'], name: 'variants_status_idx' },
         { fields: ['is_default'], name: 'variants_is_default_idx' },
         // SKU uniqueness scoped to store (multi-vendor safe)

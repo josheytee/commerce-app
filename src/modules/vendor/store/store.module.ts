@@ -42,6 +42,7 @@ import {
   ProductVariantAttributeValueRepository,
 } from 'src/infrastructure/database/repositories';
 import { InventoryService } from '../inventory/inventory.service';
+import { InventoryLedgerService } from '../inventory/inventory-ledger.service';
 
 //TOdO: Review these imports and remove any unused ones
 @Module({
@@ -80,6 +81,7 @@ import { InventoryService } from '../inventory/inventory.service';
     OrderRepository,
     ProductService,
     InventoryService,
+    InventoryLedgerService,
     PricingService,
     VariantStoreRepository,
     AttributeRepository,
