@@ -3,7 +3,7 @@ import { resolveOldSlug } from 'src/modules/public-links/public-slug';
 import { Injectable } from '@nestjs/common';
 import { categoryAndChildrenSql } from '../category-scope';
 import { InjectModel } from '@nestjs/sequelize';
-import { Op, Transaction } from 'sequelize';
+import { Op, QueryTypes, Transaction } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 import {
     ProductModel,
@@ -1000,15 +1000,50 @@ export class ProductRepository extends BaseRepository<ProductModel> {
         });
     }
 
+    /** Counts behind the Products page cards: live (not deleted) products, taken-down ones included. */
+    async summaryByVendor(vendorId: number, storeId?: number, groups: Record<string, string[]> = {}) {
+        const replacements: Record<string, unknown> = { vendorId, storeId: storeId ?? null };
+        const statuses = ['draft', 'pending', 'published', 'out_of_stock', 'discontinued', 'archived'];
+        const statusCols = statuses.map((st) => `count(*) FILTER (WHERE "status" = '${st}')::int AS "status_${st}"`);
+        const groupCols = Object.keys(groups).map((g) => {
+            replacements[`group_${g}`] = groups[g];
+            return `count(*) FILTER (WHERE "product_type" IN (:group_${g}))::int AS "type_${g}"`;
+        });
+        const [row] = await this.model.sequelize!.query<Record<string, number>>(
+            `SELECT count(*)::int AS total,
+                    ${[...statusCols, ...groupCols].join(',\n                    ')},
+                    count(*) FILTER (WHERE "is_active" = false)::int AS hidden,
+                    count(*) FILTER (WHERE "removed_at" IS NOT NULL)::int AS removed,
+                    count(*) FILTER (WHERE "review_requested_at" IS NOT NULL)::int AS review_requested
+               FROM "products"
+              WHERE "vendor_id" = :vendorId AND "deleted_at" IS NULL
+                AND (CAST(:storeId AS integer) IS NULL OR "store_id" = :storeId)`,
+            { replacements, type: QueryTypes.SELECT },
+        );
+        return {
+            total: row?.total ?? 0,
+            by_status: Object.fromEntries(statuses.map((st) => [st, row?.[`status_${st}`] ?? 0])),
+            by_type: Object.fromEntries(Object.keys(groups).map((g) => [g, row?.[`type_${g}`] ?? 0])),
+            hidden: row?.hidden ?? 0,
+            removed: row?.removed ?? 0,
+            review_requested: row?.review_requested ?? 0,
+        };
+    }
+
     /** One page of a vendor's products (admin list). */
     async findByVendorId(
         vendorId: number,
         q: {
             page?: number;
             limit?: number;
-            status?: string;
+            status?: string[];
             product_type?: string;
+            types?: string[];
             store_id?: number;
+            section_id?: number;
+            is_active?: boolean;
+            removed?: boolean;
+            review_requested?: boolean;
             search?: string;
             sortBy?: string;
             sortOrder?: 'ASC' | 'DESC';
@@ -1017,14 +1052,25 @@ export class ProductRepository extends BaseRepository<ProductModel> {
         const page = q.page ?? 1;
         const limit = q.limit ?? 20;
         const where: any = { vendor_id: vendorId };
-        if (q.status) where.status = q.status;
-        if (q.product_type) where.product_type = q.product_type;
+        if (q.status?.length) where.status = q.status;
+        const types = [q.product_type, ...(q.types ?? [])].filter(Boolean) as string[];
+        if (q.product_type && q.types) {
+            // Both given: only types in both (none when they disagree).
+            where.product_type = q.types.includes(q.product_type) ? q.product_type : [];
+        } else if (types.length) {
+            where.product_type = types;
+        }
         if (q.store_id) where.store_id = q.store_id;
+        if (q.section_id) where.section_id = q.section_id;
+        if (q.is_active !== undefined) where.is_active = q.is_active;
+        if (q.removed !== undefined) where.removed_at = q.removed ? { [Op.ne]: null } : null;
+        if (q.review_requested !== undefined) where.review_requested_at = q.review_requested ? { [Op.ne]: null } : null;
         const search = q.search?.trim();
         if (search) {
-            const like = this.model.sequelize!.escape(`%${search}%`);
+            const pattern = `%${search.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+            const like = this.model.sequelize!.escape(pattern);
             where[Op.or] = [
-                { name: { [Op.iLike]: `%${search}%` } },
+                { name: { [Op.iLike]: pattern } },
                 {
                     id: {
                         [Op.in]: Sequelize.literal(

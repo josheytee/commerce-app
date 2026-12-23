@@ -29,7 +29,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { Permissions } from 'src/modules/user/permission/permissions.decorator';
-import { CreateProductWithVariantsDto, UpdateProductDto, VendorProductQueryDto } from './dto';
+import { CreateProductWithVariantsDto, UpdateProductDto, VendorProductQueryDto, VendorProductSummaryQueryDto } from './dto';
 import { PermissionsGuard } from 'src/modules/user/permission/permissions.guard';
 import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
 
@@ -143,6 +143,16 @@ export class ProductController {
     @Req() req: any,
   ): Promise<ProductModel> {
     return this.productService.create({ ...data }, vendorId, req.user?.id);
+  }
+
+  @Get('summary')
+  @Permissions('product:view')
+  @ApiOperation({
+    summary: 'Product counts for the Products page cards',
+    description: 'Live (not deleted) products by status and by type group (physical, digital, service), plus hidden, taken down and review requested.',
+  })
+  summary(@Param('vendorId', ParseIntPipe) vendorId: number, @Query() q: VendorProductSummaryQueryDto) {
+    return this.productService.summaryByVendor(vendorId, q.store_id);
   }
 
   @Get()

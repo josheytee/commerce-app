@@ -68,6 +68,7 @@ export interface AddressSnapshot {
     { fields: ['store_id', 'status'], name: 'orders_store_status_idx' },
     { fields: ['order_reference'], name: 'orders_reference_idx' },
     { fields: ['created_at'], name: 'orders_created_at_idx' },
+    { fields: ['vendor_id', 'created_at'], name: 'orders_vendor_created_idx' },
   ],
 })
 export class OrderModel extends Model<OrderModel> {

@@ -1,7 +1,8 @@
 import { claimSlug, recordSlugChange, releaseOldSlug } from 'src/modules/public-links/public-slug';
 import { AuditLogModel } from 'src/infrastructure';
 import { pageMeta } from 'src/modules/money/ledger.service';
-import { VendorProductQueryDto } from '../dto/vendor-product-query.dto';
+import { PRODUCT_TYPE_GROUPS, VendorProductQueryDto } from '../dto/vendor-product-query.dto';
+import { assertVendorStore } from 'src/shared/listing/listing-query';
 import {
   Injectable,
   ForbiddenException,
@@ -101,8 +102,21 @@ export class ProductService extends ProductFormat {
   async findAllByVendor(vendorId: number, query: VendorProductQueryDto = {}) {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
-    const { rows, count } = await this.productRepo.findByVendorId(vendorId, { ...query, page, limit });
+    await assertVendorStore(vendorId, query.store_id);
+    const { type_group, ...rest } = query;
+    const { rows, count } = await this.productRepo.findByVendorId(vendorId, {
+      ...rest,
+      types: type_group ? PRODUCT_TYPE_GROUPS[type_group] : undefined,
+      page,
+      limit,
+    });
     return { items: rows, meta: pageMeta(page, limit, count) };
+  }
+
+  /** Counts for the Products page cards: by status, by type group, hidden, taken down, review requested. */
+  async summaryByVendor(vendorId: number, storeId?: number) {
+    await assertVendorStore(vendorId, storeId);
+    return this.productRepo.summaryByVendor(vendorId, storeId, PRODUCT_TYPE_GROUPS);
   }
 
   async findAllByStore(storeId: number) {

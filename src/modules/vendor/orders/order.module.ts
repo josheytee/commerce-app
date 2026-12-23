@@ -57,6 +57,7 @@ import { AdminOrdersController } from './admin-orders.controller';
 import { AdminPaymentsController } from './payments/admin-payments.controller';
 import { DeliveryConfirmService } from './delivery-confirm.service';
 import { VendorSalesService } from './vendor-sales.service';
+import { VendorOrderQueryService } from './vendor-order-query.service';
 import { CartModule } from 'src/modules/storefront/cart/cart.module';
 import { AddressService } from 'src/modules/user/addresses/address.service';
 import { UserVendorRoleModule } from 'src/modules/user/user-vendor-role/user-vendor-role.module';
@@ -97,6 +98,7 @@ import { UserVendorRoleModule } from 'src/modules/user/user-vendor-role/user-ven
     RefundService,
     DeliveryConfirmService,
     VendorSalesService,
+    VendorOrderQueryService,
     CheckoutPaymentService,
     CheckoutExpiryService,
     AddressService,

@@ -27,6 +27,7 @@ export enum LedgerEntryType {
   updatedAt: false,
   indexes: [
     { fields: ['vendor_id', 'available_at'], name: 'vle_vendor_available_idx' },
+    { fields: ['vendor_id', 'created_at'], name: 'vle_vendor_created_idx' },
     { unique: true, fields: ['order_id'], where: { type: 'sale' }, name: 'vle_one_sale_per_order_uq' },
     { unique: true, fields: ['refund_id'], where: { type: 'refund' }, name: 'vle_one_entry_per_refund_uq' },
     { unique: true, fields: ['payout_id', 'type'], name: 'vle_payout_type_uq' },

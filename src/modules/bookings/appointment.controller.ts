@@ -5,7 +5,7 @@ import { Permissions } from 'src/modules/user/permission/permissions.decorator';
 import { PermissionsGuard } from 'src/modules/user/permission/permissions.guard';
 import { HandoverCodeDto } from 'src/modules/vendor/orders/dto/ship-order.dto';
 import { AppointmentService } from './appointment.service';
-import { BookingListQueryDto } from './booking.dto';
+import { BookingFilterQueryDto, BookingListQueryDto } from './booking.dto';
 
 /** A vendor's appointments: who is coming, check-in, done, no-show. */
 @ApiTags('Vendor - Bookings')
@@ -17,9 +17,24 @@ export class VendorAppointmentsController {
 
   @Get()
   @Permissions('order:view')
-  @ApiOperation({ summary: 'Paid bookings: one day, or from today on' })
+  @ApiOperation({
+    summary: 'Paid bookings, one page',
+    description: 'Filtered by booking date (Lagos days; default today onwards), status, store, service and search. Soonest first.',
+  })
   list(@Param('vendorId', ParseIntPipe) vendorId: number, @Query() q: BookingListQueryDto) {
     return this.appointments.list(vendorId, q);
+  }
+
+  @Get('summary')
+  @Permissions('order:view')
+  @ApiOperation({
+    summary: 'Booking counts for the Bookings page cards',
+    description:
+      'total and by_status follow the filters, dates included (default today onwards). ' +
+      'today (bookings today, not cancelled) and upcoming (confirmed, today or later) ignore the dates.',
+  })
+  summary(@Param('vendorId', ParseIntPipe) vendorId: number, @Query() q: BookingFilterQueryDto) {
+    return this.appointments.summary(vendorId, q);
   }
 
   @Get(':bookingId')

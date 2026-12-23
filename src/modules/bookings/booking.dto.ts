@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
+import { commaList } from 'src/shared/listing/listing-query';
 import { BookingStatusEnum } from 'src/shared';
 import { ArrayMaxSize, IsArray, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 
@@ -71,20 +72,71 @@ export class SlotsQueryDto {
   date: string;
 }
 
-export class BookingListQueryDto {
-  @ApiPropertyOptional({ example: '2026-12-24', description: 'One day (Lagos time); default: today onwards' })
+export const BOOKING_LIST_STATUSES = ['confirmed', 'in_progress', 'completed', 'cancelled', 'no_show'] as const;
+
+/** Filters shared by the bookings list and its summary. */
+export class BookingFilterQueryDto {
+  @ApiPropertyOptional({ example: '2026-12-24', description: 'One day (Lagos time); the same as from=to=date' })
   @IsOptional()
   @Matches(DATE, { message: 'date must be YYYY-MM-DD' })
   date?: string;
 
-  @ApiPropertyOptional({ enum: ['confirmed', 'in_progress', 'completed', 'cancelled', 'no_show'] })
+  @ApiPropertyOptional({ example: '2026-12-01', description: 'Booked for this day or later. With no date, from or to: today onwards' })
   @IsOptional()
-  @IsIn(['confirmed', 'in_progress', 'completed', 'cancelled', 'no_show'])
-  status?: BookingStatusEnum;
+  @Matches(DATE, { message: 'from must be YYYY-MM-DD' })
+  from?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ example: '2026-12-31', description: 'Booked for this day or earlier' })
+  @IsOptional()
+  @Matches(DATE, { message: 'to must be YYYY-MM-DD' })
+  to?: string;
+
+  @ApiPropertyOptional({ description: "Only this store (must be the vendor's)" })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
+  @Min(1)
   store_id?: number;
+
+  @ApiPropertyOptional({ description: 'Only bookings of this service (product id)' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  product_id?: number;
+
+  @ApiPropertyOptional({ description: 'Customer name, email or phone, order reference, or service name contains this' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  search?: string;
+}
+
+export class BookingListQueryDto extends BookingFilterQueryDto {
+  @ApiPropertyOptional({ type: String, example: 'confirmed,in_progress', description: `Comma list of ${BOOKING_LIST_STATUSES.join(', ')}; default: all but held` })
+  @IsOptional()
+  @Transform(commaList)
+  @IsArray()
+  @IsIn(BOOKING_LIST_STATUSES, { each: true })
+  status?: BookingStatusEnum[];
+
+  @ApiPropertyOptional({ enum: ['asc', 'desc'], default: 'asc', description: 'By booking date and start time' })
+  @IsOptional()
+  @IsIn(['asc', 'desc'])
+  order?: 'asc' | 'desc';
+
+  @ApiPropertyOptional({ default: 1, minimum: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @ApiPropertyOptional({ default: 50, minimum: 1, maximum: 100 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
 }
