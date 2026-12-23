@@ -32,6 +32,7 @@ import { StoreModel } from './store.model';
         },
         { fields: ['customer_id', 'booking_date'], name: 'sb_customer_idx' },
         { fields: ['status'], name: 'sb_status_idx' },
+        { fields: ['store_id', 'booking_date'], name: 'sb_store_date_idx' },
     ],
 })
 export class ServiceBookingModel extends Model<ServiceBookingModel> {

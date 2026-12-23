@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { Transaction, fn, literal } from 'sequelize';
+import { Op, QueryTypes, Transaction, WhereOptions, fn, literal } from 'sequelize';
+import { assertRange, assertVendorStore, lagosDayEndDate, lagosDayStartDate, pushRange } from 'src/shared/listing/listing-query';
 import { Sequelize } from 'sequelize-typescript';
 import {
   AuditLogModel,
@@ -147,14 +148,86 @@ export class LedgerService {
     };
   }
 
-  async entries(vendorId: number, page = 1, limit = 50) {
+  async entries(vendorId: number, page = 1, limit = 50, f: LedgerFilter = {}) {
+    assertRange(f);
+    const where: WhereOptions = { vendor_id: vendorId };
+    if (f.type?.length) Object.assign(where, { type: f.type });
+    if (f.state === 'available') Object.assign(where, { available_at: { [Op.lte]: new Date() } });
+    if (f.state === 'pending') Object.assign(where, { available_at: { [Op.gt]: new Date() } });
+    const created: Record<symbol, Date> = {};
+    if (f.from) created[Op.gte] = lagosDayStartDate(f.from);
+    if (f.to) created[Op.lt] = lagosDayEndDate(f.to);
+    if (f.from || f.to) Object.assign(where, { created_at: created });
     const { rows, count } = await VendorLedgerEntryModel.findAndCountAll({
-      where: { vendor_id: vendorId },
+      where,
       order: [['created_at', 'DESC'], ['id', 'DESC']],
       limit,
       offset: (page - 1) * limit,
     });
     return { items: rows, meta: pageMeta(page, limit, count) };
+  }
+
+  /**
+   * Ledger totals for a period (entries recorded in it), by currency, and
+   * payouts requested in it by status. With a store, only that store's sale
+   * and refund entries count: payouts and adjustments are vendor-wide.
+   */
+  async earningsSummary(vendorId: number, q: { from?: string; to?: string; store_id?: number }) {
+    assertRange(q);
+    await assertVendorStore(vendorId, q.store_id);
+    const r: Record<string, unknown> = { vendorId };
+    const where = [`e."vendor_id" = :vendorId`];
+    pushRange(where, r, `e."created_at"`, q, 'created');
+    if (q.store_id) {
+      where.push(`e."type" IN ('sale', 'refund') AND o."store_id" = :storeId`);
+      r.storeId = q.store_id;
+    }
+    const totals = await this.sequelize.query<Record<string, string>>(
+      `SELECT e."currency",
+              COALESCE(SUM(e."amount") FILTER (WHERE e."type" = 'sale'), 0) AS sales,
+              COALESCE(SUM(e."amount") FILTER (WHERE e."type" = 'refund'), 0) AS refunds,
+              COALESCE(SUM(e."amount") FILTER (WHERE e."type" = 'adjustment'), 0) AS adjustments,
+              COALESCE(SUM(e."amount") FILTER (WHERE e."type" IN ('payout', 'payout_reversal')), 0) AS payouts,
+              COALESCE(SUM(e."amount"), 0) AS net,
+              COUNT(*)::int AS entries
+         FROM "vendor_ledger_entries" e
+         LEFT JOIN "orders" o ON o."id" = e."order_id"
+        WHERE ${where.join(' AND ')}
+        GROUP BY e."currency"
+        ORDER BY e."currency"`,
+      { replacements: r, type: QueryTypes.SELECT },
+    );
+
+    let payouts: Array<{ status: string; currency: string; count: number; amount: number }> = [];
+    if (!q.store_id) {
+      const pr: Record<string, unknown> = { vendorId };
+      const pw = [`p."vendor_id" = :vendorId`];
+      pushRange(pw, pr, `p."created_at"`, q, 'created');
+      const rows = await this.sequelize.query<{ status: string; currency: string; count: number; amount: string }>(
+        `SELECT p."status", p."currency", COUNT(*)::int AS count, COALESCE(SUM(p."amount"), 0) AS amount
+           FROM "vendor_payouts" p
+          WHERE ${pw.join(' AND ')}
+          GROUP BY p."status", p."currency"
+          ORDER BY p."status", p."currency"`,
+        { replacements: pr, type: QueryTypes.SELECT },
+      );
+      payouts = rows.map((p) => ({ status: p.status, currency: p.currency, count: p.count, amount: round2(Number(p.amount)) }));
+    }
+
+    return {
+      from: q.from ?? null,
+      to: q.to ?? null,
+      totals: totals.map((t) => ({
+        currency: t.currency,
+        sales: round2(Number(t.sales)),
+        refunds: round2(Number(t.refunds)),
+        adjustments: round2(Number(t.adjustments)),
+        payouts: round2(Number(t.payouts)),
+        net: round2(Number(t.net)),
+        entries: Number(t.entries),
+      })),
+      payouts,
+    };
   }
 
   /** Manual correction by a platform admin; audited. */
@@ -190,6 +263,13 @@ export class LedgerService {
 }
 
 /** Paging info in the shape the response interceptor reports. */
+export interface LedgerFilter {
+  type?: string[];
+  state?: 'available' | 'pending';
+  from?: string;
+  to?: string;
+}
+
 export function pageMeta(page: number, limit: number, total: number) {
   return { currentPage: page, totalPages: Math.ceil(total / limit), totalItems: total, itemsPerPage: limit };
 }

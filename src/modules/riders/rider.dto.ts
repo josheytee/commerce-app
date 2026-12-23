@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsEmail, IsIn, IsInt, IsLatitude, IsLongitude, IsOptional, IsString, Matches, MaxLength, Min } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsBoolean, IsEmail, IsIn, IsInt, IsLatitude, IsLongitude, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
 
 export class CreateRiderDto {
   @ApiProperty({ example: 'rider@example.com', description: "The rider's existing account" })
@@ -62,9 +63,39 @@ export class DeliveryQueueDto {
   state?: 'requested' | 'unassigned' | 'active';
 }
 
-export class VendorDeliveryQueueDto {
+export class VendorDeliveryFilterDto {
+  @ApiPropertyOptional({ description: "Only this store (must be the vendor's)" })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  store_id?: number;
+
+  @ApiPropertyOptional({ description: 'Order reference contains this' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  search?: string;
+}
+
+export class VendorDeliveryQueueDto extends VendorDeliveryFilterDto {
   @ApiPropertyOptional({ enum: ['to_dispatch', 'awaiting_pickup', 'out_for_delivery'], default: 'to_dispatch' })
   @IsOptional()
   @IsIn(['to_dispatch', 'awaiting_pickup', 'out_for_delivery'])
   state?: 'to_dispatch' | 'awaiting_pickup' | 'out_for_delivery';
+
+  @ApiPropertyOptional({ default: 1, minimum: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @ApiPropertyOptional({ default: 50, minimum: 1, maximum: 100 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
 }

@@ -1,7 +1,8 @@
-import { PayoutStatus } from 'src/infrastructure';
+import { LedgerEntryType, PayoutStatus } from 'src/infrastructure';
+import { commaList, DAY } from 'src/shared/listing/listing-query';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import { IsArray, IsIn, IsInt, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 
 export class PageQueryDto {
   @ApiPropertyOptional({ default: 1 })
@@ -73,4 +74,69 @@ export class AdminPayoutQueryDto extends PageQueryDto {
   @Type(() => Number)
   @IsInt()
   vendor_id?: number;
+}
+
+/** GET vendors/:id/ledger */
+export class LedgerQueryDto extends PageQueryDto {
+  @ApiPropertyOptional({ type: String, example: 'sale,refund', description: `Comma list of ${Object.values(LedgerEntryType).join(', ')}` })
+  @IsOptional()
+  @Transform(commaList)
+  @IsArray()
+  @IsIn(Object.values(LedgerEntryType), { each: true })
+  type?: LedgerEntryType[];
+
+  @ApiPropertyOptional({ enum: ['available', 'pending'], description: 'available: payable now; pending: still on hold' })
+  @IsOptional()
+  @IsIn(['available', 'pending'])
+  state?: 'available' | 'pending';
+
+  @ApiPropertyOptional({ example: '2026-12-01', description: 'Recorded on this Lagos day or later' })
+  @IsOptional()
+  @Matches(DAY, { message: 'from must be YYYY-MM-DD' })
+  from?: string;
+
+  @ApiPropertyOptional({ example: '2026-12-31', description: 'Recorded on this Lagos day or earlier' })
+  @IsOptional()
+  @Matches(DAY, { message: 'to must be YYYY-MM-DD' })
+  to?: string;
+}
+
+/** GET vendors/:id/payouts */
+export class VendorPayoutQueryDto extends PageQueryDto {
+  @ApiPropertyOptional({ type: String, example: 'requested,processing', description: `Comma list of ${Object.values(PayoutStatus).join(', ')}` })
+  @IsOptional()
+  @Transform(commaList)
+  @IsArray()
+  @IsIn(Object.values(PayoutStatus), { each: true })
+  status?: PayoutStatus[];
+
+  @ApiPropertyOptional({ example: '2026-12-01', description: 'Requested on this Lagos day or later' })
+  @IsOptional()
+  @Matches(DAY, { message: 'from must be YYYY-MM-DD' })
+  from?: string;
+
+  @ApiPropertyOptional({ example: '2026-12-31', description: 'Requested on this Lagos day or earlier' })
+  @IsOptional()
+  @Matches(DAY, { message: 'to must be YYYY-MM-DD' })
+  to?: string;
+}
+
+/** GET vendors/:id/earnings/summary */
+export class EarningsSummaryQueryDto {
+  @ApiPropertyOptional({ example: '2026-12-01', description: 'From this Lagos day (inclusive); default: all time' })
+  @IsOptional()
+  @Matches(DAY, { message: 'from must be YYYY-MM-DD' })
+  from?: string;
+
+  @ApiPropertyOptional({ example: '2026-12-31', description: 'To this Lagos day (inclusive)' })
+  @IsOptional()
+  @Matches(DAY, { message: 'to must be YYYY-MM-DD' })
+  to?: string;
+
+  @ApiPropertyOptional({ description: "Only sales and refunds of this store's orders (must be the vendor's)" })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  store_id?: number;
 }

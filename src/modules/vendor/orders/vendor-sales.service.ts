@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { QueryTypes } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 import { OrderStatusEnum } from 'src/shared';
+import { assertVendorStore } from 'src/shared/listing/listing-query';
 
 /**
  * Orders the customer paid for that still stand: not unpaid, failed,
@@ -87,9 +88,10 @@ export class VendorSalesService {
     return stats;
   }
 
-  /** Sold orders per day over the last `days` days (today included), and the best sellers. */
-  async sales(vendorId: number, days: number): Promise<SalesReport> {
-    const replacements = { vendorId, days, sold: SOLD_STATUSES, tz: TZ };
+  /** Sold orders per day over the last `days` days (today included), and the best sellers; optionally one store. */
+  async sales(vendorId: number, days: number, storeId?: number): Promise<SalesReport> {
+    await assertVendorStore(vendorId, storeId);
+    const replacements = { vendorId, days, sold: SOLD_STATUSES, tz: TZ, storeId: storeId ?? null };
     // Sold orders from the start of the previous period, with their Lagos day.
     const sold = `
       WITH bounds AS (SELECT (now() AT TIME ZONE :tz)::date AS today),
@@ -98,6 +100,7 @@ export class VendorSalesService {
                ${SALES} AS sales, o.currency
           FROM orders o, bounds b
          WHERE o.vendor_id = :vendorId
+           AND (CAST(:storeId AS integer) IS NULL OR o.store_id = :storeId)
            AND o.status IN (:sold)
            AND coalesce(o.paid_at, o.created_at) >= ((b.today - (2 * :days - 1))::timestamp AT TIME ZONE :tz)
       )`;
