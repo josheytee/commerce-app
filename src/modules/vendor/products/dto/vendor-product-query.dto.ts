@@ -66,7 +66,7 @@ export class VendorProductQueryDto extends BasePaginationQueryDto {
   @IsBoolean()
   removed?: boolean;
 
-  @ApiPropertyOptional({ description: 'true: taken down, and the vendor asked for a review' })
+  @ApiPropertyOptional({ description: 'true: the vendor asked for a review of a take-down; false: no review asked' })
   @IsOptional()
   @Transform(strictBool)
   @IsBoolean()

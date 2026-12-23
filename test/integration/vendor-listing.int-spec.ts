@@ -187,7 +187,7 @@ describe('vendor list filters and summaries', () => {
       const other = await book(theirs, 2, '10:00');
       const owner = await login(t.app, mine.owner.email);
       const v = mine.vendor.id;
-      for (const q of ['status=held', 'status=bogus', 'from=tomorrow', 'from=2026-12-10&to=2026-12-01', 'limit=101']) {
+      for (const q of ['status=held', 'status=bogus', 'from=tomorrow', `date=${lagosDate(1)}&from=${lagosDate(0)}`, 'from=2026-12-10&to=2026-12-01', 'limit=101']) {
         expect([q, (await get(owner, `/vendors/${v}/bookings?${q}`)).status]).toEqual([q, 400]);
       }
       expect((await get(owner, `/vendors/${v}/bookings?store_id=${theirs.store.id}`)).status).toBe(404);
@@ -258,6 +258,7 @@ describe('vendor list filters and summaries', () => {
       expect(ids(await get(owner, `/vendors/${v}/products?is_active=false`))).toEqual([hidden.product.id]);
       expect(ids(await get(owner, `/vendors/${v}/products?removed=true`))).toEqual([removed.product.id]);
       expect(ids(await get(owner, `/vendors/${v}/products?review_requested=true`))).toEqual([removed.product.id]);
+      expect(ids(await get(owner, `/vendors/${v}/products?review_requested=false&limit=50`))).not.toContain(removed.product.id);
       expect(ids(await get(owner, `/vendors/${v}/products?status=draft,archived`))).toEqual([draft.product.id]);
       expect(ids(await get(owner, `/vendors/${v}/products?search=${encodeURIComponent('_')}`))).toEqual([]);
 

@@ -1064,7 +1064,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
         if (q.section_id) where.section_id = q.section_id;
         if (q.is_active !== undefined) where.is_active = q.is_active;
         if (q.removed !== undefined) where.removed_at = q.removed ? { [Op.ne]: null } : null;
-        if (q.review_requested) where.review_requested_at = { [Op.ne]: null };
+        if (q.review_requested !== undefined) where.review_requested_at = q.review_requested ? { [Op.ne]: null } : null;
         const search = q.search?.trim();
         if (search) {
             const pattern = `%${search.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
