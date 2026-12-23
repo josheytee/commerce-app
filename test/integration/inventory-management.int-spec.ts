@@ -430,6 +430,31 @@ describe('inventory management', () => {
     });
   });
 
+  describe('low-stock emails', () => {
+    it('none when a product is created with little stock; a second dip the same day emails again', async () => {
+      const s = await shop({ stock: 10 });
+      const email = `alerts2-${s.vendor.id}@example.test`;
+      await s.vendor.update({ business_email: email });
+      const alerts = () => m().NotificationModel.count({ where: { template: 'vendor.low_stock', recipient: email } });
+      const sku = `LOW-${randomUUID().slice(0, 6)}`;
+      const created = await http()
+        .post(`/api/v1/vendors/${s.vendor.id}/products`)
+        .set('Authorization', `Bearer ${s.token}`)
+        .send({ name: `Low ${sku}`, slug: sku.toLowerCase(), status: 'draft', store_id: s.store.id, base_price: 100,
+          variants: [{ variant_name: 'One', sku, price: 100, inventory: { stock_quantity: 2 } }] });
+      expect(created.status).toBe(201);
+      expect(await alerts()).toBe(0);
+
+      await patch(s, s.vendor.id, `/variants/${s.variant.id}/threshold`, { low_stock_threshold: 3 });
+      await adjust(s, { type: 'decrease', quantity: 8, reason: 'damaged' }); // dip 1
+      await adjust(s, { type: 'increase', quantity: 8, reason: 'new_stock' }); // recovered
+      await adjust(s, { type: 'decrease', quantity: 8, reason: 'damaged' }); // dip 2, same day
+      expect(await alerts()).toBe(2);
+      const [n] = await m().NotificationModel.findAll({ where: { template: 'vendor.low_stock', recipient: email }, limit: 1 });
+      expect(n.data.url ?? '').not.toMatch(/stock_status=/);
+    });
+  });
+
   // ------------------------------------------------------------------ lifecycle in history
 
   describe('order lifecycle in the movement history', () => {
@@ -532,6 +557,32 @@ describe('inventory management', () => {
       const del = await http().delete(`/api/v1/vendors/${s.vendor.id}/products/${productId}`).set('Authorization', `Bearer ${s.token}`);
       expect(del.status).toBe(200);
       expect((await movementsOf(variant.id)).pop()).toMatchObject({ movement_type: 'stock_correction', reason: 'variant_removed', stock_after: 0 });
+    });
+
+    it('a product edit with a stale stock figure is refused, not saved over a sale', async () => {
+      const s = await shop({ stock: 10 });
+      const edit = (inventory: any) =>
+        http()
+          .patch(`/api/v1/vendors/${s.vendor.id}/products/${s.product.id}`)
+          .set('Authorization', `Bearer ${s.token}`)
+          .send({ variants: [{ id: s.variant.id, variant_name: 'Default', sku: s.variant.sku, price: 5000, inventory }] });
+      // The form was opened at 10; a unit sells meanwhile
+      const buyer = await addToCart(s, 1);
+      await checkout(buyer);
+      await t.app.get(CheckoutPaymentService).handleWebhook(t.flutterwave.pay('successful').id);
+      expect(await stockOf(s.inventory.id)).toEqual({ stock: 9, reserved: 0 });
+
+      const stale = await edit({ stock_quantity: 10, expected_stock_quantity: 10, low_stock_threshold: 2 });
+      expect(stale.status).toBe(409);
+      expect(await stockOf(s.inventory.id)).toEqual({ stock: 9, reserved: 0 });
+      // Threshold-only edits don't touch stock; null clears it
+      expect((await edit({ low_stock_threshold: null })).status).toBe(200);
+      const inv = await m().InventoryModel.findByPk(s.inventory.id);
+      expect(inv.low_stock_threshold).toBeNull();
+      expect(inv.stock_quantity).toBe(9);
+      // With the current figure it saves
+      expect((await edit({ stock_quantity: 12, expected_stock_quantity: 9 })).status).toBe(200);
+      expect(await stockOf(s.inventory.id)).toEqual({ stock: 12, reserved: 0 });
     });
 
     it('digital sales and services leave no stock history', async () => {

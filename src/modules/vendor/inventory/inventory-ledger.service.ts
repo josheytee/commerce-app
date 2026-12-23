@@ -49,8 +49,8 @@ export const vendorUserActor = (userId?: number | null): MovementActor => ({
 });
 
 /** Movements that change what is physically held; holds come and go too often to alert on. */
+// Not INITIAL_STOCK: creating a product with a few units is not news to its vendor.
 const STOCK_MOVEMENTS = new Set<T>([
-  T.INITIAL_STOCK,
   T.MANUAL_ADDITION,
   T.MANUAL_DEDUCTION,
   T.STOCK_CORRECTION,
@@ -223,10 +223,11 @@ export class InventoryLedgerService {
         available,
         threshold: Number(threshold),
         url: vendorApp
-          ? `${vendorApp}/inventory?stock_status=${available > 0 ? 'low_stock' : 'out_of_stock'}`
+          ? `${vendorApp}/inventory?status=${available > 0 ? 'low_stock' : 'out_of_stock'}`
           : undefined,
       },
-      `vendor.low_stock:variant:${variant.id}:${now.toISOString().slice(0, 10)}`,
+      // One email per dip: the dip starts at `now`
+      `vendor.low_stock:variant:${variant.id}:${now.getTime()}`,
       t,
     );
   }

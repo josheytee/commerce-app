@@ -47,7 +47,9 @@ interface VariantInventoryPayload {
   reserved_quantity?: number;
   track_quantity?: boolean;
   allow_backorders?: boolean;
-  low_stock_threshold?: number;
+  low_stock_threshold?: number | null;
+  /** The stock on hand the form was loaded with; 409 if it has changed since. */
+  expected_stock_quantity?: number;
 }
 
 @Injectable()
@@ -561,12 +563,25 @@ export class ProductService extends ProductFormat {
       return;
     }
 
-    const newStock =
-      inv.stock_quantity ?? Number(row.stock_quantity);
+    const current = Number(row.stock_quantity);
+    if (
+      inv.stock_quantity !== undefined &&
+      inv.expected_stock_quantity !== undefined &&
+      inv.expected_stock_quantity !== current
+    ) {
+      // A sale (or another edit) happened since the form was opened: saving
+      // the form's figure would undo it.
+      throw new ConflictException(
+        `Stock changed while you were editing: it is now ${current} (the form had ${inv.expected_stock_quantity}). Reload the product and try again.`,
+      );
+    }
+    const newStock = inv.stock_quantity ?? current;
     const newReserved = Number(row.reserved_quantity);
     const newTrack = inv.track_quantity ?? row.track_quantity;
     const newBackorder = inv.allow_backorders ?? row.allow_backorders;
-    const newThreshold = inv.low_stock_threshold ?? row.low_stock_threshold;
+    // null clears the threshold; left out keeps it
+    const newThreshold =
+      inv.low_stock_threshold === undefined ? row.low_stock_threshold : inv.low_stock_threshold;
 
     if (newStock < newReserved) {
       throw new BadRequestException(
