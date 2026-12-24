@@ -11,6 +11,8 @@ import {
   VendorModel,
 } from 'src/infrastructure';
 
+import { koboStr, toKobo, vendorPartOf } from './financial-calculator';
+
 const DAY = 86_400_000;
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const money = (n: number) => round2(n).toFixed(2);
@@ -21,12 +23,6 @@ export function payoutHoldDays(): number {
   return Number.isFinite(n) && n >= 0 ? n : 7;
 }
 
-/** The vendor's share of an order: everything paid except commission. */
-function vendorShare(order: Pick<OrderModel, 'total_amount' | 'platform_fee'>): number {
-  const total = Number(order.total_amount);
-  if (!(total > 0)) return 0;
-  return Math.max(0, (total - Number(order.platform_fee)) / total);
-}
 
 export interface VendorBalance {
   vendor_id: number;
@@ -55,14 +51,15 @@ export class LedgerService {
       transaction: t,
     });
     if (existing) return;
-    const received = Number(order.amount_paid) - Number(order.amount_refunded);
-    const amount = round2(received * vendorShare(order));
+    // The vendor's earnings recorded on the order, less any part refunded
+    const received = toKobo(order.amount_paid) - toKobo(order.amount_refunded);
+    const amount = vendorPartOf(order, received);
     if (!(amount > 0)) return;
     await VendorLedgerEntryModel.create(
       {
         vendor_id: order.vendor_id,
         type: LedgerEntryType.SALE,
-        amount: money(amount),
+        amount: koboStr(amount),
         currency: order.currency ?? 'NGN',
         order_id: order.id,
         available_at: new Date(Date.now() + payoutHoldDays() * DAY),
@@ -83,14 +80,14 @@ export class LedgerService {
       transaction: t,
     });
     if (!sale) return;
-    const amount = round2(refundAmount * vendorShare(order));
+    const amount = vendorPartOf(order, toKobo(refundAmount));
     if (!(amount > 0)) return;
     const now = new Date();
     await VendorLedgerEntryModel.create(
       {
         vendor_id: order.vendor_id,
         type: LedgerEntryType.REFUND,
-        amount: money(-amount),
+        amount: koboStr(-amount),
         currency: order.currency ?? 'NGN',
         order_id: order.id,
         refund_id: refundId,

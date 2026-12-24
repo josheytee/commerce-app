@@ -101,6 +101,7 @@ import {
 import { CreateOrderDto, OrderItemDto } from './dto/create-order.dto';
 import { AddressSnapshot } from './dto/address-snapshot.dto';
 import { InventoryReservationService } from '../inventory/inventory-reservation.service';
+import { koboStr, koboToNaira, priceOrder, sumOrders } from 'src/modules/money/financial-calculator';
 
 // ============================================================
 // ORDER SERVICE
@@ -122,6 +123,7 @@ const CHECKOUT_TTL_MS = 30 * 60 * 1000;
  * still land before the checkout (and its stock) is released.
  */
 export const CHECKOUT_PAYMENT_GRACE_MS = 15 * 60 * 1000;
+/** VAT rate (fraction). Phase 2 of the fee work moves it into platform settings. */
 const TAX_RATE = 0.075;
 const CURRENCY = 'NGN';
 
@@ -302,7 +304,7 @@ export class OrderService {
         }
 
         const groups = this.groupCartItemsByVendorAndStore(cart.items);
-        const totals = { subtotal: 0, tax: 0, shipping: 0 };
+        const created: OrderModel[] = [];
         for (const group of groups) {
           const order = await this.createFulfillmentOrder(
             session.id,
@@ -312,22 +314,11 @@ export class OrderService {
             billingAddress,
             t,
           );
-          totals.subtotal += toMoney(order.subtotal);
-          totals.tax += toMoney(order.tax_amount);
-          totals.shipping += toMoney(order.shipping_amount);
+          created.push(order);
         }
 
-        await session.update(
-          {
-            subtotal: moneyStr(totals.subtotal),
-            tax_amount: moneyStr(totals.tax),
-            shipping_amount: moneyStr(totals.shipping),
-            total_amount: moneyStr(
-              totals.subtotal + totals.tax + totals.shipping,
-            ),
-          },
-          { transaction: t },
-        );
+        // The session charges exactly what its orders add up to
+        await session.update(sumOrders(created), { transaction: t });
 
         await cart.update(
           { status: CartStatusEnum.CONVERTED },
@@ -381,30 +372,29 @@ export class OrderService {
       async (t) => {
         const cart = await this.loadActiveCartForCheckout(customerId, t, false);
         this.assertCartCanCheckOut(cart, shippingAddress);
-        const totals = { subtotal: 0, tax: 0, shipping: 0 };
         const orders: CheckoutQuote['orders'] = [];
         for (const group of this.groupCartItemsByVendorAndStore(cart.items)) {
-          const p = await this.priceGroup(group, t);
-          // Summed as stored (2 decimals), as the checkout session sums its orders
-          totals.subtotal += toMoney(moneyStr(p.subtotal));
-          totals.tax += toMoney(moneyStr(p.taxAmount));
-          totals.shipping += toMoney(moneyStr(p.shippingCost));
+          const { vendor, fulfillmentMode, charges: c } = await this.priceGroup(group, t);
           orders.push({
-            vendor_id: p.vendor.id,
-            vendor_name: p.vendor.business_name ?? 'Vendor',
-            fulfillment_mode: p.fulfillmentMode,
-            subtotal: moneyStr(p.subtotal),
-            tax: moneyStr(p.taxAmount),
-            shipping: moneyStr(p.shippingCost),
-            total: moneyStr(p.total),
+            vendor_id: vendor.id,
+            vendor_name: vendor.business_name ?? 'Vendor',
+            fulfillment_mode: fulfillmentMode,
+            subtotal: koboStr(c.subtotal),
+            tax: koboStr(c.tax),
+            shipping: koboStr(c.shipping),
+            total: koboStr(c.total),
           });
         }
+        // Summed as the checkout session sums the orders it creates
+        const sum = sumOrders(
+          orders.map((o) => ({ subtotal: o.subtotal, tax_amount: o.tax, shipping_amount: o.shipping, total_amount: o.total })),
+        );
         return {
           currency: CURRENCY,
-          subtotal: moneyStr(totals.subtotal),
-          tax: moneyStr(totals.tax),
-          shipping: moneyStr(totals.shipping),
-          total: moneyStr(totals.subtotal + totals.tax + totals.shipping),
+          subtotal: sum.subtotal,
+          tax: sum.tax_amount,
+          shipping: sum.shipping_amount,
+          total: sum.total_amount,
           orders,
         };
       },
@@ -482,7 +472,7 @@ export class OrderService {
         );
 
         const groups = this.groupItemsByVendorAndStore(dto.items);
-        const totals = { subtotal: 0, tax: 0, shipping: 0 };
+        const created: OrderModel[] = [];
 
         for (const group of groups) {
           const order = await this.createFulfillmentOrder(
@@ -493,9 +483,7 @@ export class OrderService {
             billingAddress,
             t,
           );
-          totals.subtotal += toMoney(order.subtotal);
-          totals.tax += toMoney(order.tax_amount);
-          totals.shipping += toMoney(order.shipping_amount);
+          created.push(order);
 
           await this.linkReservationsToOrderItems(
             order.id,
@@ -504,18 +492,7 @@ export class OrderService {
           );
         }
 
-        await this.checkoutSessionRepo.updateWithTransaction(
-          session.id,
-          {
-            subtotal: moneyStr(totals.subtotal),
-            tax_amount: moneyStr(totals.tax),
-            shipping_amount: moneyStr(totals.shipping),
-            total_amount: moneyStr(
-              totals.subtotal + totals.tax + totals.shipping,
-            ),
-          },
-          t,
-        );
+        await this.checkoutSessionRepo.updateWithTransaction(session.id, sumOrders(created) as any, t);
 
         return { sessionId: session.id };
       },
@@ -2134,18 +2111,8 @@ export class OrderService {
     billingAddress: AddressSnapshot | null,
     t: Transaction,
   ): Promise<OrderModel> {
-    const {
-      vendor,
-      store,
-      orderItemPayloads,
-      subtotal,
-      taxAmount,
-      shippingCost,
-      platformFee,
-      commissionRate,
-      total,
-      fulfillmentMode,
-    } = await this.priceGroup(group, t);
+    const { vendor, store, orderItemPayloads, charges, commissionRate, fulfillmentMode } =
+      await this.priceGroup(group, t);
     const { vendorId, storeId } = group;
     const buyer = await this.customerContact(customerId, shippingAddress, t);
 
@@ -2157,14 +2124,19 @@ export class OrderService {
         store_id: storeId,
         order_reference: this.generateOrderReference(),
         status: OrderStatusEnum.PENDING_PAYMENT,
-        subtotal: moneyStr(subtotal),
-        tax_amount: moneyStr(taxAmount),
-        shipping_amount: moneyStr(shippingCost),
+        subtotal: koboStr(charges.subtotal),
+        tax_amount: koboStr(charges.tax),
+        shipping_amount: koboStr(charges.shipping),
         handling_fee: '0.00',
         discount_amount: '0.00',
-        platform_fee: moneyStr(platformFee),
+        platform_fee: koboStr(charges.platformFee),
         commission_rate: String(commissionRate),
-        total_amount: moneyStr(total),
+        vat_rate: String(charges.vatRate),
+        platform_fee_bearer: charges.platformFeeBearer,
+        customer_fee_amount: koboStr(charges.customerFee),
+        service_charge_amount: koboStr(charges.serviceCharge),
+        vendor_earnings: koboStr(charges.vendorEarnings),
+        total_amount: koboStr(charges.total),
         amount_paid: '0.00',
         amount_refunded: '0.00',
         currency: CURRENCY,
@@ -2337,21 +2309,29 @@ export class OrderService {
       fulfillmentMode === 'delivery'
         ? this.calculateShipping(totalWeight, items.length)
         : 0;
-    const taxAmount = round2(subtotal * TAX_RATE);
     const commissionRate = commissionRateFor(vendor);
-    const platformFee = round2(subtotal * commissionRate);
-    const total = round2(subtotal + taxAmount + shippingCost);
+    const charges = priceOrder({
+      lines: orderItemPayloads.map((p) => ({ unitPrice: p.unit_price, quantity: p.quantity })),
+      vatRate: TAX_RATE,
+      commissionRate,
+      shipping: shippingCost,
+    });
+    charges.lines.forEach((line, i) => {
+      orderItemPayloads[i].total_price = koboStr(line.totalKobo);
+      orderItemPayloads[i].tax_amount = koboStr(line.taxKobo);
+    });
 
     return {
       vendor,
       store,
       orderItemPayloads,
-      subtotal,
-      taxAmount,
-      shippingCost,
-      platformFee,
+      charges,
+      subtotal: koboToNaira(charges.subtotal),
+      taxAmount: koboToNaira(charges.tax),
+      shippingCost: koboToNaira(charges.shipping),
+      platformFee: koboToNaira(charges.platformFee),
       commissionRate,
-      total,
+      total: koboToNaira(charges.total),
       fulfillmentMode,
     };
   }

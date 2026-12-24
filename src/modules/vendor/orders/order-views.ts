@@ -15,6 +15,9 @@ const omit = (obj: any, keys: readonly string[]) => {
 /** Marketplace and vendor-internal fields on the order itself. */
 const ORDER_PRIVATE = [
   'platform_fee', 'commission_rate', 'internal_notes', 'vendor_notes', 'version',
+  // How the order's money splits between vendor and platform (customers see
+  // only what they pay: customer_fee_amount, service_charge_amount, VAT)
+  'vendor_earnings', 'platform_fee_bearer',
   // A 6-digit handover code is quick to brute-force from its hash (as OrderModel.toJSON)
   'handover_code_hash', 'handover_code_attempts',
 ] as const;
