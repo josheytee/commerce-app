@@ -17,13 +17,13 @@ const ORDER_PRIVATE = [
   'platform_fee', 'commission_rate', 'internal_notes', 'vendor_notes', 'version',
   // How the order's money splits between vendor and platform (customers see
   // only what they pay: customer_fee_amount, service_charge_amount, VAT)
-  'vendor_earnings', 'platform_fee_bearer',
+  'vendor_earnings', 'platform_fee_bearer', 'service_charge_bearer',
   // A 6-digit handover code is quick to brute-force from its hash (as OrderModel.toJSON)
   'handover_code_hash', 'handover_code_attempts',
 ] as const;
 /** Vendor fields for verification and payouts, not for buyers. */
 const VENDOR_PRIVATE = [
-  'tax_id', 'registration_number', 'document_type', 'document_url', 'commission_rate',
+  'tax_id', 'registration_number', 'document_type', 'document_url', 'commission_rate', 'platform_fee_bearer',
   'metadata', 'user_id', 'deleted_at',
 ] as const;
 /** Payment-provider internals and idempotency keys. */
@@ -43,6 +43,8 @@ export function customerOrderView(order: any) {
   const raw = plain(order);
   if (!raw) return raw;
   const o = omit(raw, ORDER_PRIVATE);
+  // A service charge the vendor bore isn't the customer's; they see only what they paid
+  if ('service_charge_amount' in o && raw.service_charge_bearer !== 'customer') o.service_charge_amount = '0.00';
   o.handover_code_active = !!raw.handover_code_hash;
   // Only the customer's own cancellation request is theirs to see
   o.metadata = o.metadata?.cancellation_request
@@ -213,7 +215,12 @@ export function orderInvoice(order: any) {
       discount: money(o.discount_amount),
       shipping: money(o.shipping_amount),
       handling_fee: money(o.handling_fee),
+      // What the customer paid of the platform fee and service charge (0 when the vendor bore them)
+      customer_fee: money(o.customer_fee_amount),
+      service_charge: money(o.service_charge_bearer === 'customer' ? o.service_charge_amount : 0),
       tax: money(o.tax_amount),
+      // VAT rate applied (fraction); null on orders from before it was recorded
+      vat_rate: o.vat_rate == null ? null : Number(o.vat_rate).toFixed(4),
       total: money(o.total_amount),
       amount_paid: money(o.amount_paid),
       amount_refunded: money(o.amount_refunded),

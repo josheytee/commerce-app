@@ -4,7 +4,8 @@ import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
 import { PermissionsGuard } from 'src/modules/user/permission/permissions.guard';
 import { Permissions } from 'src/modules/user/permission/permissions.decorator';
 import { LedgerService } from './ledger.service';
-import { EarningsSummaryQueryDto, LedgerQueryDto, RequestPayoutDto, SetPayoutAccountDto, VendorPayoutQueryDto } from './money.dto';
+import { EarningsSummaryQueryDto, LedgerQueryDto, RequestPayoutDto, SetFeeBearerDto, SetPayoutAccountDto, VendorPayoutQueryDto } from './money.dto';
+import { FeeSettingsService } from './fee-settings.service';
 import { PayoutService } from './payout.service';
 import { PayoutAccountService } from './payout-account.service';
 
@@ -18,7 +19,32 @@ export class VendorMoneyController {
     private readonly ledger: LedgerService,
     private readonly accounts: PayoutAccountService,
     private readonly payouts: PayoutService,
+    private readonly fees: FeeSettingsService,
   ) {}
+
+  @Get('payment-settings')
+  @Permissions('finance:view')
+  @ApiOperation({
+    summary: 'Platform fee, VAT and service charge as they apply to this vendor',
+    description:
+      "The commission rate, who pays it (and whether the vendor may choose), the VAT rate and exemptions, the service " +
+      'charge, and what a ₦10,000 order looks like under each choice.',
+  })
+  paymentSettings(@Param('vendorId', ParseIntPipe) vendorId: number) {
+    return this.fees.forVendor(vendorId);
+  }
+
+  /** Owner only: no @Permissions on a write means owners alone pass. */
+  @Put('payment-settings')
+  @ApiOperation({
+    summary: 'Choose who pays the platform fee (owner only)',
+    description:
+      'vendor: taken out of your earnings. customer: added to the checkout total. null: the platform default. ' +
+      '403 while the platform does not let vendors choose. Applies to orders placed from now on.',
+  })
+  setPaymentSettings(@Param('vendorId', ParseIntPipe) vendorId: number, @Body() dto: SetFeeBearerDto, @Req() req: any) {
+    return this.fees.setVendorBearer(vendorId, dto.platform_fee_bearer ?? null, req.user.id);
+  }
 
   @Get('balance')
   @Permissions('finance:view')

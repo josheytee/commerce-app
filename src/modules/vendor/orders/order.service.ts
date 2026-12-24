@@ -58,7 +58,6 @@ import {
   CountryModel,
   DigitalFileModel,
   SELLING_VENDOR_STATUS,
-  commissionRateFor,
 } from 'src/infrastructure';
 
 import {
@@ -101,7 +100,8 @@ import {
 import { CreateOrderDto, OrderItemDto } from './dto/create-order.dto';
 import { AddressSnapshot } from './dto/address-snapshot.dto';
 import { InventoryReservationService } from '../inventory/inventory-reservation.service';
-import { koboStr, koboToNaira, priceOrder, sumOrders } from 'src/modules/money/financial-calculator';
+import { koboStr, koboToNaira, priceOrder, sumOrders, toKobo } from 'src/modules/money/financial-calculator';
+import { commissionRateOf, isTaxable, loadFeeSettings, platformFeeBearerFor } from 'src/modules/money/fee-settings';
 
 // ============================================================
 // ORDER SERVICE
@@ -123,8 +123,6 @@ const CHECKOUT_TTL_MS = 30 * 60 * 1000;
  * still land before the checkout (and its stock) is released.
  */
 export const CHECKOUT_PAYMENT_GRACE_MS = 15 * 60 * 1000;
-/** VAT rate (fraction). Phase 2 of the fee work moves it into platform settings. */
-const TAX_RATE = 0.075;
 const CURRENCY = 'NGN';
 
 function envAmount(name: string, fallback: number): number {
@@ -161,11 +159,19 @@ export const handoverHash = (orderId: number, code: string) =>
   createHash('sha256').update(`${orderId}:${code}`).digest('hex');
 
 /** POST /orders/checkout/quote (contract C1): money as strings with 2 decimals. */
+/**
+ * What checking out the cart would charge. `customer_fee` (the platform
+ * fee, when the customer pays it) and `service_charge` are only what the
+ * customer pays ("0.00" when the vendor bears them); `vat_rate` is the rate
+ * applied (fraction, "0.0750").
+ */
 export interface CheckoutQuote {
   currency: string;
   subtotal: string;
   tax: string;
   shipping: string;
+  customer_fee: string;
+  service_charge: string;
   total: string;
   orders: Array<{
     vendor_id: number;
@@ -173,7 +179,10 @@ export interface CheckoutQuote {
     fulfillment_mode: string;
     subtotal: string;
     tax: string;
+    vat_rate: string;
     shipping: string;
+    customer_fee: string;
+    service_charge: string;
     total: string;
   }>;
 }
@@ -381,10 +390,15 @@ export class OrderService {
             fulfillment_mode: fulfillmentMode,
             subtotal: koboStr(c.subtotal),
             tax: koboStr(c.tax),
+            vat_rate: c.vatRate.toFixed(4),
             shipping: koboStr(c.shipping),
+            customer_fee: koboStr(c.customerFee),
+            service_charge: koboStr(c.serviceChargeBearer === 'customer' ? c.serviceCharge : 0),
             total: koboStr(c.total),
           });
         }
+        const sumOf = (k: 'customer_fee' | 'service_charge') =>
+          koboStr(orders.reduce((n, o) => n + toKobo(o[k]), 0));
         // Summed as the checkout session sums the orders it creates
         const sum = sumOrders(
           orders.map((o) => ({ subtotal: o.subtotal, tax_amount: o.tax, shipping_amount: o.shipping, total_amount: o.total })),
@@ -394,6 +408,8 @@ export class OrderService {
           subtotal: sum.subtotal,
           tax: sum.tax_amount,
           shipping: sum.shipping_amount,
+          customer_fee: sumOf('customer_fee'),
+          service_charge: sumOf('service_charge'),
           total: sum.total_amount,
           orders,
         };
@@ -2135,6 +2151,7 @@ export class OrderService {
         platform_fee_bearer: charges.platformFeeBearer,
         customer_fee_amount: koboStr(charges.customerFee),
         service_charge_amount: koboStr(charges.serviceCharge),
+        service_charge_bearer: charges.serviceChargeBearer,
         vendor_earnings: koboStr(charges.vendorEarnings),
         total_amount: koboStr(charges.total),
         amount_paid: '0.00',
@@ -2309,12 +2326,21 @@ export class OrderService {
       fulfillmentMode === 'delivery'
         ? this.calculateShipping(totalWeight, items.length)
         : 0;
-    const commissionRate = commissionRateFor(vendor);
+    // Platform fee, VAT and service charge rules in force now; the order
+    // records what was applied, so later changes never touch it.
+    const fees = await loadFeeSettings(t);
+    const commissionRate = commissionRateOf(fees, vendor);
     const charges = priceOrder({
-      lines: orderItemPayloads.map((p) => ({ unitPrice: p.unit_price, quantity: p.quantity })),
-      vatRate: TAX_RATE,
+      lines: orderItemPayloads.map((p) => ({
+        unitPrice: p.unit_price,
+        quantity: p.quantity,
+        taxable: isTaxable(fees, (p.product_variant_snapshot as any)?.product?.product_type, vendor.category_id),
+      })),
+      vatRate: fees.vat.rate,
       commissionRate,
       shipping: shippingCost,
+      platformFeeBearer: platformFeeBearerFor(fees, vendor),
+      serviceCharge: fees.service_charge.enabled ? fees.service_charge : null,
     });
     charges.lines.forEach((line, i) => {
       orderItemPayloads[i].total_price = koboStr(line.totalKobo);

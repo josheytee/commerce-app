@@ -53,6 +53,7 @@ export * from './shipment-events.model';
 export * from './api-client.model';
 export * from './vendor-ledger-entry.model';
 export * from './vendor-payout-account.model';
+export * from './platform-setting.model';
 export * from './vendor-payout.model';
 export * from './notification.model';
 export * from './store-hours.model';

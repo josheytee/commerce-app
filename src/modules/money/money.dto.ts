@@ -2,7 +2,7 @@ import { LedgerEntryType, PayoutStatus } from 'src/infrastructure';
 import { commaList, DAY } from 'src/shared/listing/listing-query';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
-import { IsArray, IsIn, IsInt, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsArray, IsIn, IsInt, IsNumber, IsObject, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 
 export class PageQueryDto {
   @ApiPropertyOptional({ default: 1 })
@@ -170,4 +170,43 @@ export class EarningsSummaryQueryDto {
   @IsInt()
   @Min(1)
   store_id?: number;
+}
+
+/**
+ * Staff: change platform fee, VAT and service charge settings. Send any
+ * part; the rest is kept. Each part is checked as a whole (400 names the
+ * field). Applies to orders placed from now on.
+ */
+export class UpdateFeeSettingsDto {
+  @ApiPropertyOptional({
+    description: 'default_rate, min_rate, max_rate (fractions 0–1), default_bearer (vendor | customer), vendor_can_choose',
+    example: { default_rate: 0.1, min_rate: 0.05, max_rate: 0.2, default_bearer: 'vendor', vendor_can_choose: true },
+  })
+  @IsOptional()
+  @IsObject()
+  platform_fee?: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    description: 'rate (fraction), exempt_product_kinds (physical | digital | service), exempt_category_ids (vendor business categories)',
+    example: { rate: 0.075, exempt_product_kinds: [], exempt_category_ids: [] },
+  })
+  @IsOptional()
+  @IsObject()
+  vat?: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    description: 'enabled, rate (fraction of the subtotal), fixed (naira per order), bearer (vendor | customer)',
+    example: { enabled: false, rate: 0, fixed: 0, bearer: 'customer' },
+  })
+  @IsOptional()
+  @IsObject()
+  service_charge?: Record<string, unknown>;
+}
+
+/** Owner: who pays the platform fee on future orders. */
+export class SetFeeBearerDto {
+  @ApiProperty({ enum: ['vendor', 'customer'], nullable: true, description: 'null: follow the platform default' })
+  @IsOptional()
+  @IsIn(['vendor', 'customer', null])
+  platform_fee_bearer: 'vendor' | 'customer' | null;
 }
