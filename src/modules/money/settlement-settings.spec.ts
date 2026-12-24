@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { addBusinessDays, businessDayOnOrAfter, isBusinessDay, lagosDateOf, lagosMidnight } from './business-days';
+import { instantPayoutFee } from './financial-calculator';
 import { availableAt, defaultSettlementSettings, holdLabel, normaliseSettlementSettings } from './settlement-settings';
 
 const T1 = { hold: { unit: 'business_days' as const, days: 1 }, holidays: [] as string[] };
@@ -68,6 +69,9 @@ describe('settlement settings', () => {
     [{ scheduled_payouts: { enabled: 'yes' } }, 'scheduled_payouts.enabled'],
     [{ payout_account_hold_hours: -1 }, 'payout_account_hold_hours'],
     [{ minimum_payout: 'lots' }, 'minimum_payout'],
+    [{ instant: { enabled: 'on' } }, 'instant.enabled'],
+    [{ instant: { fee_rate: 0.5 } }, 'instant.fee_rate'],
+    [{ instant: { fee_min: 3000, fee_max: 2000 } }, 'instant.fee_min'],
   ])('rejects %j naming %s', (input, field) => {
     let error: unknown;
     try {
@@ -83,5 +87,22 @@ describe('settlement settings', () => {
     expect(holdLabel({ unit: 'business_days', days: 1 })).toBe('1 business day after delivery');
     expect(holdLabel({ unit: 'calendar_days', days: 7 })).toBe('7 days after delivery');
     expect(holdLabel({ unit: 'calendar_days', days: 0 })).toBe('Immediately after delivery');
+  });
+});
+
+describe('instant payouts', () => {
+  const rule = { fee_rate: 0.01, fee_min: 100, fee_max: 2000 };
+
+  it('are off by default, with a 1% fee between ₦100 and ₦2,000', () => {
+    expect(defaultSettlementSettings().instant).toEqual({ enabled: false, ...rule });
+  });
+
+  it('fee: the rate, at least the minimum, at most the maximum, never above the amount (kobo)', () => {
+    expect(instantPayoutFee(5_000_000, rule)).toBe(50_000); // ₦50,000 -> ₦500
+    expect(instantPayoutFee(500_000, rule)).toBe(10_000); // ₦5,000 -> ₦50, raised to ₦100
+    expect(instantPayoutFee(50_000_000, rule)).toBe(200_000); // ₦500,000 -> ₦5,000, capped at ₦2,000
+    expect(instantPayoutFee(5_000, rule)).toBe(5_000); // ₦50 -> the whole amount
+    expect(instantPayoutFee(1_234_567, rule)).toBe(12_346); // half up
+    expect(instantPayoutFee(0, rule)).toBe(0);
   });
 });

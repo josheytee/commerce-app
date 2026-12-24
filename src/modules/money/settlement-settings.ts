@@ -33,6 +33,19 @@ export interface SettlementSettings {
   payout_account_hold_hours: number;
   /** The smallest payout, in naira. */
   minimum_payout: number;
+  /**
+   * Instant payouts: a vendor staff have enabled may ask for their available
+   * balance now, for a fee, instead of waiting for the next scheduled run.
+   * Staff still approve it; it goes to the front of the queue.
+   */
+  instant: {
+    enabled: boolean;
+    /** Fraction of the amount. */
+    fee_rate: number;
+    /** Naira. */
+    fee_min: number;
+    fee_max: number;
+  };
 }
 
 function envNumber(name: string, fallback: number): number {
@@ -66,6 +79,7 @@ export function defaultSettlementSettings(): SettlementSettings {
     scheduled_payouts: { enabled: false },
     payout_account_hold_hours: envNumber('PAYOUT_ACCOUNT_COOLDOWN_HOURS', 24),
     minimum_payout: envNumber('PAYOUT_MINIMUM', 1000),
+    instant: { enabled: false, fee_rate: 0.01, fee_min: 100, fee_max: 2000 },
   };
 }
 
@@ -87,6 +101,7 @@ export function normaliseSettlementSettings(
   const holidays = src.holidays ?? base.holidays;
   const accountHold = src.payout_account_hold_hours ?? base.payout_account_hold_hours;
   const minimum = src.minimum_payout ?? base.minimum_payout;
+  const instant = { ...base.instant, ...(src.instant ?? {}) };
   const bad = (field: string, why: string) => {
     throw new BadRequestException(`${field}: ${why}`);
   };
@@ -107,12 +122,29 @@ export function normaliseSettlementSettings(
     bad('minimum_payout', 'must be between 0 and 10,000,000');
   }
 
+  if (typeof instant.enabled !== 'boolean') bad('instant.enabled', 'must be true or false');
+  if (typeof instant.fee_rate !== 'number' || !Number.isFinite(instant.fee_rate) || instant.fee_rate < 0 || instant.fee_rate > 0.2) {
+    bad('instant.fee_rate', 'must be a fraction between 0 and 0.2');
+  }
+  for (const k of ['fee_min', 'fee_max'] as const) {
+    if (typeof instant[k] !== 'number' || !Number.isFinite(instant[k]) || instant[k] < 0 || instant[k] > 1_000_000) {
+      bad(`instant.${k}`, 'must be between 0 and 1,000,000');
+    }
+  }
+  if (instant.fee_min > instant.fee_max) bad('instant.fee_min', 'must not be above fee_max');
+
   return {
     hold: { unit: hold.unit, days: hold.days },
     holidays: [...new Set(holidays as string[])].sort(),
     scheduled_payouts: { enabled: scheduled.enabled },
     payout_account_hold_hours: accountHold,
     minimum_payout: Math.round(minimum * 100) / 100,
+    instant: {
+      enabled: instant.enabled,
+      fee_rate: Math.round(instant.fee_rate * 10_000) / 10_000,
+      fee_min: Math.round(instant.fee_min * 100) / 100,
+      fee_max: Math.round(instant.fee_max * 100) / 100,
+    },
   };
 }
 

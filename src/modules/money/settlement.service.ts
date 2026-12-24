@@ -108,6 +108,7 @@ export class SettlementService implements OnApplicationBootstrap, OnApplicationS
           ...patch,
           hold: { ...before.hold, ...((patch.hold as object) ?? {}) },
           scheduled_payouts: { ...before.scheduled_payouts, ...((patch.scheduled_payouts as object) ?? {}) },
+          instant: { ...before.instant, ...((patch.instant as object) ?? {}) },
         },
         before,
       );
@@ -145,6 +146,8 @@ export class SettlementService implements OnApplicationBootstrap, OnApplicationS
       next_scheduled_run: s.scheduled_payouts.enabled ? lagosMidnight(await this.nextRunDate(now, s)) : null,
       payout_account_hold_hours: s.payout_account_hold_hours,
       minimum_payout: s.minimum_payout.toFixed(2),
+      /** Whether Ojalanta offers instant payouts at all; each business must also be enabled (see payouts/instant). */
+      instant_offered: s.instant.enabled,
     };
   }
 
@@ -285,7 +288,7 @@ export class SettlementService implements OnApplicationBootstrap, OnApplicationS
    */
   async reconciliation(now = new Date()) {
     const rows = await this.sequelize.query<any>(
-      `SELECT p."id", p."reference", p."vendor_id", p."status", p."amount", p."provider_status", p."provider_amount",
+      `SELECT p."id", p."reference", p."vendor_id", p."status", p."amount", p."fee_amount", p."provider_status", p."provider_amount",
               p."transfer_id", p."reviewed_at",
               COUNT(e."id") FILTER (WHERE e."type" = 'payout')::int AS debits,
               COALESCE(SUM(e."amount") FILTER (WHERE e."type" = 'payout'), 0) AS debited,
@@ -301,7 +304,7 @@ export class SettlementService implements OnApplicationBootstrap, OnApplicationS
                     OR COALESCE(SUM(e."amount") FILTER (WHERE e."type" = 'payout_reversal'), 0) <> p."amount"))
            OR (p."status" NOT IN ('cancelled', 'rejected', 'failed')
                AND COUNT(e."id") FILTER (WHERE e."type" = 'payout_reversal') <> 0)
-           OR (p."status" = 'paid' AND p."provider_amount" IS NOT NULL AND p."provider_amount" <> p."amount")
+           OR (p."status" = 'paid' AND p."provider_amount" IS NOT NULL AND p."provider_amount" <> p."amount" - p."fee_amount")
            OR (p."status" = 'paid' AND p."provider_status" IS NOT NULL AND p."provider_status" <> 'SUCCESSFUL')
            OR (p."status" = 'processing' AND p."reviewed_at" < :dayAgo)
         ORDER BY p."id" DESC
@@ -328,8 +331,9 @@ export class SettlementService implements OnApplicationBootstrap, OnApplicationS
       } else if (r.reversals !== 0) {
         problems.push(`${r.reversals} reversal(s) on a ${r.status} payout (expected none)`);
       }
-      if (r.status === 'paid' && r.provider_amount !== null && Math.abs(Number(r.provider_amount) - amount) > 0.005) {
-        problems.push(`The provider sent ${Number(r.provider_amount).toFixed(2)}, not ${amount.toFixed(2)}`);
+      const sent = amount - Number(r.fee_amount ?? 0);
+      if (r.status === 'paid' && r.provider_amount !== null && Math.abs(Number(r.provider_amount) - sent) > 0.005) {
+        problems.push(`The provider sent ${Number(r.provider_amount).toFixed(2)}, not ${sent.toFixed(2)}`);
       }
       if (r.status === 'paid' && r.provider_status !== null && r.provider_status !== 'SUCCESSFUL') {
         problems.push(`Paid here, but the provider now reports ${r.provider_status}`);
