@@ -49,6 +49,8 @@ export interface FlutterwaveTransfer {
   status: string;
   amount: number;
   currency: string;
+  /** The provider's charge for the transfer, when it reports one. */
+  fee?: number;
   complete_message?: string;
 }
 
@@ -228,6 +230,7 @@ export class FlutterwavePaymentProvider {
       status: String(data.status ?? '').toUpperCase(),
       amount: Number(data.amount),
       currency: String(data.currency ?? '').toUpperCase(),
+      fee: data.fee === undefined || data.fee === null || !Number.isFinite(Number(data.fee)) ? undefined : Number(data.fee),
       complete_message: data.complete_message ?? undefined,
     };
   }

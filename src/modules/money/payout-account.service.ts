@@ -6,15 +6,9 @@ import {
   PaymentProviderError,
 } from 'src/infrastructure/payment/providers/flutterwave.provider';
 import { AuditLogModel, VendorPayoutAccountModel } from 'src/infrastructure';
+import { loadSettlementSettings } from './settlement-settings';
 
 const BANKS_TTL_MS = 6 * 60 * 60 * 1000;
-
-/** Hours after an account change before payouts may go to it. */
-export function payoutAccountCooldownHours(): number {
-  const raw = process.env.PAYOUT_ACCOUNT_COOLDOWN_HOURS;
-  const n = raw === undefined || raw === '' ? 24 : Number(raw);
-  return Number.isFinite(n) && n >= 0 ? n : 24;
-}
 
 export function maskAccountNumber(n: string): string {
   return n.length <= 4 ? n : '*'.repeat(n.length - 4) + n.slice(-4);
@@ -57,7 +51,9 @@ export class PayoutAccountService {
 
   async get(vendorId: number): Promise<PayoutAccountView | null> {
     const account = await VendorPayoutAccountModel.findOne({ where: { vendor_id: vendorId } });
-    return account ? present(account) : null;
+    if (!account) return null;
+    const { payout_account_hold_hours } = await loadSettlementSettings();
+    return present(account, payout_account_hold_hours);
   }
 
   /** The full record, for sending a payout. Not for API output. */
@@ -67,7 +63,8 @@ export class PayoutAccountService {
 
   /**
    * Set the vendor's payout account. The bank must recognise the account;
-   * the holder name is the bank's. Changing it restarts the cooldown.
+   * the holder name is the bank's. Changing it restarts the hold
+   * (settlement setting payout_account_hold_hours).
    */
   async set(vendorId: number, userId: number, bankCode: string, accountNumber: string): Promise<PayoutAccountView> {
     const bank = (await this.banks()).find((b) => b.code === bankCode);
@@ -89,7 +86,8 @@ export class PayoutAccountService {
         transaction: t,
         lock: t.LOCK.UPDATE,
       });
-      const before = existing ? present(existing) : null;
+      const { payout_account_hold_hours: holdHours } = await loadSettlementSettings(t);
+      const before = existing ? present(existing, holdHours) : null;
       const same = existing && existing.bank_code === bankCode && existing.account_number === accountNumber;
       const values = {
         bank_code: bankCode,
@@ -105,7 +103,7 @@ export class PayoutAccountService {
         ? await existing.update(values, { transaction: t })
         : await VendorPayoutAccountModel.create({ vendor_id: vendorId, ...values } as any, { transaction: t });
 
-      const after = present(account);
+      const after = present(account, holdHours);
       if (!same) {
         await AuditLogModel.create(
           {
@@ -129,7 +127,8 @@ export class PayoutAccountService {
   }
 }
 
-export function present(a: VendorPayoutAccountModel): PayoutAccountView {
+/** holdHours: the settlement settings' payout_account_hold_hours. */
+export function present(a: VendorPayoutAccountModel, holdHours: number): PayoutAccountView {
   const changed = new Date(a.changed_at);
   return {
     bank_code: a.bank_code,
@@ -138,6 +137,6 @@ export function present(a: VendorPayoutAccountModel): PayoutAccountView {
     account_name: a.account_name,
     currency: a.currency,
     changed_at: changed,
-    usable_from: new Date(changed.getTime() + payoutAccountCooldownHours() * 3600_000),
+    usable_from: new Date(changed.getTime() + holdHours * 3600_000),
   };
 }

@@ -148,6 +148,12 @@ export const TEMPLATES: Record<string, Template> = {
       `Reference: ${d.reference}`,
     ]),
 
+  'payout.scheduled': (d) =>
+    email(`Payout ${d.reference} requested`, [
+      `Your scheduled payout of ${naira(d.amount)} to ${d.account_name} (${d.bank_name} ${d.account_number}) is waiting for approval.`,
+      `We'll email you when it is sent. Reference: ${d.reference}`,
+    ]),
+
   'payout.failed': (d) =>
     email(`Payout ${d.reference} failed`, [
       `Your payout of ${naira(d.amount)} to ${d.bank_name} ${d.account_number} failed: ${d.reason || 'the bank did not accept it'}.`,

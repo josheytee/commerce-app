@@ -64,6 +64,18 @@ export class AdminPayoutsController {
     return this.payouts.reject(id, req.user.id, dto.reason);
   }
 
+  @Post(':id/retry')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Retry a failed payout (audited)',
+    description:
+      "Creates a new payout request for the same amount (its money went back to the vendor's balance when it failed), " +
+      'with a new reference, to the vendor\'s current account. It still needs approval. Once per failed payout.',
+  })
+  retry(@Param('id', ParseIntPipe) id: number, @Req() req: any) {
+    return this.payouts.retry(id, req.user.id);
+  }
+
   @Post(':id/refresh')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Re-check a processing payout with Flutterwave' })
