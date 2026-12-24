@@ -2,7 +2,7 @@ import { LedgerEntryType, PayoutStatus } from 'src/infrastructure';
 import { commaList, DAY } from 'src/shared/listing/listing-query';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
-import { IsArray, IsIn, IsInt, IsNumber, IsObject, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsArray, IsBoolean, IsIn, IsInt, IsNumber, IsObject, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 
 export class PageQueryDto {
   @ApiPropertyOptional({ default: 1 })
@@ -53,6 +53,28 @@ export class RequestPayoutDto {
   @Min(0.01)
   @Max(100_000_000)
   amount: number;
+}
+
+export class InstantQuoteQueryDto {
+  @ApiPropertyOptional({ example: 25000, description: 'NGN; defaults to the whole available balance' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(100_000_000)
+  amount?: number;
+}
+
+export class SetInstantPayoutsDto {
+  @ApiProperty({ example: true, description: 'Let this business ask for instant payouts' })
+  @IsBoolean()
+  enabled: boolean;
+
+  @ApiPropertyOptional({ example: 'Trusted seller since 2026', description: 'Kept in the audit log' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
 }
 
 export class RejectPayoutDto {
@@ -251,4 +273,14 @@ export class UpdateSettlementSettingsDto {
   @IsOptional()
   @IsNumber()
   minimum_payout?: number;
+
+  @ApiPropertyOptional({
+    description:
+      'Instant payouts: enabled (offered at all; each business must also be enabled), fee_rate (fraction 0–0.2), ' +
+      'fee_min and fee_max (naira). Off by default.',
+    example: { enabled: true, fee_rate: 0.01, fee_min: 100, fee_max: 2000 },
+  })
+  @IsOptional()
+  @IsObject()
+  instant?: Record<string, unknown>;
 }

@@ -1,9 +1,10 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
 import { actorOf } from 'src/modules/admin/audit';
 import { PlatformAdminGuard } from 'src/shared/guards/platform-admin.guard';
-import { UpdateSettlementSettingsDto } from './money.dto';
+import { SetInstantPayoutsDto, UpdateSettlementSettingsDto } from './money.dto';
+import { PayoutService } from './payout.service';
 import { SettlementService } from './settlement.service';
 
 @ApiTags('Admin - Platform settings')
@@ -11,7 +12,10 @@ import { SettlementService } from './settlement.service';
 @UseGuards(TokenAuthGuard, PlatformAdminGuard)
 @Controller('admin')
 export class AdminSettlementController {
-  constructor(private readonly settlement: SettlementService) {}
+  constructor(
+    private readonly settlement: SettlementService,
+    private readonly payouts: PayoutService,
+  ) {}
 
   @Get('settings/settlement')
   @ApiOperation({
@@ -46,6 +50,15 @@ export class AdminSettlementController {
   })
   run(@Req() req: any) {
     return this.settlement.runDaily({ actor: actorOf(req) });
+  }
+
+  @Patch('vendors/:vendorId/instant-payouts')
+  @ApiOperation({
+    summary: 'Let a business ask for instant payouts, or stop it (audited)',
+    description: 'Off for every business by default. Instant payouts must also be on in the settlement settings.',
+  })
+  setInstant(@Param('vendorId', ParseIntPipe) vendorId: number, @Body() dto: SetInstantPayoutsDto, @Req() req: any) {
+    return this.payouts.setInstantEnabled(vendorId, dto.enabled, req.user.id, dto.reason);
   }
 
   @Get('settlement/reconciliation')

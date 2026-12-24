@@ -46,6 +46,17 @@ export function percentOf(amountKobo: number, rate: number): number {
 }
 
 /**
+ * The instant payout fee on `amountKobo`: `rate` of it, at least `min` and
+ * at most `max` naira, and never more than the amount itself. The vendor's
+ * balance is debited the whole amount; the transfer sends amount − fee.
+ */
+export function instantPayoutFee(amountKobo: number, cfg: { fee_rate: number; fee_min: number; fee_max: number }): number {
+  if (!(amountKobo > 0)) return 0;
+  const fee = Math.min(Math.max(percentOf(amountKobo, cfg.fee_rate), toKobo(cfg.fee_min)), toKobo(cfg.fee_max));
+  return Math.min(fee, amountKobo);
+}
+
+/**
  * Split `totalKobo` over lines in proportion to their weights, so the parts
  * add up exactly (largest remainder; ties go to the earlier line).
  */

@@ -15,7 +15,7 @@ export enum PayoutStatus {
 }
 
 /** Who asked for a payout. */
-export type PayoutSource = 'vendor' | 'scheduled' | 'retry';
+export type PayoutSource = 'vendor' | 'scheduled' | 'retry' | 'instant';
 
 export const OPEN_PAYOUT_STATUSES = [PayoutStatus.REQUESTED, PayoutStatus.PROCESSING];
 
@@ -108,6 +108,10 @@ export class VendorPayoutModel extends Model<VendorPayoutModel> {
 
   @Column({ type: DataType.DATE, allowNull: true })
   paid_at: Date | null;
+
+  /** Instant payout fee kept by Ojalanta; the transfer sends amount - fee_amount. 0 otherwise. */
+  @Column({ type: DataType.DECIMAL(14, 2), allowNull: false, defaultValue: 0 })
+  fee_amount: string;
 
   /** What the payment provider last reported: amount sent, its fee, and status. */
   @Column({ type: DataType.DECIMAL(14, 2), allowNull: true })

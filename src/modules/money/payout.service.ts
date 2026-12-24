@@ -7,7 +7,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { randomBytes } from 'crypto';
-import { Op, QueryTypes, Transaction, UniqueConstraintError, WhereOptions } from 'sequelize';
+import { literal, Op, QueryTypes, Transaction, UniqueConstraintError, WhereOptions } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 import {
   AuditLogModel,
@@ -31,6 +31,7 @@ import { assertRange, lagosDayEndDate, lagosDayStartDate, pushRange } from 'src/
 import { NotificationService } from 'src/modules/notifications/notification.service';
 import { maskAccountNumber, PayoutAccountService } from './payout-account.service';
 import { loadSettlementSettings, SettlementSettings } from './settlement-settings';
+import { instantPayoutFee, koboStr, koboToNaira, toKobo } from './financial-calculator';
 
 function assertMinimum(amount: number, minimum: number) {
   if (!(amount >= minimum) || !(amount > 0)) {
@@ -53,8 +54,12 @@ export interface PayoutView {
   bank_name: string;
   account_number: string; // masked
   account_name: string;
-  /** vendor (requested by the vendor), scheduled (the daily run) or retry (staff retried a failed payout). */
+  /** vendor (requested by the vendor), scheduled (the daily run), retry (staff retried a failed payout) or instant. */
   source: PayoutSource;
+  /** The instant payout fee kept by Ojalanta (0.00 otherwise). */
+  fee_amount: string;
+  /** What reaches the bank account: amount - fee_amount. */
+  net_amount: string;
   retry_of: number | null;
   rejection_reason: string | null;
   failure_reason: string | null;
@@ -165,11 +170,120 @@ export class PayoutService {
     }
   }
 
+  /**
+   * Whether the vendor can have an instant payout now, why not if not, and
+   * what it would cost. `amount` defaults to the whole available balance.
+   * Only money already available can go: instant skips the wait for the
+   * next scheduled run, not the hold after delivery.
+   */
+  async instantQuote(vendorId: number, amount?: number, t?: Transaction): Promise<InstantQuote> {
+    const settings = await loadSettlementSettings(t);
+    const vendor = await VendorModel.findByPk(vendorId, {
+      attributes: ['id', 'status', 'instant_payouts_enabled'],
+      transaction: t,
+    });
+    if (!vendor) throw new NotFoundException(`Vendor ${vendorId} not found`);
+    const balance = await this.ledger.balance(vendorId, t);
+    const available = Math.max(0, Number(balance.available));
+    const requested = amount ?? available;
+    const reasons: string[] = [];
+
+    if (!settings.instant.enabled) reasons.push('Ojalanta is not offering instant payouts at the moment');
+    else if (!vendor.instant_payouts_enabled) reasons.push('Instant payouts are not turned on for your business; ask Ojalanta');
+    if (vendor.status !== 'active') reasons.push(`Your business is ${vendor.status}`);
+
+    const account = await this.accounts.findRaw(vendorId, t);
+    if (!account) reasons.push('Add a payout bank account first');
+    else {
+      const usableFrom = new Date(account.changed_at).getTime() + settings.payout_account_hold_hours * 3600_000;
+      if (usableFrom > Date.now()) {
+        reasons.push(`Your payout account changed recently; payouts to it open at ${new Date(usableFrom).toISOString()}`);
+      }
+    }
+    const open = await VendorPayoutModel.findOne({
+      where: { vendor_id: vendorId, status: OPEN_PAYOUT_STATUSES },
+      attributes: ['id', 'reference'],
+      transaction: t,
+    });
+    if (open) reasons.push(`A payout (${open.reference}) is already in progress`);
+    const inFlight = await this.refundsInFlight(vendorId, t);
+    if (inFlight > 0) reasons.push(`${inFlight} refund${inFlight === 1 ? ' is' : 's are'} in progress on your orders`);
+
+    const feeKobo = instantPayoutFee(toKobo(requested), settings.instant);
+    if (requested > available) reasons.push(`Only NGN ${available.toFixed(2)} is available now`);
+    else if (requested < settings.minimum_payout || !(requested > 0)) {
+      reasons.push(`The smallest payout is NGN ${settings.minimum_payout.toLocaleString('en-NG')}`);
+    } else if (feeKobo >= toKobo(requested)) reasons.push('The amount does not cover the instant payout fee');
+
+    return {
+      offered: settings.instant.enabled,
+      enabled_for_you: !!vendor.instant_payouts_enabled,
+      eligible: reasons.length === 0,
+      reasons,
+      amount: requested.toFixed(2),
+      fee: koboStr(feeKobo),
+      you_receive: koboStr(Math.max(0, toKobo(requested) - feeKobo)),
+      available: available.toFixed(2),
+      fee_rule: { ...settings.instant },
+      minimum_payout: settings.minimum_payout.toFixed(2),
+      next_release: balance.next_release,
+    };
+  }
+
+  /**
+   * Owner: ask for available money now, for the instant fee. Staff still
+   * approve it; it is listed ahead of the other requests.
+   */
+  async requestInstant(vendorId: number, userId: number, amount: number): Promise<PayoutView> {
+    try {
+      return await this.sequelize.transaction(async (t) => {
+        await VendorModel.findByPk(vendorId, { attributes: ['id'], transaction: t, lock: t.LOCK.UPDATE });
+        const quote = await this.instantQuote(vendorId, amount, t);
+        if (!quote.eligible) throw new ConflictException(quote.reasons.join('. '));
+        const settings = await loadSettlementSettings(t);
+        const payout = await this.createRequest(
+          vendorId,
+          amount,
+          { userId, source: 'instant', feeKobo: toKobo(quote.fee) },
+          settings,
+          t,
+        );
+        await this.audit(userId, 'payout.instant_request', payout, t, { fee: payout.fee_amount });
+        return present(payout);
+      });
+    } catch (error) {
+      throw openPayoutConflict(error);
+    }
+  }
+
+  /** Staff: let a vendor ask for instant payouts, or stop them (audited). */
+  async setInstantEnabled(vendorId: number, enabled: boolean, adminId: number, reason?: string) {
+    await this.sequelize.transaction(async (t) => {
+      const vendor = await VendorModel.findByPk(vendorId, { transaction: t, lock: t.LOCK.UPDATE });
+      if (!vendor) throw new NotFoundException(`Vendor ${vendorId} not found`);
+      const before = vendor.instant_payouts_enabled;
+      if (before === enabled) return;
+      await vendor.update({ instant_payouts_enabled: enabled } as any, { transaction: t });
+      await AuditLogModel.create(
+        {
+          user_id: adminId,
+          action: 'vendor.instant_payouts',
+          entity: 'vendor',
+          entity_id: vendorId,
+          old_values: { instant_payouts_enabled: before },
+          new_values: { instant_payouts_enabled: enabled, reason: reason?.trim() || null },
+        } as any,
+        { transaction: t },
+      );
+    });
+    return { vendor_id: vendorId, instant_payouts_enabled: enabled };
+  }
+
   /** Reserve the amount and create the request. The caller holds the vendor's lock. */
   private async createRequest(
     vendorId: number,
     amount: number,
-    by: { userId: number | null; source: PayoutSource; retryOf?: number },
+    by: { userId: number | null; source: PayoutSource; retryOf?: number; feeKobo?: number },
     settings: SettlementSettings,
     t: Transaction,
   ): Promise<VendorPayoutModel> {
@@ -207,6 +321,7 @@ export class PayoutService {
         requested_by: by.userId,
         source: by.source,
         retry_of: by.retryOf ?? null,
+        fee_amount: koboStr(by.feeKobo ?? 0),
       } as any,
       { transaction: t },
     );
@@ -260,7 +375,11 @@ export class PayoutService {
     const { rows, count } = await VendorPayoutModel.findAndCountAll({
       where,
       include: [{ model: VendorModel, attributes: ['id', 'business_name', 'status'] }],
-      order: [['id', 'DESC']],
+      // Instant payouts waiting for approval jump the queue.
+      order: [
+        [literal(`CASE WHEN "VendorPayoutModel"."source" = 'instant' AND "VendorPayoutModel"."status" = 'requested' THEN 0 ELSE 1 END`), 'ASC'],
+        ['id', 'DESC'],
+      ],
       offset: (page - 1) * limit,
       limit,
     });
@@ -296,8 +415,15 @@ export class PayoutService {
         GROUP BY 1 ORDER BY 1`,
       { replacements: { vendorId: q.vendor_id ?? null }, type: QueryTypes.SELECT },
     );
+    const [fees] = await this.sequelize.query<{ instant_fees: string; instant_paid: number }>(
+      `SELECT COALESCE(SUM(p."fee_amount"), 0) AS instant_fees, count(*)::int AS instant_paid
+         FROM "vendor_payouts" p WHERE ${where.join(' AND ')} AND p."status" = 'paid' AND p."source" = 'instant'`,
+      { replacements: r, type: QueryTypes.SELECT },
+    );
     const r2 = (v: string | number) => Math.round(Number(v) * 100) / 100;
     return {
+      /** Instant payout fees kept by Ojalanta on payouts paid (requested in the period). */
+      instant_fees: { count: fees?.instant_paid ?? 0, amount: r2(fees?.instant_fees ?? 0) },
       by_status: rows.map((x) => ({ status: x.status, currency: x.currency, count: x.count, amount: r2(x.amount) })),
       owed: owed.map((x) => ({ currency: x.currency, available: r2(x.available), pending: r2(x.pending) })),
     };
@@ -407,7 +533,7 @@ export class PayoutService {
     try {
       transfer = await this.flutterwave.createTransfer({
         reference: payout.reference,
-        amount: Number(payout.amount),
+        amount: koboToNaira(netKobo(payout)),
         currency: payout.currency,
         bankCode: payout.bank_code,
         accountNumber: payout.account_number,
@@ -489,8 +615,9 @@ export class PayoutService {
         return present(payout);
       }
 
-      if (transfer.amount !== undefined && Math.abs(transfer.amount - Number(payout.amount)) > 0.005) {
-        this.logger.error(`Payout ${payout.reference}: transfer amount ${transfer.amount} != ${payout.amount}`);
+      const sent = koboStr(netKobo(payout));
+      if (transfer.amount !== undefined && Math.abs(transfer.amount - Number(sent)) > 0.005) {
+        this.logger.error(`Payout ${payout.reference}: transfer amount ${transfer.amount} != ${sent}`);
       }
 
       if (transfer.status === 'SUCCESSFUL') {
@@ -592,6 +719,29 @@ export class PayoutService {
   }
 }
 
+/** What the transfer sends: the payout amount less the instant fee. */
+export function netKobo(p: Pick<VendorPayoutModel, 'amount' | 'fee_amount'>): number {
+  return toKobo(p.amount) - toKobo(p.fee_amount ?? 0);
+}
+
+export interface InstantQuote {
+  /** Ojalanta offers instant payouts at all. */
+  offered: boolean;
+  /** Staff turned them on for this business. */
+  enabled_for_you: boolean;
+  eligible: boolean;
+  /** Why not, in words for the vendor; empty when eligible. */
+  reasons: string[];
+  amount: string;
+  fee: string;
+  you_receive: string;
+  available: string;
+  fee_rule: { enabled: boolean; fee_rate: number; fee_min: number; fee_max: number };
+  minimum_payout: string;
+  /** When more money becomes available (the next T+1 or hold release). */
+  next_release: { at: Date; amount: string } | null;
+}
+
 export function present(p: VendorPayoutModel): PayoutView {
   return {
     id: p.id,
@@ -604,6 +754,8 @@ export function present(p: VendorPayoutModel): PayoutView {
     account_number: maskAccountNumber(p.account_number),
     account_name: p.account_name,
     source: p.source ?? 'vendor',
+    fee_amount: koboStr(toKobo(p.fee_amount ?? 0)),
+    net_amount: koboStr(netKobo(p)),
     retry_of: p.retry_of ?? null,
     rejection_reason: p.rejection_reason,
     failure_reason: p.failure_reason,
