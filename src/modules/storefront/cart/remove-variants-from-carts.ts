@@ -3,6 +3,7 @@ import {
   CartItemModel,
   CartModel,
   InventoryReservationModel,
+  ProductVariantModel,
   ServiceBookingModel,
 } from 'src/infrastructure';
 import {
@@ -71,4 +72,30 @@ export async function removeVariantsFromCarts(
 
   await CartItemModel.destroy({ where: { id: itemIds }, transaction: t });
   return itemIds.length;
+}
+
+/**
+ * Lines in a cart whose variant the shop has already removed: carts filled
+ * before removing a variant also cleared it from carts still hold some. The
+ * cart page can't show them (there is no variant to show) and checkout
+ * refuses them, so the customer could neither see nor remove them. Removes
+ * them the same way; returns how many lines went.
+ */
+export async function dropRemovedVariantLines(cartId: number, t: Transaction): Promise<number> {
+  const lines = await CartItemModel.findAll({
+    where: { cart_id: cartId },
+    attributes: ['id', 'variant_id'],
+    include: [
+      {
+        model: ProductVariantModel,
+        as: 'variant',
+        required: false,
+        paranoid: false,
+        attributes: ['id', 'deleted_at'],
+      },
+    ],
+    transaction: t,
+  });
+  const gone = lines.filter((l) => !l.variant || l.variant.deleted_at).map((l) => l.variant_id);
+  return removeVariantsFromCarts([...new Set(gone)], t);
 }

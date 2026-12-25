@@ -1,8 +1,9 @@
 /**
  * A variant the shop removes (a product edit that drops it, or deleting the
  * product) leaves no customer's cart stuck: the line is taken out of open
- * carts and its held stock or time released. A cart that still holds one
- * gets a 400 naming the product at checkout, never "Variant N not found".
+ * carts and its held stock or time released. Lines left from before that
+ * (the cart page can't show them) are cleared when the cart is read or
+ * checked out, never "Variant N not found".
  */
 import * as request from 'supertest';
 import { randomUUID } from 'crypto';
@@ -89,28 +90,42 @@ describe('cart lines of removed variants', () => {
     expect(booking.status).toBe('cancelled');
   });
 
-  it('a cart that still holds a removed variant: quote and checkout 400 naming the product', async () => {
-    const shop = await makeProduct(t.sequelize, { price: 1000, stock: 10 });
+  it('a cart still holding a removed variant (left before that cleanup) clears it; the rest checks out', async () => {
+    const gone = await makeProduct(t.sequelize, { price: 1000, stock: 10 });
+    const kept = await makeProduct(t.sequelize, { price: 2000, stock: 10 });
     const buyer = await makeCustomer(t.sequelize);
-    await add(buyer.customer.id, shop);
-    // As left by an edit made before this fix
-    await m().ProductVariantModel.destroy({ where: { id: shop.variant.id } });
+    await add(buyer.customer.id, gone);
+    await add(buyer.customer.id, kept);
+    // As left by an edit made before removed variants were taken out of carts
+    await m().ProductVariantModel.destroy({ where: { id: gone.variant.id } });
     const token = await login(t.app, buyer.user.email);
 
+    // The quote goes through with only the line the customer can see
     const quote = await call(token, 'post', '/orders/checkout/quote', { shipping_address_id: buyer.address.id });
-    expect(quote.status).toBe(400);
-    expect(quote.body.message).toBe(`${shop.product.name} is no longer available. Remove it from your cart to check out.`);
+    expect(quote.status).toBe(200);
+    expect(quote.body.data.subtotal).toBe('2000.00');
+    const lines = await linesOf(buyer.customer.id);
+    expect(lines.map((l: any) => l.variant_id)).toEqual([kept.variant.id]);
 
     const checkout = await call(token, 'post', '/orders/checkout/from-cart', {
       idempotency_key: randomUUID(), shipping_address_id: buyer.address.id,
     });
-    expect(checkout.status).toBe(400);
-    expect(checkout.body.message).toMatch(/no longer available/);
+    expect(checkout.status).toBeLessThan(300);
+  });
 
-    // Removing the line clears it
-    const [line] = await linesOf(buyer.customer.id);
-    const removed = await call(token, 'delete', `/cart/items/${line.id}`);
-    expect(removed.status).toBeLessThan(300);
+  it('reading the cart clears lines of removed variants it could not show', async () => {
+    const gone = await makeProduct(t.sequelize, { price: 1000, stock: 10 });
+    const buyer = await makeCustomer(t.sequelize);
+    await add(buyer.customer.id, gone);
+    await m().ProductVariantModel.destroy({ where: { id: gone.variant.id } });
+    const token = await login(t.app, buyer.user.email);
+
+    const cart = await http().get('/api/v1/cart').set('Authorization', `Bearer ${token}`);
+    expect(cart.status).toBe(200);
     expect(await linesOf(buyer.customer.id)).toHaveLength(0);
+    // Nothing left to buy: an empty cart, not "no longer available"
+    const quote = await call(token, 'post', '/orders/checkout/quote', { shipping_address_id: buyer.address.id });
+    expect(quote.status).toBe(400);
+    expect(quote.body.message).not.toMatch(/no longer available/);
   });
 });

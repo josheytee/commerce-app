@@ -1,3 +1,4 @@
+import { dropRemovedVariantLines } from 'src/modules/storefront/cart/remove-variants-from-carts';
 import {
   customerActor,
   MovementActor,
@@ -2582,6 +2583,9 @@ export class OrderService {
     if (!cart) {
       throw new BadRequestException('Cart is empty or already converted');
     }
+    // The cart page never showed lines for variants the shop removed; drop
+    // them rather than refuse a cart the customer can't fix.
+    await dropRemovedVariantLines(cart.id, t);
 
     const hydrated = await this.cartRepo.findById(cart.id, {
       transaction: t,
