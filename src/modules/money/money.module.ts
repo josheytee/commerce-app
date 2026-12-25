@@ -9,13 +9,15 @@ import { AdminPayoutsController } from './admin-payouts.controller';
 import { PaymentModule } from 'src/infrastructure/payment/payment.module';
 import { AdminFeeSettingsController } from './admin-fee-settings.controller';
 import { FeeSettingsService } from './fee-settings.service';
+import { AdminSettlementController } from './admin-settlement.controller';
+import { SettlementService } from './settlement.service';
 
 /** Vendor earnings: ledger, balances, payouts. */
 @Global()
 @Module({
   imports: [PaymentModule],
-  controllers: [VendorMoneyController, AdminMoneyController, AdminPayoutsController, AdminFeeSettingsController, BanksController],
-  providers: [LedgerService, PayoutAccountService, PayoutService, FeeSettingsService],
-  exports: [LedgerService, PayoutAccountService, PayoutService, FeeSettingsService],
+  controllers: [VendorMoneyController, AdminMoneyController, AdminPayoutsController, AdminFeeSettingsController, AdminSettlementController, BanksController],
+  providers: [LedgerService, PayoutAccountService, PayoutService, FeeSettingsService, SettlementService],
+  exports: [LedgerService, PayoutAccountService, PayoutService, FeeSettingsService, SettlementService],
 })
 export class MoneyModule {}

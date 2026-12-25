@@ -1,3 +1,4 @@
+import { Op } from 'sequelize';
 import { BelongsTo, Column, DataType, ForeignKey, Model, Table } from 'sequelize-typescript';
 import { VendorModel } from './vendor.model';
 
@@ -12,6 +13,9 @@ export enum PayoutStatus {
   REJECTED = 'rejected',
   CANCELLED = 'cancelled',
 }
+
+/** Who asked for a payout. */
+export type PayoutSource = 'vendor' | 'scheduled' | 'retry' | 'instant';
 
 export const OPEN_PAYOUT_STATUSES = [PayoutStatus.REQUESTED, PayoutStatus.PROCESSING];
 
@@ -32,6 +36,7 @@ export const OPEN_PAYOUT_STATUSES = [PayoutStatus.REQUESTED, PayoutStatus.PROCES
       where: { status: OPEN_PAYOUT_STATUSES },
       name: 'vendor_payouts_one_open_uq',
     },
+    { unique: true, fields: ['retry_of'], where: { retry_of: { [Op.ne]: null } }, name: 'vendor_payouts_retry_of_uq' },
   ],
 })
 export class VendorPayoutModel extends Model<VendorPayoutModel> {
@@ -70,8 +75,21 @@ export class VendorPayoutModel extends Model<VendorPayoutModel> {
   @Column({ type: DataType.STRING(200), allowNull: false })
   account_name: string;
 
-  @Column({ type: DataType.INTEGER, allowNull: false })
-  requested_by: number;
+  /** Null for a payout the scheduled run requested. */
+  @Column({ type: DataType.INTEGER, allowNull: true })
+  requested_by: number | null;
+
+  @Column({ type: DataType.STRING(20), allowNull: false, defaultValue: 'vendor' })
+  source: PayoutSource;
+
+  /** The failed payout this one retries. */
+  @Column({
+    type: DataType.INTEGER,
+    allowNull: true,
+    references: { model: 'vendor_payouts', key: 'id' },
+    onDelete: 'RESTRICT',
+  })
+  retry_of: number | null;
 
   @Column({ type: DataType.INTEGER, allowNull: true })
   reviewed_by: number | null;
@@ -90,4 +108,18 @@ export class VendorPayoutModel extends Model<VendorPayoutModel> {
 
   @Column({ type: DataType.DATE, allowNull: true })
   paid_at: Date | null;
+
+  /** Instant payout fee kept by Ojalanta; the transfer sends amount - fee_amount. 0 otherwise. */
+  @Column({ type: DataType.DECIMAL(14, 2), allowNull: false, defaultValue: 0 })
+  fee_amount: string;
+
+  /** What the payment provider last reported: amount sent, its fee, and status. */
+  @Column({ type: DataType.DECIMAL(14, 2), allowNull: true })
+  provider_amount: string | null;
+
+  @Column({ type: DataType.DECIMAL(14, 2), allowNull: true })
+  provider_fee: string | null;
+
+  @Column({ type: DataType.STRING(20), allowNull: true })
+  provider_status: string | null;
 }

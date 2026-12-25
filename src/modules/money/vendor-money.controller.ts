@@ -4,8 +4,9 @@ import { TokenAuthGuard } from 'src/modules/auth/token-auth.guard';
 import { PermissionsGuard } from 'src/modules/user/permission/permissions.guard';
 import { Permissions } from 'src/modules/user/permission/permissions.decorator';
 import { LedgerService } from './ledger.service';
-import { EarningsSummaryQueryDto, LedgerQueryDto, RequestPayoutDto, SetFeeBearerDto, SetPayoutAccountDto, VendorPayoutQueryDto } from './money.dto';
+import { EarningsSummaryQueryDto, InstantQuoteQueryDto, LedgerQueryDto, RequestPayoutDto, SetFeeBearerDto, SetPayoutAccountDto, VendorPayoutQueryDto } from './money.dto';
 import { FeeSettingsService } from './fee-settings.service';
+import { SettlementService } from './settlement.service';
 import { PayoutService } from './payout.service';
 import { PayoutAccountService } from './payout-account.service';
 
@@ -20,7 +21,12 @@ export class VendorMoneyController {
     private readonly accounts: PayoutAccountService,
     private readonly payouts: PayoutService,
     private readonly fees: FeeSettingsService,
+    private readonly settlement: SettlementService,
   ) {}
+
+  private async paymentSettingsOf(vendorId: number) {
+    return { ...(await this.fees.forVendor(vendorId)), settlement: await this.settlement.forVendor() };
+  }
 
   @Get('payment-settings')
   @Permissions('finance:view')
@@ -28,10 +34,11 @@ export class VendorMoneyController {
     summary: 'Platform fee, VAT and service charge as they apply to this vendor',
     description:
       "The commission rate, who pays it (and whether the vendor may choose), the VAT rate and exemptions, the service " +
-      'charge, and what a ₦10,000 order looks like under each choice.',
+      'charge, what a ₦10,000 order looks like under each choice, and settlement: when earnings become payable, ' +
+      'whether payouts are requested automatically, the account-change hold and the minimum payout.',
   })
   paymentSettings(@Param('vendorId', ParseIntPipe) vendorId: number) {
-    return this.fees.forVendor(vendorId);
+    return this.paymentSettingsOf(vendorId);
   }
 
   /** Owner only: no @Permissions on a write means owners alone pass. */
@@ -42,8 +49,9 @@ export class VendorMoneyController {
       'vendor: taken out of your earnings. customer: added to the checkout total. null: the platform default. ' +
       '403 while the platform does not let vendors choose. Applies to orders placed from now on.',
   })
-  setPaymentSettings(@Param('vendorId', ParseIntPipe) vendorId: number, @Body() dto: SetFeeBearerDto, @Req() req: any) {
-    return this.fees.setVendorBearer(vendorId, dto.platform_fee_bearer ?? null, req.user.id);
+  async setPaymentSettings(@Param('vendorId', ParseIntPipe) vendorId: number, @Body() dto: SetFeeBearerDto, @Req() req: any) {
+    await this.fees.setVendorBearer(vendorId, dto.platform_fee_bearer ?? null, req.user.id);
+    return this.paymentSettingsOf(vendorId);
   }
 
   @Get('balance')
@@ -87,7 +95,7 @@ export class VendorMoneyController {
   @Put('payout-account')
   @ApiOperation({
     summary: 'Set where payouts go (owner only)',
-    description: 'The bank must recognise the account; the holder name comes from the bank. Payouts to a new account wait PAYOUT_ACCOUNT_COOLDOWN_HOURS (default 24).',
+    description: 'The bank must recognise the account; the holder name comes from the bank. Payouts to a new account wait the settlement setting payout_account_hold_hours (default 24).',
   })
   setPayoutAccount(
     @Param('vendorId', ParseIntPipe) vendorId: number,
@@ -111,6 +119,30 @@ export class VendorMoneyController {
   })
   requestPayout(@Param('vendorId', ParseIntPipe) vendorId: number, @Body() dto: RequestPayoutDto, @Req() req: any) {
     return this.payouts.request(vendorId, req.user.id, dto.amount);
+  }
+
+  @Get('payouts/instant')
+  @Permissions('finance:view')
+  @ApiOperation({
+    summary: 'Can this business be paid instantly now, and what would it cost?',
+    description:
+      'eligible, the reasons if not (instant payouts off, not enabled for the business, account changed recently, a ' +
+      'payout or refund in progress, too little available), the fee and what reaches the bank, and next_release: when ' +
+      'more earnings become available. amount defaults to the whole available balance.',
+  })
+  instantQuote(@Param('vendorId', ParseIntPipe) vendorId: number, @Query() q: InstantQuoteQueryDto) {
+    return this.payouts.instantQuote(vendorId, q.amount);
+  }
+
+  @Post('payouts/instant')
+  @ApiOperation({
+    summary: 'Ask for an instant payout of available money (owner only)',
+    description:
+      'Only money already available, for the instant fee (the transfer sends amount - fee). A platform admin still ' +
+      'approves it; it is listed first. 409 with the reasons when not eligible.',
+  })
+  requestInstant(@Param('vendorId', ParseIntPipe) vendorId: number, @Body() dto: RequestPayoutDto, @Req() req: any) {
+    return this.payouts.requestInstant(vendorId, req.user.id, dto.amount);
   }
 
   @Post('payouts/:payoutId/cancel')
