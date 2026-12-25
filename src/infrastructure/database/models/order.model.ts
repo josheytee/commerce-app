@@ -189,6 +189,10 @@ export class OrderModel extends Model<OrderModel> {
   @Column({ type: DataType.DECIMAL(12, 2) })
   service_charge_amount: string;
 
+  /** Who bore the service charge: 'customer' (added to the total) or 'vendor' (out of earnings); null when none. */
+  @Column({ type: DataType.STRING(10), allowNull: true })
+  service_charge_bearer: 'vendor' | 'customer' | null;
+
   /**
    * What the vendor earns from this order before refunds, worked out when it
    * was placed. Null on orders from before it was recorded: those earn

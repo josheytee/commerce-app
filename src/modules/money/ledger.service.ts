@@ -12,16 +12,10 @@ import {
 } from 'src/infrastructure';
 
 import { koboStr, toKobo, vendorPartOf } from './financial-calculator';
+import { availableAt, holdLabel, HoldUnit, loadSettlementSettings } from './settlement-settings';
 
-const DAY = 86_400_000;
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const money = (n: number) => round2(n).toFixed(2);
-
-/** PAYOUT_HOLD_DAYS (default 7): days after delivery before a sale can be paid out. */
-export function payoutHoldDays(): number {
-  const n = Number(process.env.PAYOUT_HOLD_DAYS);
-  return Number.isFinite(n) && n >= 0 ? n : 7;
-}
 
 
 export interface VendorBalance {
@@ -34,7 +28,12 @@ export interface VendorBalance {
   /** available + pending. */
   total: string;
   commission_rate: number;
+  /** Days in the hold for new earnings (see hold.unit). */
   hold_days: number;
+  /** The hold for earnings credited from now on; entries already credited keep their own date. */
+  hold: { unit: HoldUnit; days: number; label: string };
+  /** The next pending earnings to become available, or null when nothing is pending. */
+  next_release: { at: Date; amount: string } | null;
 }
 
 @Injectable()
@@ -62,7 +61,7 @@ export class LedgerService {
         amount: koboStr(amount),
         currency: order.currency ?? 'NGN',
         order_id: order.id,
-        available_at: new Date(Date.now() + payoutHoldDays() * DAY),
+        available_at: availableAt(new Date(), await loadSettlementSettings(t)),
         description: `Order ${order.order_reference}`,
       } as any,
       { transaction: t },
@@ -134,6 +133,16 @@ export class LedgerService {
     })) as any[];
     const available = Number(row?.available ?? 0);
     const pending = Number(row?.pending ?? 0);
+    const next = (await VendorLedgerEntryModel.findAll({
+      where: { vendor_id: vendorId, available_at: { [Op.gt]: literal('NOW()') } },
+      attributes: ['available_at', [fn('SUM', literal('"amount"')), 'amount']],
+      group: ['available_at'],
+      order: [['available_at', 'ASC']],
+      limit: 1,
+      raw: true,
+      transaction: t,
+    })) as any[];
+    const { hold } = await loadSettlementSettings(t);
     return {
       vendor_id: vendorId,
       currency: 'NGN',
@@ -141,7 +150,9 @@ export class LedgerService {
       pending: money(pending),
       total: money(available + pending),
       commission_rate: commissionRateFor(vendor),
-      hold_days: payoutHoldDays(),
+      hold_days: hold.days,
+      hold: { ...hold, label: holdLabel(hold) },
+      next_release: next[0] ? { at: new Date(next[0].available_at), amount: money(Number(next[0].amount)) } : null,
     };
   }
 
