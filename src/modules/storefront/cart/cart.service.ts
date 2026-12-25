@@ -35,6 +35,7 @@ import {
   ProductTypeEnum,
 } from 'src/shared';
 import { AddToCartDto } from './dto/create-cart.dto';
+import { dropRemovedVariantLines } from './remove-variants-from-carts';
 import { UpdateCartDto } from './dto/update-cart.dto';
 import { InventoryService } from 'src/modules/vendor/inventory/inventory.service';
 import { BookingService } from 'src/modules/bookings/booking.service';
@@ -280,6 +281,9 @@ export class CartService {
         transaction: options.t,
       } as any);
     }
+    // Lines for variants the shop removed can't be shown or bought: clear them first
+    const activeId = await this.cartRepo.activeCartId(customerId);
+    if (activeId) await this.sequelize.transaction((t) => dropRemovedVariantLines(activeId, t));
     return this.cartRepo.findActiveCart(customerId);
   }
 
