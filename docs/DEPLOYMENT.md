@@ -124,6 +124,7 @@ These run inside the API process, on timers:
 | `checkout-expiry` | 60 s | Expires unpaid checkouts, releases stock, recovers late payments |
 | `booking-reminders` | 10 min | Day-ahead appointment reminders, once each |
 | `delivery-auto-confirm` | 1 h | Confirms deliveries the customer never confirmed |
+| `settlement` | 1 h | The scheduled payout run (once per Lagos business day, when on) and a re-check of payouts processing for over 30 min |
 
 - A failed run is logged (`Jobs` logger) and retried on the next tick; it no
   longer crashes the API.
@@ -134,6 +135,34 @@ These run inside the API process, on timers:
 - **Keep `numInstances: 1`.** The email outbox is safe on several instances,
   but the other sweeps haven't been checked for that yet. To scale the web
   tier, first move the jobs to a separate Render worker.
+
+## Fees, settlement and payouts
+
+Staff set these in Shop Admin (Platform → Fees & settlement); they are
+stored in `platform_settings` and every change is audited. Until staff save
+anything, the defaults match how things worked before:
+
+| Setting | Default | Notes |
+|---|---|---|
+| Platform fee | `PLATFORM_COMMISSION_RATE`, the business pays | Businesses may choose only if staff allow it |
+| VAT | 7.5% on everything | Exemptions by product kind or business category |
+| Service charge | Off | |
+| Hold after delivery | `PAYOUT_HOLD_DAYS` calendar days (7) | T+1 = 1 business day (Lagos; weekends and the holiday list skipped) |
+| Scheduled payouts | Off | Requests only: staff approve each payout |
+| Account-change hold | `PAYOUT_ACCOUNT_COOLDOWN_HOURS` (24) | |
+| Minimum payout | `PAYOUT_MINIMUM` (₦1,000) | |
+| Instant payouts | Off, and off for every business | Fee 1%, min ₦100, max ₦2,000; staff approve each |
+
+The env variables only give the starting values; once staff save settings,
+the saved values win. Orders keep the charges they were placed with, and
+ledger entries keep their release date, whatever changes later.
+
+Payouts go through the Flutterwave transfers API. The `transfer.completed`
+webhook must be configured (it uses `FLUTTERWAVE_SECRET_HASH`), and the
+Flutterwave balance must cover approved payouts. An instant payout sends the
+amount less its fee. Check `admin/settlement/reconciliation` (Shop Admin:
+Settlement → Check payouts) for payouts whose ledger entries or provider
+report don't add up.
 
 ## Refunds and payment problems
 
