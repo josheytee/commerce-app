@@ -44,6 +44,14 @@ export class SectionModel extends Model<SectionModel> {
   @Column
   is_active: boolean;
 
+  /** Label on product cards (at most two per card, in section order). */
+  @Column({ type: DataType.BOOLEAN, allowNull: false, defaultValue: false })
+  show_on_cards: boolean;
+
+  /** A block on the vendor page and its own page (/vendor/:slug/sections/:section). */
+  @Column({ type: DataType.BOOLEAN, allowNull: false, defaultValue: true })
+  show_on_storefront: boolean;
+
   @Column
   meta_title: string;
 

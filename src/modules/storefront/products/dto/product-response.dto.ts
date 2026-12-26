@@ -443,6 +443,12 @@ export class ProductResponseDto {
     section: SectionDto | null;
 
     @ApiPropertyOptional({
+        description: "Labels for the card: the product's sections that show on cards, at most two, in the vendor's section order, with the path of each section's page",
+        example: [{ id: 12, name: 'New Arrivals', slug: 'new-arrivals', path: '/vendor/mama-put/sections/new-arrivals' }],
+    })
+    sections?: { id: number; name: string; slug: string; path: string }[];
+
+    @ApiPropertyOptional({
         type: VendorDto,
         description: 'Product vendor information',
     })

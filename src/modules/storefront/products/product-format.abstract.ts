@@ -139,6 +139,8 @@ export abstract class ProductFormat {
 
             // Relations
             section: this.formatSection(product.section),
+            // Labels for the card: sections the vendor shows on cards (at most two, in order)
+            sections: ((product as any).get?.('card_sections') ?? []) as { id: number; name: string; slug: string; path: string }[],
             store: this.formatStore(product.store),
             vendor: this.formatVendor(product.vendor),
             variants: formattedVariants,

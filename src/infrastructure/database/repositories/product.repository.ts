@@ -3,7 +3,8 @@ import { resolveOldSlug } from 'src/modules/public-links/public-slug';
 import { Injectable } from '@nestjs/common';
 import { categoryAndChildrenSql } from '../category-scope';
 import { InjectModel } from '@nestjs/sequelize';
-import { Op, QueryTypes, Transaction } from 'sequelize';
+import { Op, QueryTypes, Transaction, literal } from 'sequelize';
+import { MAX_CARD_SECTIONS } from 'src/modules/vendor/store-section/section-sql';
 import { Sequelize } from 'sequelize-typescript';
 import {
     ProductModel,
@@ -66,6 +67,8 @@ interface ProductFilterOptions {
     offset?: number;
     fields?: string[];
     include?: string[];
+    /** With sortBy 'section': order by this section's positions. */
+    sectionId?: number;
 }
 
 @Injectable()
@@ -130,14 +133,21 @@ export class ProductRepository extends BaseRepository<ProductModel> {
     async findProductsWithFilters(
         options: ProductFilterOptions,
     ): Promise<{ rows: ProductModel[]; count: number }> {
-        const { where, sortBy, sortOrder, limit, offset, fields, include } =
+        const { where, sortBy, sortOrder, limit, offset, fields, include, sectionId } =
             options;
 
         // Build WHERE clause
         const whereClause = this.buildWhereClause(where);
 
         // Build ORDER clause
-        const orderClause = this.buildOrderClause(sortBy, sortOrder);
+        // The vendor's order within a section, then newest
+        const orderClause =
+            sortBy === 'section' && sectionId
+                ? [
+                      [literal(`(SELECT sp."sort_order" FROM "section_products" sp WHERE sp."section_id" = ${Number(sectionId)} AND sp."product_id" = "ProductModel"."id")`), 'ASC'],
+                      ['id', 'ASC'],
+                  ]
+                : this.buildOrderClause(sortBy === 'section' ? 'created_at' : sortBy, sortOrder);
 
         // Build SELECT clause (field selection)
         const attributes = this.buildSelectClause(fields);
@@ -145,7 +155,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
         // Build INCLUDE clause (relations)
         const includeClause = this.buildIncludeClause(include);
 
-        return this.productModel.findAndCountAll({
+        const result = await this.productModel.findAndCountAll({
             where: whereClause,
             attributes,
             order: orderClause,
@@ -155,6 +165,50 @@ export class ProductRepository extends BaseRepository<ProductModel> {
             distinct: true,
             subQuery: false,
         });
+        await this.attachCardSections(result.rows);
+        return result;
+    }
+
+    /**
+     * Section labels for product cards: each product's active sections that
+     * show on cards, in section order, at most MAX_CARD_SECTIONS, with the
+     * path of the section's page on the vendor's shop. ?store= is added only
+     * when another of the business's stores has a section with that slug.
+     * Set as card_sections; ProductFormat reads it.
+     */
+    async attachCardSections(products: ProductModel[]): Promise<void> {
+        if (!products.length) return;
+        const ids = products.map((p) => p.id);
+        const rows = await this.productModel.sequelize!.query<{
+            product_id: number; id: number; name: string; slug: string; path: string;
+        }>(
+            `SELECT * FROM (
+               SELECT sp."product_id", s."id", s."name", s."slug",
+                      '/vendor/' || v."slug" || '/sections/' || s."slug" ||
+                        CASE WHEN EXISTS (
+                          SELECT 1 FROM "sections" s2 JOIN "stores" st2 ON st2."id" = s2."store_id"
+                           WHERE st2."vendor_id" = st."vendor_id" AND s2."slug" = s."slug" AND s2."id" <> s."id"
+                             AND s2."deleted_at" IS NULL AND st2."deleted_at" IS NULL
+                        ) THEN '?store=' || st."slug" ELSE '' END AS path,
+                      ROW_NUMBER() OVER (PARTITION BY sp."product_id" ORDER BY s."sort_order", s."name", s."id") AS n
+                 FROM "section_products" sp
+                 JOIN "sections" s ON s."id" = sp."section_id"
+                 JOIN "stores" st ON st."id" = s."store_id"
+                 JOIN "vendors" v ON v."id" = st."vendor_id"
+                WHERE sp."product_id" IN (:ids)
+                  AND s."deleted_at" IS NULL AND s."is_active" = true AND s."show_on_cards" = true
+                  AND v."slug" IS NOT NULL
+             ) x WHERE x.n <= :max
+             ORDER BY x."product_id", x.n`,
+            { replacements: { ids, max: MAX_CARD_SECTIONS }, type: QueryTypes.SELECT },
+        );
+        const byProduct = new Map<number, { id: number; name: string; slug: string; path: string }[]>();
+        for (const r of rows) {
+            const list = byProduct.get(r.product_id) ?? [];
+            list.push({ id: r.id, name: r.name, slug: r.slug, path: r.path });
+            byProduct.set(r.product_id, list);
+        }
+        for (const p of products) p.setDataValue('card_sections' as any, byProduct.get(p.id) ?? []);
     }
 
     // ==================== WHERE CLAUSE BUILDER ====================
@@ -182,6 +236,14 @@ export class ProductRepository extends BaseRepository<ProductModel> {
         // Exactly these products (a customer's wishlist)
         if (conditions.ids) {
             where[Op.and] = [...(where[Op.and] ?? []), { id: { [Op.in]: conditions.ids } }];
+        }
+
+        // In a section or collection (any membership), while the section is active
+        if (conditions.inSection) {
+            where[Op.and] = [
+                ...(where[Op.and] ?? []),
+                literal(`"ProductModel"."id" IN (SELECT sp."product_id" FROM "section_products" sp JOIN "sections" s ON s."id" = sp."section_id" WHERE sp."section_id" = ${Number(conditions.inSection)} AND s."is_active" = true AND s."deleted_at" IS NULL)`),
+            ];
         }
 
         // Category
