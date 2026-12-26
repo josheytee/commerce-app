@@ -37,7 +37,6 @@ import {
   CheckoutQuoteDto,
   CreateOrderDirectDto,
   CreateOrderFromCartDto,
-  CreateOrderItemReviewDto,
   PaginationQueryDto,
   RequestCancellationDto,
   SearchOrdersQueryDto,
@@ -384,35 +383,5 @@ export class CustomerOrderController {
     return item;
   }
 
-  // ============================================================
-  // REVIEWS
-  // ============================================================
-
-  @Post(':id/items/:itemId/review')
-  @ApiOperation({ summary: 'Review a delivered order item (not available yet: 501)' })
-  @ApiResponse({ status: 501, description: 'Reviews are not available yet; nothing is saved' })
-  async addReview(
-    @Req() req: AuthenticatedRequest,
-    @Param('id', ParseIntPipe) id: number,
-    @Param('itemId', ParseIntPipe) itemId: number,
-    @Body() dto: CreateOrderItemReviewDto,
-  ): Promise<never> {
-    const customerId = requireCustomerId(req);
-
-    // 404 for someone else's order or item; then 501: reviews are not built yet
-    const order = await this.orderService.findOneByCustomerId(customerId, id);
-    if (!order) {
-      throw new NotFoundException(`Order ${id} not found`);
-    }
-    const item = await this.orderService.getOrderItem(itemId);
-    if (!item || item.order_id !== id) {
-      throw new NotFoundException(`Item ${itemId} not found in order ${id}`);
-    }
-
-    return this.orderService.addOrderItemReview(itemId, customerId, {
-      rating: dto.rating,
-      title: dto.title,
-      content: dto.content,
-    });
-  }
+  // Reviews: see src/modules/reviews (POST /orders/:id/items/:itemId/review).
 }

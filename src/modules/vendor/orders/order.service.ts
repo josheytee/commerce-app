@@ -1,3 +1,4 @@
+import { dropRemovedVariantLines } from 'src/modules/storefront/cart/remove-variants-from-carts';
 import {
   customerActor,
   MovementActor,
@@ -15,7 +16,6 @@ import {
   Injectable,
   Logger,
   NotFoundException,
-  NotImplementedException,
 } from '@nestjs/common';
 import { Transaction, Op, WhereOptions, literal } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
@@ -58,7 +58,6 @@ import {
   CountryModel,
   DigitalFileModel,
   SELLING_VENDOR_STATUS,
-  commissionRateFor,
 } from 'src/infrastructure';
 
 import {
@@ -101,6 +100,8 @@ import {
 import { CreateOrderDto, OrderItemDto } from './dto/create-order.dto';
 import { AddressSnapshot } from './dto/address-snapshot.dto';
 import { InventoryReservationService } from '../inventory/inventory-reservation.service';
+import { koboStr, koboToNaira, priceOrder, sumOrders, toKobo } from 'src/modules/money/financial-calculator';
+import { commissionRateOf, isTaxable, loadFeeSettings, platformFeeBearerFor } from 'src/modules/money/fee-settings';
 
 // ============================================================
 // ORDER SERVICE
@@ -122,7 +123,6 @@ const CHECKOUT_TTL_MS = 30 * 60 * 1000;
  * still land before the checkout (and its stock) is released.
  */
 export const CHECKOUT_PAYMENT_GRACE_MS = 15 * 60 * 1000;
-const TAX_RATE = 0.075;
 const CURRENCY = 'NGN';
 
 function envAmount(name: string, fallback: number): number {
@@ -159,11 +159,19 @@ export const handoverHash = (orderId: number, code: string) =>
   createHash('sha256').update(`${orderId}:${code}`).digest('hex');
 
 /** POST /orders/checkout/quote (contract C1): money as strings with 2 decimals. */
+/**
+ * What checking out the cart would charge. `customer_fee` (the platform
+ * fee, when the customer pays it) and `service_charge` are only what the
+ * customer pays ("0.00" when the vendor bears them); `vat_rate` is the rate
+ * applied (fraction, "0.0750").
+ */
 export interface CheckoutQuote {
   currency: string;
   subtotal: string;
   tax: string;
   shipping: string;
+  customer_fee: string;
+  service_charge: string;
   total: string;
   orders: Array<{
     vendor_id: number;
@@ -171,7 +179,10 @@ export interface CheckoutQuote {
     fulfillment_mode: string;
     subtotal: string;
     tax: string;
+    vat_rate: string;
     shipping: string;
+    customer_fee: string;
+    service_charge: string;
     total: string;
   }>;
 }
@@ -302,7 +313,7 @@ export class OrderService {
         }
 
         const groups = this.groupCartItemsByVendorAndStore(cart.items);
-        const totals = { subtotal: 0, tax: 0, shipping: 0 };
+        const created: OrderModel[] = [];
         for (const group of groups) {
           const order = await this.createFulfillmentOrder(
             session.id,
@@ -312,22 +323,11 @@ export class OrderService {
             billingAddress,
             t,
           );
-          totals.subtotal += toMoney(order.subtotal);
-          totals.tax += toMoney(order.tax_amount);
-          totals.shipping += toMoney(order.shipping_amount);
+          created.push(order);
         }
 
-        await session.update(
-          {
-            subtotal: moneyStr(totals.subtotal),
-            tax_amount: moneyStr(totals.tax),
-            shipping_amount: moneyStr(totals.shipping),
-            total_amount: moneyStr(
-              totals.subtotal + totals.tax + totals.shipping,
-            ),
-          },
-          { transaction: t },
-        );
+        // The session charges exactly what its orders add up to
+        await session.update(sumOrders(created), { transaction: t });
 
         await cart.update(
           { status: CartStatusEnum.CONVERTED },
@@ -381,30 +381,36 @@ export class OrderService {
       async (t) => {
         const cart = await this.loadActiveCartForCheckout(customerId, t, false);
         this.assertCartCanCheckOut(cart, shippingAddress);
-        const totals = { subtotal: 0, tax: 0, shipping: 0 };
         const orders: CheckoutQuote['orders'] = [];
         for (const group of this.groupCartItemsByVendorAndStore(cart.items)) {
-          const p = await this.priceGroup(group, t);
-          // Summed as stored (2 decimals), as the checkout session sums its orders
-          totals.subtotal += toMoney(moneyStr(p.subtotal));
-          totals.tax += toMoney(moneyStr(p.taxAmount));
-          totals.shipping += toMoney(moneyStr(p.shippingCost));
+          const { vendor, fulfillmentMode, charges: c } = await this.priceGroup(group, t);
           orders.push({
-            vendor_id: p.vendor.id,
-            vendor_name: p.vendor.business_name ?? 'Vendor',
-            fulfillment_mode: p.fulfillmentMode,
-            subtotal: moneyStr(p.subtotal),
-            tax: moneyStr(p.taxAmount),
-            shipping: moneyStr(p.shippingCost),
-            total: moneyStr(p.total),
+            vendor_id: vendor.id,
+            vendor_name: vendor.business_name ?? 'Vendor',
+            fulfillment_mode: fulfillmentMode,
+            subtotal: koboStr(c.subtotal),
+            tax: koboStr(c.tax),
+            vat_rate: c.vatRate.toFixed(4),
+            shipping: koboStr(c.shipping),
+            customer_fee: koboStr(c.customerFee),
+            service_charge: koboStr(c.serviceChargeBearer === 'customer' ? c.serviceCharge : 0),
+            total: koboStr(c.total),
           });
         }
+        const sumOf = (k: 'customer_fee' | 'service_charge') =>
+          koboStr(orders.reduce((n, o) => n + toKobo(o[k]), 0));
+        // Summed as the checkout session sums the orders it creates
+        const sum = sumOrders(
+          orders.map((o) => ({ subtotal: o.subtotal, tax_amount: o.tax, shipping_amount: o.shipping, total_amount: o.total })),
+        );
         return {
           currency: CURRENCY,
-          subtotal: moneyStr(totals.subtotal),
-          tax: moneyStr(totals.tax),
-          shipping: moneyStr(totals.shipping),
-          total: moneyStr(totals.subtotal + totals.tax + totals.shipping),
+          subtotal: sum.subtotal,
+          tax: sum.tax_amount,
+          shipping: sum.shipping_amount,
+          customer_fee: sumOf('customer_fee'),
+          service_charge: sumOf('service_charge'),
+          total: sum.total_amount,
           orders,
         };
       },
@@ -482,7 +488,7 @@ export class OrderService {
         );
 
         const groups = this.groupItemsByVendorAndStore(dto.items);
-        const totals = { subtotal: 0, tax: 0, shipping: 0 };
+        const created: OrderModel[] = [];
 
         for (const group of groups) {
           const order = await this.createFulfillmentOrder(
@@ -493,9 +499,7 @@ export class OrderService {
             billingAddress,
             t,
           );
-          totals.subtotal += toMoney(order.subtotal);
-          totals.tax += toMoney(order.tax_amount);
-          totals.shipping += toMoney(order.shipping_amount);
+          created.push(order);
 
           await this.linkReservationsToOrderItems(
             order.id,
@@ -504,18 +508,7 @@ export class OrderService {
           );
         }
 
-        await this.checkoutSessionRepo.updateWithTransaction(
-          session.id,
-          {
-            subtotal: moneyStr(totals.subtotal),
-            tax_amount: moneyStr(totals.tax),
-            shipping_amount: moneyStr(totals.shipping),
-            total_amount: moneyStr(
-              totals.subtotal + totals.tax + totals.shipping,
-            ),
-          },
-          t,
-        );
+        await this.checkoutSessionRepo.updateWithTransaction(session.id, sumOrders(created) as any, t);
 
         return { sessionId: session.id };
       },
@@ -2134,18 +2127,8 @@ export class OrderService {
     billingAddress: AddressSnapshot | null,
     t: Transaction,
   ): Promise<OrderModel> {
-    const {
-      vendor,
-      store,
-      orderItemPayloads,
-      subtotal,
-      taxAmount,
-      shippingCost,
-      platformFee,
-      commissionRate,
-      total,
-      fulfillmentMode,
-    } = await this.priceGroup(group, t);
+    const { vendor, store, orderItemPayloads, charges, commissionRate, fulfillmentMode } =
+      await this.priceGroup(group, t);
     const { vendorId, storeId } = group;
     const buyer = await this.customerContact(customerId, shippingAddress, t);
 
@@ -2157,14 +2140,20 @@ export class OrderService {
         store_id: storeId,
         order_reference: this.generateOrderReference(),
         status: OrderStatusEnum.PENDING_PAYMENT,
-        subtotal: moneyStr(subtotal),
-        tax_amount: moneyStr(taxAmount),
-        shipping_amount: moneyStr(shippingCost),
+        subtotal: koboStr(charges.subtotal),
+        tax_amount: koboStr(charges.tax),
+        shipping_amount: koboStr(charges.shipping),
         handling_fee: '0.00',
         discount_amount: '0.00',
-        platform_fee: moneyStr(platformFee),
+        platform_fee: koboStr(charges.platformFee),
         commission_rate: String(commissionRate),
-        total_amount: moneyStr(total),
+        vat_rate: String(charges.vatRate),
+        platform_fee_bearer: charges.platformFeeBearer,
+        customer_fee_amount: koboStr(charges.customerFee),
+        service_charge_amount: koboStr(charges.serviceCharge),
+        service_charge_bearer: charges.serviceChargeBearer,
+        vendor_earnings: koboStr(charges.vendorEarnings),
+        total_amount: koboStr(charges.total),
         amount_paid: '0.00',
         amount_refunded: '0.00',
         currency: CURRENCY,
@@ -2337,21 +2326,38 @@ export class OrderService {
       fulfillmentMode === 'delivery'
         ? this.calculateShipping(totalWeight, items.length)
         : 0;
-    const taxAmount = round2(subtotal * TAX_RATE);
-    const commissionRate = commissionRateFor(vendor);
-    const platformFee = round2(subtotal * commissionRate);
-    const total = round2(subtotal + taxAmount + shippingCost);
+    // Platform fee, VAT and service charge rules in force now; the order
+    // records what was applied, so later changes never touch it.
+    const fees = await loadFeeSettings(t);
+    const commissionRate = commissionRateOf(fees, vendor);
+    const charges = priceOrder({
+      lines: orderItemPayloads.map((p) => ({
+        unitPrice: p.unit_price,
+        quantity: p.quantity,
+        taxable: isTaxable(fees, (p.product_variant_snapshot as any)?.product?.product_type, vendor.category_id),
+      })),
+      vatRate: fees.vat.rate,
+      commissionRate,
+      shipping: shippingCost,
+      platformFeeBearer: platformFeeBearerFor(fees, vendor),
+      serviceCharge: fees.service_charge.enabled ? fees.service_charge : null,
+    });
+    charges.lines.forEach((line, i) => {
+      orderItemPayloads[i].total_price = koboStr(line.totalKobo);
+      orderItemPayloads[i].tax_amount = koboStr(line.taxKobo);
+    });
 
     return {
       vendor,
       store,
       orderItemPayloads,
-      subtotal,
-      taxAmount,
-      shippingCost,
-      platformFee,
+      charges,
+      subtotal: koboToNaira(charges.subtotal),
+      taxAmount: koboToNaira(charges.tax),
+      shippingCost: koboToNaira(charges.shipping),
+      platformFee: koboToNaira(charges.platformFee),
       commissionRate,
-      total,
+      total: koboToNaira(charges.total),
       fulfillmentMode,
     };
   }
@@ -2576,6 +2582,9 @@ export class OrderService {
     if (!cart) {
       throw new BadRequestException('Cart is empty or already converted');
     }
+    // The cart page never showed lines for variants the shop removed; drop
+    // them rather than refuse a cart the customer can't fix.
+    await dropRemovedVariantLines(cart.id, t);
 
     const hydrated = await this.cartRepo.findById(cart.id, {
       transaction: t,
@@ -2863,23 +2872,6 @@ export class OrderService {
       } as any,
       t,
     );
-  }
-
-  // ============================================================
-  // REVIEWS (not built)
-  // ============================================================
-
-  /**
-   * Reviews are not built yet (V1): say so rather than pretend to save one.
-   * The order and item checks above stay, so a customer still gets 404 for
-   * someone else's order.
-   */
-  async addOrderItemReview(
-    _itemId: number,
-    _customerId: number,
-    _review: { rating: number; title?: string; content?: string },
-  ): Promise<never> {
-    throw new NotImplementedException('Reviews are not available yet; your review was not saved');
   }
 
   // ============================================================

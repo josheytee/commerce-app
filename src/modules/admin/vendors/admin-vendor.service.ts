@@ -8,7 +8,6 @@ import {
   AuditLogModel,
   CategoryModel,
   MediaModel,
-  platformCommissionRate,
   StoreModel,
   UserModel,
   VendorModel,
@@ -16,6 +15,7 @@ import {
 import { VendorStatusEnum } from 'src/shared';
 import { ApiClientService } from 'src/modules/api-clients/api-client.service';
 import { NotificationService } from 'src/modules/notifications/notification.service';
+import { assertCommissionInRange, commissionRateOf, loadFeeSettings } from 'src/modules/money/fee-settings';
 
 const S = VendorStatusEnum;
 
@@ -228,6 +228,7 @@ export class AdminVendorService {
 
   /** Set a vendor's own commission rate (null: back to the platform default). */
   async setCommission(id: number, rate: number | null, actor: AdminActor, reason?: string) {
+    await assertCommissionInRange(rate);
     await this.sequelize.transaction(async (transaction) => {
       const vendor = await VendorModel.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
       if (!vendor) throw new NotFoundException(`Vendor ${id} not found`);
@@ -251,7 +252,7 @@ export class AdminVendorService {
     return {
       vendor_id: vendor.id,
       commission_rate: vendor.commission_rate === null ? null : Number(vendor.commission_rate),
-      effective_rate: vendor.commission_rate === null ? platformCommissionRate() : Number(vendor.commission_rate),
+      effective_rate: commissionRateOf(await loadFeeSettings(), vendor),
     };
   }
 }

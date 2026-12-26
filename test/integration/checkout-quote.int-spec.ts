@@ -41,12 +41,16 @@ describe('checkout quote', () => {
     const res = await as(token).post('/orders/checkout/quote', { shipping_address_id: buyer.address.id });
     expect(res.status).toBe(200);
     const q = res.body.data;
-    expect(q).toMatchObject({ currency: 'NGN', subtotal: '27499.97', tax: '2062.50', shipping: '5000.00', total: '34562.47' });
+    expect(q).toMatchObject({
+      currency: 'NGN', subtotal: '27499.97', tax: '2062.50', shipping: '5000.00',
+      customer_fee: '0.00', service_charge: '0.00', total: '34562.47',
+    });
     expect(q.orders).toHaveLength(2);
     const qa = q.orders.find((o: any) => o.vendor_id === a.vendor.id);
     expect(qa).toEqual({
       vendor_id: a.vendor.id, vendor_name: a.vendor.business_name, fulfillment_mode: 'delivery',
-      subtotal: '20000.00', tax: '1500.00', shipping: '1500.00', total: '23000.00',
+      subtotal: '20000.00', tax: '1500.00', vat_rate: '0.0750', shipping: '1500.00',
+      customer_fee: '0.00', service_charge: '0.00', total: '23000.00',
     });
     for (const k of ['subtotal', 'tax', 'shipping', 'total']) expect(q[k]).toMatch(/^\d+\.\d{2}$/);
 

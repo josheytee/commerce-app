@@ -223,9 +223,6 @@ const generateVendors = (
     const isVerified = i === 1 || Math.random() > 0.3; // 70% verified
     const status =
       i === 1 ? 'active' : statuses[Math.floor(Math.random() * statuses.length)];
-    const ratingAverage = parseFloat((Math.random() * 2 + 3).toFixed(1)); // 3.0 - 5.0
-    const totalRatings = Math.floor(Math.random() * 500) + 10;
-    const totalReviews = Math.floor(Math.random() * 200) + 5;
 
     // Vendor-owner users take vendors in turn (some own two).
     const userId =
@@ -254,9 +251,10 @@ const generateVendors = (
       ),
       document_type: 'cac',
       document_url: faker.internet.url(),
-      rating_average: ratingAverage,
-      total_ratings: totalRatings,
-      total_reviews: totalReviews,
+      // Ratings come only from customers' reviews (ReviewAggregatesService).
+      rating_average: 0,
+      total_ratings: 0,
+      total_reviews: 0,
       social_media: generateSocialMedia(businessName), // JSON string for JSONB
       delivery_options: generateDeliveryOptions(), // PostgreSQL array format
       status: status === 'pending' && isVerified ? 'active' : status,

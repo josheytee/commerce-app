@@ -30,6 +30,7 @@ export class ProductService extends ProductFormat {
         const {
             search,
             categoryId,
+            sectionId,
             vendorId,
             storeId,
             filter,
@@ -63,6 +64,11 @@ export class ProductService extends ProductFormat {
         // Apply category filter
         if (categoryId) {
             where.section_id = categoryId;
+        }
+
+        // Products in a section or collection
+        if (sectionId) {
+            where.inSection = sectionId;
         }
 
         // Apply vendor filter
@@ -107,6 +113,7 @@ export class ProductService extends ProductFormat {
                 where,
                 sortBy,
                 sortOrder,
+                sectionId,
                 limit,
                 offset: (page - 1) * limit,
                 fields: selectedFields,
@@ -132,6 +139,7 @@ export class ProductService extends ProductFormat {
                 appliedFilters: {
                     ...(search && { search }),
                     ...(categoryId && { categoryId }),
+                    ...(sectionId && { sectionId }),
                     ...(vendorId && { vendorId }),
                     ...(storeId && { storeId }),
                     ...(filter && { filter }),

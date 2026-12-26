@@ -84,6 +84,14 @@ export class VendorModel extends Model<VendorModel> {
   @Column({ type: DataType.DECIMAL(5, 4), allowNull: true })
   commission_rate: string | null;
 
+  /** Who the vendor chose to pay the platform fee; null follows the platform default. */
+  @Column({ type: DataType.STRING(10), allowNull: true })
+  platform_fee_bearer: 'vendor' | 'customer' | null;
+
+  /** Staff let this vendor ask for instant payouts (off by default). */
+  @Column({ type: DataType.BOOLEAN, allowNull: false, defaultValue: false })
+  instant_payouts_enabled: boolean;
+
   @Default(0)
   @Column({ type: DataType.INTEGER })
   total_ratings: number;
@@ -91,6 +99,32 @@ export class VendorModel extends Model<VendorModel> {
   @Default(0)
   @Column({ type: DataType.INTEGER })
   total_reviews: number;
+
+  /** Published reviews with 1..5 stars (kept by ReviewAggregatesService). */
+  @AllowNull(false)
+  @Default(0)
+  @Column({ type: DataType.INTEGER })
+  rating_count_1: number;
+
+  @AllowNull(false)
+  @Default(0)
+  @Column({ type: DataType.INTEGER })
+  rating_count_2: number;
+
+  @AllowNull(false)
+  @Default(0)
+  @Column({ type: DataType.INTEGER })
+  rating_count_3: number;
+
+  @AllowNull(false)
+  @Default(0)
+  @Column({ type: DataType.INTEGER })
+  rating_count_4: number;
+
+  @AllowNull(false)
+  @Default(0)
+  @Column({ type: DataType.INTEGER })
+  rating_count_5: number;
 
   @Column({ type: DataType.JSONB })
   social_media: Record<string, any>;

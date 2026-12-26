@@ -3,6 +3,7 @@ import { QueryTypes } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 import { OrderStatusEnum } from 'src/shared';
 import { assertVendorStore } from 'src/shared/listing/listing-query';
+import { VENDOR_EARNINGS_SQL } from 'src/modules/money/financial-calculator';
 
 /**
  * Orders the customer paid for that still stand: not unpaid, failed,
@@ -23,9 +24,10 @@ export const SOLD_STATUSES: OrderStatusEnum[] = [
 const TZ = 'Africa/Lagos';
 
 // What a sale is worth, valued as the ledger values it (LedgerService.creditSale):
-// what the customer paid, less refunds; the vendor keeps that less commission.
+// what the customer paid, less refunds; the vendor keeps their recorded
+// earnings' share of it (financial-calculator vendorPartOf).
 const SALES = `(o.amount_paid - o.amount_refunded)`;
-const VENDOR_SHARE = `${SALES} * GREATEST(0, (o.total_amount - o.platform_fee) / NULLIF(o.total_amount, 0))`;
+const VENDOR_SHARE = `${SALES} * GREATEST(0, LEAST(o.total_amount, ${VENDOR_EARNINGS_SQL}) / NULLIF(o.total_amount, 0))`;
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 

@@ -167,6 +167,40 @@ export class OrderModel extends Model<OrderModel> {
   @Column({ type: DataType.DECIMAL(5, 4), allowNull: true })
   commission_rate: string | null;
 
+  /** VAT rate applied to this order (frozen when placed; null on orders from before it was recorded). */
+  @Column({ type: DataType.DECIMAL(5, 4), allowNull: true })
+  vat_rate: string | null;
+
+  /** Who bore the platform fee: 'vendor' (out of their earnings) or 'customer' (added to the total). */
+  @AllowNull(false)
+  @Default('vendor')
+  @Column({ type: DataType.STRING(10) })
+  platform_fee_bearer: 'vendor' | 'customer';
+
+  /** The part of the platform fee added to the customer's total. */
+  @AllowNull(false)
+  @Default(0)
+  @Column({ type: DataType.DECIMAL(12, 2) })
+  customer_fee_amount: string;
+
+  /** Service charge on this order (recorded separately from VAT and the platform fee). */
+  @AllowNull(false)
+  @Default(0)
+  @Column({ type: DataType.DECIMAL(12, 2) })
+  service_charge_amount: string;
+
+  /** Who bore the service charge: 'customer' (added to the total) or 'vendor' (out of earnings); null when none. */
+  @Column({ type: DataType.STRING(10), allowNull: true })
+  service_charge_bearer: 'vendor' | 'customer' | null;
+
+  /**
+   * What the vendor earns from this order before refunds, worked out when it
+   * was placed. Null on orders from before it was recorded: those earn
+   * total_amount − platform_fee (financial-calculator vendorEarningsKobo).
+   */
+  @Column({ type: DataType.DECIMAL(12, 2), allowNull: true })
+  vendor_earnings: string | null;
+
   @AllowNull(false)
   @Column({ type: DataType.DECIMAL(12, 2) })
   total_amount: string;

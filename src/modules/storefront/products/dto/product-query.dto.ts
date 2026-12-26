@@ -11,6 +11,8 @@ export enum ProductSortField {
     VIEWS = 'views',
     RATING = 'rating',
     TOTAL_RATINGS = 'total_ratings',
+    /** The vendor's order within ?sectionId= (newest first without one). */
+    SECTION = 'section',
 }
 
 export enum SortOrder {
@@ -38,6 +40,16 @@ export class ProductQueryDto {
     @Type(() => Number)
     @IsNumber()
     categoryId?: number;
+
+    @ApiPropertyOptional({
+        description: "Products in this section or collection (any product it holds, not only those whose main section it is). Only active sections; sortBy=section keeps the vendor's order.",
+        example: 12,
+    })
+    @IsOptional()
+    @Type(() => Number)
+    @IsInt()
+    @Min(1)
+    sectionId?: number;
 
     @ApiPropertyOptional({
         description: "Vendor business category: products of vendors in it (the storefront's category pages)",
