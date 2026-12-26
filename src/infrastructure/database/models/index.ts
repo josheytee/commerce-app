@@ -64,3 +64,4 @@ export * from './link-event.model';
 export * from './digital-file.model';
 export * from './digital-download-link.model';
 export * from './vendor-document.model';
+export * from './section-product.model';
