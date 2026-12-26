@@ -12,7 +12,6 @@ import {
     StoreModel,
     SectionModel,
     MediaModel,
-    ReviewModel,
     InventoryModel,
     ProductVariantAttributeValueModel,
     AttributeModel,
@@ -23,6 +22,7 @@ import {
 } from 'src/infrastructure';
 import { BaseRepository } from './base.repository';
 import { NOT_REMOVED, sellingStoreIds, sellingVendorIds } from '../selling-vendor';
+import { topRatedOrder } from '../rating-order';
 
 // ---- What a product card needs, as subqueries (one query, no row fan-out) ----
 const P = '"ProductModel"."id"';
@@ -226,7 +226,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
 
         // Top Rated
         if (conditions.topRated) {
-            // No additional where needed, just order by total_ratings
+            where.total_ratings = { [Op.gte]: 1 };
         }
 
         // New Arrivals
@@ -247,8 +247,10 @@ export class ProductRepository extends BaseRepository<ProductModel> {
         }
 
         // Min Rating
+        // Only products with published reviews: an unrated product has no rating to meet.
         if (conditions.minRating) {
             where.average_rating = { [Op.gte]: conditions.minRating };
+            where.total_ratings = { [Op.gte]: 1 };
         }
 
         // Vendors in a business category or its subcategories (validated as a positive integer)
@@ -300,14 +302,18 @@ export class ProductRepository extends BaseRepository<ProductModel> {
         if (sortBy === 'mostPopular') {
             order.push(['views', 'DESC']);
             order.push(['sales_count', 'DESC']);
+        } else if (sortBy === 'rating' && direction === 'DESC') {
+            // Top Rated (see rating-order.ts)
+            return topRatedOrder();
         } else {
             order.push([field, direction]);
         }
 
-        // Always add secondary sort
+        // Always add secondary sorts, ending on id so equal rows keep one order
         if (sortBy !== 'created_at') {
             order.push(['created_at', 'DESC']);
         }
+        order.push(['id', direction]);
 
         return order;
     }
@@ -440,13 +446,6 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                     },
                 ],
             },
-            reviews: {
-                model: ReviewModel,
-                as: 'reviews',
-                required: false,
-                limit: 5,
-                order: [['created_at', 'DESC']],
-            },
         };
 
         // Add requested includes
@@ -578,13 +577,6 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                     as: 'gallery_images',
                     where: { entity_type: 'product', type: MediaTypeEnum.PRODUCT_IMAGE },
                     required: false,
-                },
-                {
-                    model: ReviewModel,
-                    as: 'reviews',
-                    required: false,
-                    limit: 5,
-                    order: [['created_at', 'DESC']],
                 },
             ],
         });
@@ -734,14 +726,8 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                     as: 'vendor',
                     attributes: ['id', 'business_name', 'total_ratings', 'is_verified'],
                 },
-                {
-                    model: ReviewModel,
-                    as: 'reviews',
-                    required: false,
-                    attributes: ['rating'],
-                },
             ],
-            order: [['total_ratings', 'DESC']],
+            order: topRatedOrder(),
             limit,
         });
     }
@@ -822,7 +808,7 @@ export class ProductRepository extends BaseRepository<ProductModel> {
                 order = [['min_variant_price', 'DESC']];
                 break;
             case 'rating':
-                order = [['average_rating', 'DESC']];
+                order = topRatedOrder();
                 break;
             case 'newest':
                 order = [['createdAt', 'DESC']];

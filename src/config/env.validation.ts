@@ -43,6 +43,9 @@ export const envSchema = Joi.object({
   REQUIRE_CLIENT_KEY: Joi.boolean().default(false),
   PLATFORM_ADMIN_USER_IDS: Joi.string().allow('').pattern(/^\s*\d+(\s*,\s*\d+)*\s*$/),
 
+  // Top Rated: products need this many published reviews to rank above ones with fewer.
+  REVIEWS_TOP_RATED_MIN_REVIEWS: Joi.number().integer().min(1).max(1000),
+
   // Payments.
   FLUTTERWAVE_SECRET_KEY: inProduction(Joi.string()),
   FLUTTERWAVE_SECRET_HASH: inProduction(Joi.string()),

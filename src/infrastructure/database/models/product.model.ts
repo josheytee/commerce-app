@@ -156,6 +156,32 @@ export class ProductModel extends Model<ProductModel> {
   @Column({ type: DataType.DECIMAL(3, 2) })
   average_rating: number;
 
+  /** Published reviews with 1..5 stars (kept by ReviewAggregatesService). */
+  @AllowNull(false)
+  @Default(0)
+  @Column({ type: DataType.INTEGER })
+  rating_count_1: number;
+
+  @AllowNull(false)
+  @Default(0)
+  @Column({ type: DataType.INTEGER })
+  rating_count_2: number;
+
+  @AllowNull(false)
+  @Default(0)
+  @Column({ type: DataType.INTEGER })
+  rating_count_3: number;
+
+  @AllowNull(false)
+  @Default(0)
+  @Column({ type: DataType.INTEGER })
+  rating_count_4: number;
+
+  @AllowNull(false)
+  @Default(0)
+  @Column({ type: DataType.INTEGER })
+  rating_count_5: number;
+
   @Default(0)
   @Column({ type: DataType.INTEGER })
   sales_count: number;

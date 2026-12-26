@@ -23,6 +23,7 @@ import { HealthModule } from './modules/health/health.module';
 import { RequestIdMiddleware } from './shared/middleware/request-id-middleware';
 import { AuthModule, StorefrontModule, VendorModule } from './modules';
 import { DigitalModule } from './modules/digital/digital.module';
+import { ReviewsModule } from './modules/reviews/reviews.module';
 @Module({
   imports: [
     HealthModule,
@@ -38,6 +39,7 @@ import { DigitalModule } from './modules/digital/digital.module';
     WinstonModule,
     WebhookModule,
     AdminModule,
+    ReviewsModule,
     ApiClientsModule,
     MoneyModule,
     NotificationsModule,
