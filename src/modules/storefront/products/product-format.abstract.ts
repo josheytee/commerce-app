@@ -38,7 +38,6 @@ export abstract class ProductFormat {
     protected formatProductResponse(product: ProductModel): ProductResponseDto {
         const variants = this.getVariants(product);
         const media = this.getMedia(product);
-        const reviews = product.reviews ?? [];
 
         // Pricing — sourced from variants, not the product
         const prices = variants
@@ -86,12 +85,9 @@ export abstract class ProductFormat {
             null;
         const publishedAt = product.published_at ?? null;
 
-        // Ratings
-        const averageRating =
-            reviews.length > 0
-                ? reviews.reduce((sum, r) => sum + (this.toNumber(r.rating) ?? 0), 0) /
-                reviews.length
-                : 0;
+        // Ratings: the stored figures over published reviews (ReviewAggregatesService)
+        const reviewCount = Number(product.total_ratings ?? 0) || 0;
+        const averageRating = reviewCount > 0 ? this.toNumber(product.average_rating) ?? 0 : 0;
 
 
         const formattedVariants = this.formatVariants(variants, product.product_type === 'service');
@@ -131,8 +127,7 @@ export abstract class ProductFormat {
 
             // Reviews
             rating: this.roundToOneDecimal(averageRating),
-            review_count: reviews.length,
-            // total_ratings: product.total_ratings,
+            review_count: reviewCount,
 
             // Media
             featured_image: featuredImage,

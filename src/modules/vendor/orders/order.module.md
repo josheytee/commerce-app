@@ -389,11 +389,9 @@ Every vendor endpoint:
 ### Step 6 — Review
 
 `POST /orders/:id/items/:itemId/review`
-→ `OrderService.addOrderItemReview(itemId, customerId, { rating, title, content })`
-
-- Verify the item belongs to an order owned by the customer.
-- Verify the order is `DELIVERED` or `COMPLETED`.
-- Delegate to `ReviewService` (currently a stub).
+→ `CustomerReviewsService.create` in `src/modules/reviews` (see `review-rules.ts`
+for who may review what: delivered or completed products, one review per item,
+no bookings).
 
 ---
 
@@ -534,7 +532,7 @@ Closes the return window and prevents stale pending orders.
 ### Critical
 
 1. **`releaseExpiredReservations` cron** — without it, inventory leaks.
-2. **`ReviewService`** — `addOrderItemReview` is a stub. Reviews aren't persisted yet.
+2. ~~Reviews~~ — built in `src/modules/reviews`.
 3. **Refund handling** — cancelling a paid order should call `PaymentService.refund(...)`. Currently money does not move.
 4. **Notifications** — no customer or vendor notification on any transition.
 

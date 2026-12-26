@@ -100,6 +100,32 @@ export class VendorModel extends Model<VendorModel> {
   @Column({ type: DataType.INTEGER })
   total_reviews: number;
 
+  /** Published reviews with 1..5 stars (kept by ReviewAggregatesService). */
+  @AllowNull(false)
+  @Default(0)
+  @Column({ type: DataType.INTEGER })
+  rating_count_1: number;
+
+  @AllowNull(false)
+  @Default(0)
+  @Column({ type: DataType.INTEGER })
+  rating_count_2: number;
+
+  @AllowNull(false)
+  @Default(0)
+  @Column({ type: DataType.INTEGER })
+  rating_count_3: number;
+
+  @AllowNull(false)
+  @Default(0)
+  @Column({ type: DataType.INTEGER })
+  rating_count_4: number;
+
+  @AllowNull(false)
+  @Default(0)
+  @Column({ type: DataType.INTEGER })
+  rating_count_5: number;
+
   @Column({ type: DataType.JSONB })
   social_media: Record<string, any>;
 

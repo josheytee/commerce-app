@@ -163,7 +163,8 @@ describe('store, product, cart and tracking endpoints', () => {
     it('filters and sorts by variant price, rating and deals', async () => {
       const cheap = await makeProduct(t.sequelize, { price: 1500 });
       const dear = await makeProduct(t.sequelize, { price: 90000 });
-      await cheap.product.update({ average_rating: 4.5, meta_keywords: 'zebra-striped' });
+      // A rating only counts with reviews behind it (total_ratings), as product reviews keep them.
+      await cheap.product.update({ average_rating: 4.5, total_ratings: 2, meta_keywords: 'zebra-striped' });
       await dear.variant.update({ compare_at_price: 120000 });
       await cheap.product.reload();
       expect(Number(cheap.product.min_variant_price)).toBe(1500);

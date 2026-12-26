@@ -172,6 +172,28 @@ overpayment (payment problems `duplicate_payment` and `overpaid` in
 `admin/payments/problems`) must be refunded in the Flutterwave dashboard,
 then the problem closed with a note.
 
+## Product reviews and ratings
+
+Customers review an item once its order is delivered or completed: one
+review per order item, published straight away. Service bookings can't be
+reviewed yet. Staff hide, restore or remove reviews in Shop Admin
+(Platform → Reviews); vendors read theirs (Sell → Reviews) and can't change
+them.
+
+Migration `20261231000008-product-reviews` adds the review columns and the
+star counts, then **recounts every product and vendor rating from published
+order-item reviews**. Ratings that no review backs (such as the random ones
+the old vendor seeder wrote) go to zero. Its `down` refuses once order-item
+reviews exist.
+
+| Env | Default | Notes |
+|---|---|---|
+| `REVIEWS_TOP_RATED_MIN_REVIEWS` | 3 | Products with fewer reviews rank after those with enough under Top Rated |
+
+Ratings are kept up to date on every review, edit and moderation. If they
+ever look wrong, `POST admin/reviews/recalculate` (staff only, audited)
+recounts them all from the reviews.
+
 ## Logs
 
 - Logs are JSON on stdout, one line per request, with `X-Request-Id`.

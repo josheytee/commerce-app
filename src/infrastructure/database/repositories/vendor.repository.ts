@@ -178,9 +178,10 @@ export class VendorRepository extends BaseRepository<VendorModel> {
             }
         }
 
-        // Reviews count filter
-        if (minReviews !== undefined) {
-            where.total_reviews = { [Op.gte]: minReviews };
+        // Reviews count filter; a minimum rating also needs at least one review
+        const leastReviews = Math.max(minReviews ?? 0, minRating ? 1 : 0);
+        if (minReviews !== undefined || leastReviews > 0) {
+            where.total_reviews = { [Op.gte]: leastReviews };
         }
 
         // Date range filter
@@ -254,6 +255,8 @@ export class VendorRepository extends BaseRepository<VendorModel> {
             sortBy === VendorSortBy.TOTAL_REVIEWS
         ) {
             order = [[Sequelize.literal(`CAST(${sortBy} AS DECIMAL)`), sortOrder]];
+            // Equal ratings: the one with more reviews first
+            if (sortBy === VendorSortBy.RATING_AVERAGE) order.push(['total_reviews', 'DESC']);
         }
 
         // Best sellers filter - vendors with highest orders
@@ -293,6 +296,9 @@ export class VendorRepository extends BaseRepository<VendorModel> {
         }
 
         void featured;
+
+        // Equal rows keep one order across pages
+        order.push(['id', 'ASC']);
 
         // Execute main query
         const { rows, count } = await this.vendorModel.findAndCountAll({
