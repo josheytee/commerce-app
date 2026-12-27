@@ -52,6 +52,16 @@ export class ProductQueryDto {
     sectionId?: number;
 
     @ApiPropertyOptional({
+        description: 'Only products of these kinds, comma separated: simple, variable, digital, service, bundle (e.g. "service" for a shop\'s bookable services)',
+        example: 'service',
+    })
+    @IsOptional()
+    @Transform(({ value }) => (Array.isArray(value) ? value : String(value).split(',')).map((v: string) => v.trim()).filter(Boolean))
+    @IsArray()
+    @IsIn(['simple', 'variable', 'digital', 'service', 'bundle'], { each: true })
+    productType?: string[];
+
+    @ApiPropertyOptional({
         description: "Vendor business category: products of vendors in it (the storefront's category pages)",
         example: 1,
     })

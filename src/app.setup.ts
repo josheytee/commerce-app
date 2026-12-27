@@ -4,6 +4,7 @@ import helmet from 'helmet';
 import { GLOBAL_VALIDATION_OPTIONS } from './shared/validation';
 import { corsOptions, sandboxUploads } from './shared/http-security';
 import { ApiClientService } from './modules/api-clients/api-client.service';
+import { DomainsService } from './modules/vendor/domains/domains.service';
 import { localMediaDir } from './modules/vendor/media/media-storage';
 
 /**
@@ -34,10 +35,15 @@ export function configureApp(app: INestApplication): void {
   express.useStaticAssets(localMediaDir(), { prefix: '/uploads/' });
 
   // CORS: the origins in CORS_ORIGINS, plus those registered by API
-  // clients (a vendor's own storefront domain). See shared/http-security.ts.
+  // clients and every active custom shop domain (https only). See
+  // shared/http-security.ts and modules/vendor/domains.
   const clients = app.get(ApiClientService, { strict: false });
+  const domains = app.get(DomainsService, { strict: false });
   express.enableCors(
-    corsOptions(process.env, async (origin) => (await clients.registeredOrigins()).has(origin)),
+    corsOptions(
+      process.env,
+      async (origin) => (await clients.registeredOrigins()).has(origin) || (await domains.activeOrigins()).has(origin),
+    ),
   );
 
   // Validate every request body/query against its DTO. Unknown properties

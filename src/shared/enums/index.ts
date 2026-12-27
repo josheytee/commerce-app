@@ -50,6 +50,8 @@ export enum MediaTypeEnum {
     SECTION_IMAGE = 'section_image',
     CATEGORY_IMAGE = 'category_image',
     REVIEW_IMAGE = 'review_image',
+    /** Storefront design images: hero, banners, favicon, share image (migration 20261231000010). */
+    STOREFRONT_IMAGE = 'storefront_image',
 }
 
 export enum MediaEntityTypeEnum {

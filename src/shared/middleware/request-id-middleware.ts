@@ -45,6 +45,7 @@ export class RequestIdMiddleware implements NestMiddleware {
       );
     });
 
-    runWithRequestContext({ requestId }, () => next());
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin.toLowerCase().slice(0, 300) : undefined;
+    runWithRequestContext({ requestId, origin }, () => next());
   }
 }

@@ -65,3 +65,7 @@ export * from './digital-file.model';
 export * from './digital-download-link.model';
 export * from './vendor-document.model';
 export * from './section-product.model';
+export * from './storefront-design.model';
+export * from './storefront-design-version.model';
+export * from './vendor-domain.model';
+export * from './vendor-domain-event.model';

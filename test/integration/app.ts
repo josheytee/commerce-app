@@ -25,12 +25,12 @@ export class FakeMail {
 }
 
 export class FakeFlutterwave {
-  pages: Array<{ txRef: string; amount: number; currency: string }> = [];
+  pages: Array<{ txRef: string; amount: number; currency: string; redirectUrl?: string }> = [];
   transactions = new Map<string, any>();
   private nextId = 1000;
 
   async initializePayment(input: any): Promise<string> {
-    this.pages.push({ txRef: input.txRef, amount: input.amount, currency: input.currency });
+    this.pages.push({ txRef: input.txRef, amount: input.amount, currency: input.currency, redirectUrl: input.redirectUrl });
     return `https://checkout.example/pay/${input.txRef}`;
   }
   async getTransaction(id: string | number) {
@@ -134,6 +134,8 @@ export interface TestApp {
   sequelize: Sequelize;
   flutterwave: FakeFlutterwave;
   mail: FakeMail;
+  dns: FakeDns;
+  storefront: FakeStorefront;
   close(): Promise<void>;
 }
 
@@ -141,6 +143,41 @@ export interface TestApp {
  * schema 'models' builds the schema with sequelize.sync() instead; only the
  * migrations-vs-models check uses it.
  */
+/** DNS answers the tests set (custom domains); everything else has no records. */
+export class FakeDns {
+  txtRecords = new Map<string, string[][]>();
+  cnames = new Map<string, string[]>();
+  aRecords = new Map<string, string[]>();
+  async txt(name: string) {
+    return this.txtRecords.get(name) ?? [];
+  }
+  async cname(name: string) {
+    return this.cnames.get(name) ?? [];
+  }
+  async a(name: string) {
+    return this.aRecords.get(name) ?? [];
+  }
+}
+
+/**
+ * The storefront as the domain probe sees it: per hostname, 'ok' (answers
+ * over valid HTTPS), 'tls' (certificate not ready), 'other' (someone else's
+ * site) or nothing (doesn't resolve).
+ */
+export class FakeStorefront {
+  sites = new Map<string, 'ok' | 'tls' | 'other'>();
+  fetch = (async (url: string | URL) => {
+    const u = new URL(String(url));
+    const state = this.sites.get(u.hostname);
+    if (!state) throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } });
+    if (state === 'tls') throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ERR_TLS_CERT_ALTNAME_INVALID' } });
+    const body = state === 'ok' ? { app: 'ojalanta-storefront', host: u.hostname } : { hello: 'world' };
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+  }) as unknown as typeof fetch;
+}
+
+export const DOMAIN_TEST_ENV = { DOMAIN_CNAME_TARGET: 'stores.ojalanta.test', DOMAIN_A_TARGET: '203.0.113.10' };
+
 export async function startTestApp(opts: { schema?: 'migrations' | 'models' } = {}): Promise<TestApp> {
   process.env.NODE_ENV = 'test';
   process.env.CHECKOUT_SWEEP_INTERVAL_MS = '0';
@@ -173,13 +210,22 @@ async function boot(db: TestDb, sync = false): Promise<TestApp> {
   const { FlutterwavePaymentProvider } = await import(
     'src/infrastructure/payment/providers/flutterwave.provider'
   );
+  const { DNS_LOOKUP } = await import('src/modules/vendor/domains/dns-lookup');
+  const { DOMAIN_PROVIDER } = await import('src/modules/vendor/domains/providers/domain-provider');
+  const { ManualDomainProvider } = await import('src/modules/vendor/domains/providers/manual.provider');
   const flutterwave = new FakeFlutterwave();
   const mail = new FakeMail();
+  const dns = new FakeDns();
+  const storefront = new FakeStorefront();
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(FlutterwavePaymentProvider)
     .useValue(flutterwave)
     .overrideProvider(MailTransport)
     .useValue(mail)
+    .overrideProvider(DNS_LOOKUP)
+    .useValue(dns)
+    .overrideProvider(DOMAIN_PROVIDER)
+    .useValue(new ManualDomainProvider(dns, DOMAIN_TEST_ENV as any, storefront.fetch))
     .compile();
   const app = moduleRef.createNestApplication({ logger: false });
   const { configureApp } = await import('src/app.setup');
@@ -193,6 +239,8 @@ async function boot(db: TestDb, sync = false): Promise<TestApp> {
     sequelize,
     mail,
     flutterwave,
+    dns,
+    storefront,
     async close() {
       await app.close();
       await db.drop();
