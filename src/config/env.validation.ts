@@ -77,6 +77,17 @@ export const envSchema = Joi.object({
   SHIPPING_FEE_PER_5KG: Joi.number().min(0),
   CHECKOUT_SWEEP_INTERVAL_MS: Joi.number().integer().min(0),
 
+  // Custom shop domains (src/modules/vendor/domains).
+  DOMAIN_PROVIDER: Joi.string().valid('manual', 'vercel').default('manual'),
+  VERCEL_TOKEN: Joi.when('DOMAIN_PROVIDER', { is: 'vercel', then: Joi.string().required(), otherwise: Joi.string() }),
+  VERCEL_PROJECT_ID: Joi.when('DOMAIN_PROVIDER', { is: 'vercel', then: Joi.string().required(), otherwise: Joi.string() }),
+  VERCEL_TEAM_ID: Joi.string(),
+  DOMAIN_CNAME_TARGET: Joi.string().hostname(),
+  DOMAIN_A_TARGET: Joi.string(),
+  DOMAIN_DNS_SERVERS: Joi.string(),
+  DOMAIN_CHECK_INTERVAL_MS: Joi.number().integer().min(0),
+  PLATFORM_HOSTS: Joi.string(),
+
   // Sessions.
   ACCESS_TOKEN_TTL_MINUTES: Joi.number().integer().min(1),
   REFRESH_TOKEN_TTL_DAYS: Joi.number().integer().min(1),

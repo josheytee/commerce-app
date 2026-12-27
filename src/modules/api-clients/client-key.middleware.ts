@@ -1,8 +1,10 @@
-import { HttpStatus, Injectable, NestMiddleware } from '@nestjs/common';
+import { HttpStatus, Injectable, NestMiddleware, Optional } from '@nestjs/common';
 import { NextFunction, Request, Response } from 'express';
 import { currentRequestContext } from 'src/shared/logging/request-context';
 import { ApiClientService } from './api-client.service';
 import { SECRET_PREFIX } from './api-client-keys';
+import { DomainsService } from 'src/modules/vendor/domains/domains.service';
+import { hostFromOrigin } from 'src/modules/vendor/domains/hostname';
 
 export const CLIENT_KEY_HEADER = 'x-client-key';
 
@@ -27,7 +29,10 @@ const requireKey = () => process.env.REQUIRE_CLIENT_KEY === 'true';
  */
 @Injectable()
 export class ClientKeyMiddleware implements NestMiddleware {
-  constructor(private readonly clients: ApiClientService) {}
+  constructor(
+    private readonly clients: ApiClientService,
+    @Optional() private readonly domains?: DomainsService,
+  ) {}
 
   async use(req: Request & { apiClient?: unknown }, res: Response, next: NextFunction) {
     // CORS preflight carries no custom headers; the CORS layer answers it.
@@ -58,7 +63,7 @@ export class ClientKeyMiddleware implements NestMiddleware {
         'Secret keys are for servers only; use the publishable key in browsers');
     }
     const allowed = client.allowed_origins ?? [];
-    if (origin && allowed.length && !allowed.includes(origin)) {
+    if (origin && allowed.length && !allowed.includes(origin) && !(await this.fromShopDomain(origin, client.vendor_id))) {
       return deny(res, HttpStatus.FORBIDDEN, 'ORIGIN_NOT_ALLOWED', `This key is not allowed from ${origin}`);
     }
 
@@ -68,6 +73,21 @@ export class ClientKeyMiddleware implements NestMiddleware {
     const ctx = currentRequestContext();
     if (ctx) ctx.client = requestClient;
     next();
+  }
+
+  /**
+   * A shop's active custom domain (https) runs the same storefront, so its
+   * browser calls count as the storefront's: any platform key (vendor_id
+   * null), or a vendor's own key from that vendor's domains only.
+   */
+  private async fromShopDomain(origin: string, clientVendorId: number | null): Promise<boolean> {
+    if (!this.domains || !origin.startsWith('https://')) return false;
+    try {
+      const shop = await this.domains.resolveHost(hostFromOrigin(origin) ?? '');
+      return !!shop && (clientVendorId == null || clientVendorId === shop.vendor_id);
+    } catch {
+      return false;
+    }
   }
 }
 

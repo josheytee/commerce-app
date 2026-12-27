@@ -3,8 +3,10 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/sequelize';
+import { DomainsService } from '../domains/domains.service';
 import { Op } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 import { MediaModel } from 'src/infrastructure/database/models/media.model';
@@ -52,6 +54,7 @@ export class StorefrontDesignService {
   constructor(
     @InjectConnection() private readonly sequelize: Sequelize,
     private readonly media: MediaUploadService,
+    @Optional() private readonly domains?: DomainsService,
   ) {}
 
   catalogue() {
@@ -313,16 +316,26 @@ export class StorefrontDesignService {
   async published(vendorId: number) {
     if (!(await vendorCanSell(vendorId)))
       throw new NotFoundException('Store not found');
-    const row = await StorefrontDesignModel.findOne({
-      attributes: ['published', 'published_version', 'published_at'],
-      where: { vendor_id: vendorId },
-    });
+    const [row, primaryDomain] = await Promise.all([
+      StorefrontDesignModel.findOne({
+        attributes: ['published', 'published_version', 'published_at'],
+        where: { vendor_id: vendorId },
+      }),
+      // The shop's own domain, once connected and chosen: its canonical address
+      this.domains?.primaryHostname(vendorId) ?? null,
+    ]);
     if (!row?.published)
-      return { design: null, version: 0, published_at: null };
+      return {
+        design: null,
+        version: 0,
+        published_at: null,
+        primary_domain: primaryDomain,
+      };
     return {
       design: resolveDesign(this.stored(row.published)),
       version: row.published_version,
       published_at: row.published_at,
+      primary_domain: primaryDomain,
     };
   }
 

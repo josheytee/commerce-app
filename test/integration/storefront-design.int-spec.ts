@@ -47,6 +47,7 @@ describe('storefront design', () => {
       design: null,
       version: 0,
       published_at: null,
+      primary_domain: null,
     });
 
     const save = await owner(
