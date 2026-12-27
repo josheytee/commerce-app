@@ -380,4 +380,34 @@ describe('storefront design', () => {
     ]);
     expect(await m().StorefrontDesignModel.count()).toBe(before);
   });
+
+  it('filters GET /products by productType and refuses unknown kinds', async () => {
+    const shop = await makeProduct(t.sequelize);
+    const svc = await m().ProductModel.create(
+      {
+        name: `Haircut ${Date.now()}`,
+        slug: `haircut-${Date.now()}`,
+        store_id: shop.store.id,
+        vendor_id: shop.vendor.id,
+        status: 'published',
+        product_type: 'service',
+        is_active: true,
+      },
+      { validate: false },
+    );
+    const services = await http().get(
+      `/api/v1/products?vendorId=${shop.vendor.id}&productType=service`,
+    );
+    expect(services.status).toBe(200);
+    expect(services.body.data.map((p: any) => p.id)).toEqual([svc.id]);
+    const both = await http().get(
+      `/api/v1/products?vendorId=${shop.vendor.id}&productType=service,${shop.product.product_type}`,
+    );
+    expect(both.body.data.map((p: any) => p.id).sort()).toEqual(
+      [shop.product.id, svc.id].sort(),
+    );
+    expect(
+      (await http().get('/api/v1/products?productType=weapon')).status,
+    ).toBe(400);
+  });
 });
