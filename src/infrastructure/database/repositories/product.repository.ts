@@ -251,6 +251,11 @@ export class ProductRepository extends BaseRepository<ProductModel> {
             where.section_id = conditions.section_id;
         }
 
+        // Kinds of product
+        if (Array.isArray(conditions.product_type) && conditions.product_type.length) {
+            where.product_type = { [Op.in]: conditions.product_type };
+        }
+
         // Vendor
         if (conditions.vendor_id) {
             where.vendor_id = { ...sellingVendorIds(), [Op.eq]: conditions.vendor_id };

@@ -17,6 +17,8 @@ import {
 } from 'src/infrastructure';
 import { StoreSectionModule } from './store-section/store-section.module';
 import { StoreModule } from './store/store.module';
+import { StorefrontDesignModule } from './storefront-design/storefront-design.module';
+import { DomainsModule } from './domains/domains.module';
 import { OnboardingModule } from './onboarding/onboarding.module';
 import { OrderModule } from './orders/order.module';
 import { DeliveryModule } from './delivery/delivery.module';
@@ -29,6 +31,8 @@ import { MediaRepository } from 'src/infrastructure/database/repositories';
     forwardRef(() => RoleModule),
     forwardRef(() => StoreSectionModule),
     forwardRef(() => StoreModule),
+    StorefrontDesignModule,
+    DomainsModule,
     OnboardingModule,
     MediaModule,
     UserVendorRoleModule,

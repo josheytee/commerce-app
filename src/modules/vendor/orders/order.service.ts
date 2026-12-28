@@ -16,6 +16,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { Transaction, Op, WhereOptions, literal } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
@@ -100,6 +101,9 @@ import {
 import { CreateOrderDto, OrderItemDto } from './dto/create-order.dto';
 import { AddressSnapshot } from './dto/address-snapshot.dto';
 import { InventoryReservationService } from '../inventory/inventory-reservation.service';
+import { DomainsService } from '../domains/domains.service';
+import { hostFromOrigin } from '../domains/hostname';
+import { currentRequestOrigin } from 'src/shared/logging/request-context';
 import { koboStr, koboToNaira, priceOrder, sumOrders, toKobo } from 'src/modules/money/financial-calculator';
 import { commissionRateOf, isTaxable, loadFeeSettings, platformFeeBearerFor } from 'src/modules/money/fee-settings';
 
@@ -236,6 +240,7 @@ export class OrderService {
     private readonly vendorRepo: VendorRepository,
     private readonly storeRepo: StoreRepository,
     private readonly variantRepo: VariantRepository,
+    @Optional() private readonly domains?: DomainsService,
   ) { }
 
   // ============================================================
@@ -2741,6 +2746,27 @@ export class OrderService {
   // ============================================================
 
   /**
+   * Where Flutterwave sends the shopper back: the custom domain they are
+   * shopping on, but only if every order in the checkout is from the
+   * business that domain is actively connected to. Anything else (no Origin,
+   * ojalanta.com, an unknown or another shop's domain) gets APP_URL, so a
+   * request can't send a shopper's payment return to a site of its choosing.
+   */
+  private async paymentReturnBase(session: CheckoutSessionModel): Promise<string> {
+    const fallback = process.env.APP_URL ?? '';
+    const origin = currentRequestOrigin();
+    const host = origin?.startsWith('https://') ? hostFromOrigin(origin) : null;
+    if (!host || !this.domains) return fallback;
+    const orders = await this.orderRepo.findAll({
+      where: { checkout_session_id: session.id },
+      attributes: ['vendor_id'],
+    });
+    const vendors = [...new Set(orders.map((o) => o.vendor_id))];
+    if (vendors.length !== 1) return fallback;
+    return (await this.domains.isActiveDomainOf(vendors[0], host)) ? `https://${host}` : fallback;
+  }
+
+  /**
    * Open a Flutterwave payment page for a checkout. Each attempt gets its own
    * tx_ref (see payments/tx-ref.ts); the checkout is only marked paid once
    * CheckoutPaymentService has verified the transaction with Flutterwave.
@@ -2767,7 +2793,7 @@ export class OrderService {
       txRef: toTxRef(session.checkout_reference, attempt),
       amount: Number(session.total_amount),
       currency: session.currency,
-      redirectUrl: `${process.env.APP_URL}/checkout/callback`,
+      redirectUrl: `${await this.paymentReturnBase(session)}/checkout/callback`,
       customer: {
         email,
         phone: customer.user?.phone_number ?? undefined,

@@ -31,6 +31,7 @@ export class ProductService extends ProductFormat {
             search,
             categoryId,
             sectionId,
+            productType,
             vendorId,
             storeId,
             filter,
@@ -69,6 +70,11 @@ export class ProductService extends ProductFormat {
         // Products in a section or collection
         if (sectionId) {
             where.inSection = sectionId;
+        }
+
+        // Kinds of product (e.g. a shop's services)
+        if (productType?.length) {
+            where.product_type = productType;
         }
 
         // Apply vendor filter
@@ -140,6 +146,7 @@ export class ProductService extends ProductFormat {
                     ...(search && { search }),
                     ...(categoryId && { categoryId }),
                     ...(sectionId && { sectionId }),
+                    ...(productType?.length && { productType }),
                     ...(vendorId && { vendorId }),
                     ...(storeId && { storeId }),
                     ...(filter && { filter }),

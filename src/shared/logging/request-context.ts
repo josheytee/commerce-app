@@ -12,6 +12,8 @@ export interface RequestClient {
 export interface RequestContext {
   requestId: string;
   client?: RequestClient;
+  /** The browser Origin header, lowercase (unverified: check before trusting). */
+  origin?: string;
 }
 
 const storage = new AsyncLocalStorage<RequestContext>();
@@ -35,4 +37,9 @@ export function currentRequestContext(): RequestContext | undefined {
  */
 export function clientVendorScope(): number | undefined {
   return storage.getStore()?.client?.vendorId ?? undefined;
+}
+
+/** The request's Origin header, if a browser sent one. Not proof of anything by itself. */
+export function currentRequestOrigin(): string | undefined {
+  return storage.getStore()?.origin;
 }
