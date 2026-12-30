@@ -142,6 +142,7 @@ export class ProductService extends ProductFormat {
           vendor_id: vendorId,
           product_type: resolveProductType(productData.product_type, variants?.length ?? 1),
           status: productData.status ?? ProductStatusEnum.DRAFT,
+          ...(productData.status === ProductStatusEnum.PUBLISHED ? { published_at: new Date() } : {}),
         },
         t,
       );
@@ -150,6 +151,10 @@ export class ProductService extends ProductFormat {
         await this.createVariants(product, variants, vendorId, t, actor);
       } else {
         await this.createDefaultVariant(product, data as any, t, actor);
+      }
+
+      if (product.status === ProductStatusEnum.PUBLISHED) {
+        await this.assertPublishable(product.id, t);
       }
 
       return this.productRepo.findByIdWithVariants(product.id, t);
@@ -342,6 +347,13 @@ export class ProductService extends ProductFormat {
     });
   }
 
+  /** Throws 400 unless the product, as saved so far in this transaction, can be published. */
+  private async assertPublishable(productId: number, t: Transaction): Promise<void> {
+    const saved = await this.productRepo.findForPublish(productId, t);
+    if (!saved) throw new ProductNotFoundException(productId);
+    this.validateForPublish(saved);
+  }
+
   private validateForPublish(product: ProductModel): void {
     if (!product.name?.trim()) {
       throw new BadRequestException('Product name is required');
@@ -419,6 +431,9 @@ export class ProductService extends ProductFormat {
     const product = await this.findOneByVendor(vendorId, id);
 
     const patch: Record<string, unknown> = this.compact(productData);
+    if (patch.status === ProductStatusEnum.PUBLISHED && !product.published_at) {
+      patch.published_at = new Date();
+    }
     if (productData.product_type !== undefined) {
       // Physical goods are simple or variable by how many variants they end up with
       const count = variants?.length ?? (await this.variantRepo.findByProductId(product.id)).length;
@@ -441,6 +456,10 @@ export class ProductService extends ProductFormat {
       }
       if (variants?.length) {
         await this.syncVariants(product, variants, vendorId, t, actor);
+      }
+      // Publishing through an edit runs the same checks as the publish action
+      if (patch.status === ProductStatusEnum.PUBLISHED && product.status !== ProductStatusEnum.PUBLISHED) {
+        await this.assertPublishable(product.id, t);
       }
       return this.productRepo.findByIdWithVariants(product.id, t);
     });

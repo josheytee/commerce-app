@@ -190,6 +190,34 @@ export class ProductController {
     return this.productService.update(vendorId, id, data, req.user?.id);
   }
 
+  @Post(':id/publish')
+  @ApiSuccessResponse(ProductModel)
+  @Permissions('product:update')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Publish a product (show it in the shop)',
+    description:
+      'Refused with 400 unless the product has a name, at least one priced variant, an image, and stock on at least one variant (or stock not tracked, or backorders allowed). Publishing an already published product changes nothing.',
+  })
+  publish(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('vendorId', ParseIntPipe) vendorId: number,
+  ): Promise<ProductModel> {
+    return this.productService.publishProduct(id, vendorId);
+  }
+
+  @Post(':id/unpublish')
+  @ApiSuccessResponse(ProductModel)
+  @Permissions('product:update')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Unpublish a product (back to draft, hidden from the shop)' })
+  unpublish(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('vendorId', ParseIntPipe) vendorId: number,
+  ): Promise<ProductModel> {
+    return this.productService.unpublishProduct(id, vendorId);
+  }
+
   @Post(':id/request-review')
   @Permissions('product:update')
   @HttpCode(HttpStatus.OK)
