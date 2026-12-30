@@ -63,7 +63,13 @@ export class ClientKeyMiddleware implements NestMiddleware {
         'Secret keys are for servers only; use the publishable key in browsers');
     }
     const allowed = client.allowed_origins ?? [];
-    if (origin && allowed.length && !allowed.includes(origin) && !(await this.fromShopDomain(origin, client.vendor_id))) {
+    if (
+      origin &&
+      allowed.length &&
+      !allowed.includes(origin) &&
+      !isOwnOrigin(origin, req.headers.host) &&
+      !(await this.fromShopDomain(origin, client.vendor_id))
+    ) {
       return deny(res, HttpStatus.FORBIDDEN, 'ORIGIN_NOT_ALLOWED', `This key is not allowed from ${origin}`);
     }
 
@@ -88,6 +94,24 @@ export class ClientKeyMiddleware implements NestMiddleware {
     } catch {
       return false;
     }
+  }
+}
+
+/**
+ * The API's own pages (the Developer Portal's playground): a publishable
+ * key is public, and these pages are ours, so the key's origin list (meant
+ * to keep other websites from using it) doesn't apply. Secret keys are
+ * still refused above, whatever the origin.
+ */
+export function isOwnOrigin(
+  origin: string,
+  host: string | string[] | undefined,
+): boolean {
+  if (typeof host !== 'string' || !host) return false;
+  try {
+    return new URL(origin).host.toLowerCase() === host.toLowerCase();
+  } catch {
+    return false;
   }
 }
 
