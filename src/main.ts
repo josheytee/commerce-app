@@ -4,7 +4,8 @@ import { WinstonModule } from 'nest-winston';
 import { createAppLogger } from './config/winston-logger.config';
 import { Logger } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
-import { setupOpenApi } from './openapi';
+import { buildOpenApiDocument, setupOpenApi } from './openapi';
+import { setupDeveloperPortal } from './developer-portal/portal';
 import { corsOrigins } from './shared/http-security';
 import { configureApp } from './app.setup';
 
@@ -32,7 +33,9 @@ async function bootstrap() {
     next();
   });
 
-  setupOpenApi(app);
+  const openApi = buildOpenApiDocument(app);
+  setupOpenApi(app, openApi);
+  setupDeveloperPortal(app, openApi);
 
   const port = process.env.PORT || 3000;
 

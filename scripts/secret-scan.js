@@ -53,7 +53,11 @@ const RULES = [
   },
 ];
 
-const SKIP_FILE = /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$|\.(png|jpe?g|gif|webp|ico|pdf|woff2?|ttf|zip|gz)$/i;
+// The vendored Scalar bundle is a third-party build (see its README): its
+// translated labels ("password", "API key" in other languages) look like
+// secret literals, and a minified file can't carry allow comments.
+const SKIP_FILE =
+  /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$|\.(png|jpe?g|gif|webp|ico|pdf|woff2?|ttf|zip|gz)$|(^|\/)public\/developers\/vendor\/scalar\/standalone\.js$/i;
 const ALLOW = /secret-scan:allow/;
 
 /** Findings in one line of text (of `file`, when known): rule ids. Exported for tests. */

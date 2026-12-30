@@ -178,7 +178,9 @@ export class FakeStorefront {
 
 export const DOMAIN_TEST_ENV = { DOMAIN_CNAME_TARGET: 'stores.ojalanta.test', DOMAIN_A_TARGET: '203.0.113.10' };
 
-export async function startTestApp(opts: { schema?: 'migrations' | 'models' } = {}): Promise<TestApp> {
+export async function startTestApp(
+  opts: { schema?: 'migrations' | 'models'; beforeInit?: (app: INestApplication) => void } = {},
+): Promise<TestApp> {
   process.env.NODE_ENV = 'test';
   process.env.CHECKOUT_SWEEP_INTERVAL_MS = '0';
   process.env.APP_URL ||= 'http://storefront.test';
@@ -196,14 +198,14 @@ export async function startTestApp(opts: { schema?: 'migrations' | 'models' } = 
   delete process.env.S3_PRIVATE_BUCKET;
   const db: TestDb = await createTestDb({ empty: opts.schema === 'models' });
   try {
-    return await boot(db, opts.schema === 'models');
+    return await boot(db, opts.schema === 'models', opts.beforeInit);
   } catch (error) {
     await db.drop();
     throw error;
   }
 }
 
-async function boot(db: TestDb, sync = false): Promise<TestApp> {
+async function boot(db: TestDb, sync = false, beforeInit?: (app: INestApplication) => void): Promise<TestApp> {
   const { Test } = await import('@nestjs/testing');
   const { AppModule } = await import('src/app.module');
   const { MailTransport } = await import('src/modules/notifications/mail-transport');
@@ -230,6 +232,8 @@ async function boot(db: TestDb, sync = false): Promise<TestApp> {
   const app = moduleRef.createNestApplication({ logger: false });
   const { configureApp } = await import('src/app.setup');
   configureApp(app);
+  // Express routes Nest doesn't own (the Developer Portal) go before init, as in main.ts
+  beforeInit?.(app);
   await app.init();
   const sequelize = app.get(Sequelize);
   if (sync) await sequelize.sync({ force: true, logging: false });
