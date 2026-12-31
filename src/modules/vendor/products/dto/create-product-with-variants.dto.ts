@@ -19,6 +19,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   IsArray,
+  IsBoolean,
   IsEnum,
   IsIn,
   IsInt,
@@ -129,6 +130,16 @@ export class CreateProductWithVariantsDto {
   @ApiPropertyOptional({ example: false })
   @IsOptional()
   is_featured?: boolean;
+
+  @ApiPropertyOptional({
+    example: true,
+    default: true,
+    description:
+      'Shown in the shop (true) or hidden by the vendor (false). Hiding keeps the product published: it leaves every public listing, search and page until shown again, without the publish checks.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  is_active?: boolean;
 
   @ApiPropertyOptional({ example: false })
   @IsOptional()
