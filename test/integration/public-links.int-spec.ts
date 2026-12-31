@@ -19,14 +19,16 @@ describe('permanent public links', () => {
 
   const as = (token: string) => (req: request.Test) =>
     req.set('Authorization', `Bearer ${token}`);
-  const createProduct = (
+  /** Creates a product the way a vendor does: a draft, a photo, then publish (unless a draft is asked for). */
+  const createProduct = async (
     token: string,
     vendorId: number,
     storeId: number,
     body: Record<string, unknown>,
-  ) =>
-    as(token)(http().post(`/api/v1/vendors/${vendorId}/products`)).send({
-      status: 'published',
+  ) => {
+    const { status = 'published', ...rest } = body;
+    const res = await as(token)(http().post(`/api/v1/vendors/${vendorId}/products`)).send({
+      status: 'draft',
       store_id: storeId,
       base_price: 5000,
       variants: [
@@ -37,8 +39,19 @@ describe('permanent public links', () => {
           inventory: { stock_quantity: 3 },
         },
       ],
-      ...body,
+      ...rest,
     });
+    if (res.status === 201 && status === 'published') {
+      const id = res.body.data.id;
+      await (t.sequelize.models as any).MediaModel.create(
+        { url: `https://cdn.test/${id}.jpg`, type: 'product_image', entity_type: 'product', entity_id: id, is_primary: true, sort_order: 0 },
+        { validate: false },
+      );
+      const published = await as(token)(http().post(`/api/v1/vendors/${vendorId}/products/${id}/publish`));
+      expect(published.status).toBe(200);
+    }
+    return res;
+  };
 
   it('makes clean slugs', () => {
     expect(toSlug("Àdùnní's Kitchen & Bar!")).toBe('adunnis-kitchen-bar');
